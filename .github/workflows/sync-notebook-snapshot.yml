@@ -12,7 +12,7 @@
           set -euo pipefail
           mkdir -p dist/notebook-snapshot
 
-          cat <<EOF > dist/notebook-snapshot/notebook_release_snapshot.md
+          cat <<EOF> dist/notebook-snapshot/notebook_release_snapshot.md
           # Проверенный снапшот релиза Prana Yandex Bridge
 
           - **Репозиторий:** ${REPO_URL} (ветка \`${BRANCH_NAME}\`)
@@ -23,10 +23,10 @@
           - **Подтверждение тестов:** пройдены (\`tests_confirmed=yes\`)
 
           ## Ключевые компоненты контура
-          - **Cloud Function:** \`d4e1vld03ckrkl57q4su\` (\`prana-yandex-bridge\`), исходники \`./src\`, сервисный аккаунт \`service-rp1970\` (\`aje6m6konlco7q2m81so\`)
-          - **YDB:** \`prana-yandex-db\` (\`etnu729ga3o5ar7gemj5\`), таблицы \`device_states\` и \`telemetry_points\`
-          - **S3-бакет:** \`prana-co2-config-logs\` (монтируется в \`/function/storage/s3\`, каталоги \`configs/\` и \`logs/\`)
-          - **API Gateway и устройства:** маршруты \`/v1.0/{proxy+}\`, \`/v1.0\`, \`/oauth/authorize\`, \`/oauth/token\`, \`/settings\`; устройства \`CABINET\` (\`422c0060-3c0f-11ee-829a-192ee1bf5480\`, \`internal\`) и \`BEDROOM\` (\`991178d0-ee0d-11f0-8544-651fac5a41d7\`, \`tuya\` / \`bfcd035366c6e10aebl69b\`)
+          - **Cloud Function:** \`d4e1vld03ckrkl57q4su\` (\`prana-yandex-bridge\`), исходники \`./src\`, сервисный аккаунт \`service-rp1970\` (\`aje6m6konlco7q2m81so\`)[cite: 3, 4]
+          - **YDB:** \`prana-yandex-db\` (\`etnu729ga3o5ar7gemj5\`), таблицы \`device_states\` и \`telemetry_points\`[cite: 3]
+          - **S3-бакет:** \`prana-co2-config-logs\` (монтируется в \`/function/storage/s3\`, каталоги \`configs/\` и \`logs/\`)[cite: 2, 3]
+          - **API Gateway и устройства:** маршруты \`/v1.0/{proxy+}\`, \`/v1.0\`, \`/oauth/authorize\`, \`/oauth/token\`, \`/settings\`; устройства \`CABINET\` (\`422c0060-3c0f-11ee-829a-192ee1bf5480\`, \`internal\`) и \`BEDROOM\` (\`991178d0-ee0d-11f0-8544-651fac5a41d7\`, \`tuya\` / \`bfcd035366c6e10aebl69b\`)[cite: 2, 3, 5]
 
           ## Файлы в репозитории
           EOF
