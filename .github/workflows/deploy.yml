@@ -1,4 +1,38 @@
-- name: Deploy Cloud Function (inheriting SA, env, mounts & limits)
+name: Deploy Prana Bridge & Sync Code
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'src/**'
+      - '.github/workflows/deploy.yml'
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install Yandex Cloud CLI
+        run: |
+          curl -sSL https://storage.yandexcloud.net/yandexcloud-yc/install.sh | bash -s -- -a
+          echo "$HOME/yandex-cloud/bin" >> $GITHUB_PATH
+
+      - name: Configure yc CLI credentials
+        env:
+          YC_SA_JSON_CREDENTIALS: ${{ secrets.YC_SA_JSON_CREDENTIALS }}
+        run: |
+          echo "$YC_SA_JSON_CREDENTIALS" > sa-key.json
+          yc config profile create sa-profile
+          yc config set service-account-key sa-key.json
+          yc config set folder-id b1g88rv7jp85gi8nease
+          rm -f sa-key.json
+
+      - name: Deploy Cloud Function
         env:
           YC_FUNCTION_ID: ${{ secrets.YC_FUNCTION_ID }}
         run: |
