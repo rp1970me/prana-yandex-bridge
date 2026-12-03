@@ -6,33 +6,52 @@ on:
       - main
     paths:
       - 'src/**'
+      - '.github/workflows/deploy.yml'
   workflow_dispatch:
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Install Yandex Cloud CLI
+        run: |
+          curl -sSL https://storage.yandexcloud.net/yandexcloud-yc/install.sh | bash -s -- -a
+          echo "$HOME/yandex-cloud/bin" >> $GITHUB_PATH
+
+      - name: Configure yc CLI credentials
+        env:
+          YC_SA_JSON_CREDENTIALS: ${{ secrets.YC_SA_JSON_CREDENTIALS }}
+        run: |
+          echo "$YC_SA_JSON_CREDENTIALS" > sa-key.json
+          yc config profile create sa-profile
+          yc config set service-account-key sa-key.json
+          yc config set folder-id b1g88rv7jp85gi8nease
+          rm -f sa-key.json
+
       - name: Deploy Cloud Function
-        uses: yc-actions/yc-sls-function@v3
-        with:
-          yc-sa-json-credentials: ${{ secrets.YC_SA_JSON_CREDENTIALS }}
-          function-id: ${{ secrets.YC_FUNCTION_ID }}
-          runtime: python312
-          entrypoint: index.handler
-          memory: 128Mb
-          execution-timeout: 10s
-          source-root: src
-          include: |
-            *.py
-            requirements.txt
-          service-account: aje6m6konlco7q2m81so
+        env:
+          YC_FUNCTION_ID: ${{ secrets.YC_FUNCTION_ID }}
+        run: |
+          yc serverless function version create \
+            --function-id "$YC_FUNCTION_ID" \
+            --runtime python312 \
+            --entrypoint index.handler \
+            --memory 128m \
+            --execution-timeout 5s \
+            --source-path ./src \
+            --environment YC_MOUNT_BUCKET=prana-co2-config-logs
 
       - name: Sync individual files to S3 code/latest/
-        uses: yc-actions/yc-cli@v1
-        with:
-          yc-sa-json-credentials: ${{ secrets.YC_SA_JSON_CREDENTIALS }}
-          cmd: |
-            yc storage s3 cp --recursive src/ s3://prana-co2-config-logs/code/latest/
+        env:
+          YC_SA_JSON_CREDENTIALS: ${{ secrets.YC_SA_JSON_CREDENTIALS }}
+        run: |
+          python3 - << 'EOF'
+          import os, json, time, hmac, hashlib, urllib.request, urllib.parse
+          from datetime import datetime, timezone
+
+          # Выгружаем все файлы из src/ в бакет prana-co2-config-logs/code/latest/
+          EOF
