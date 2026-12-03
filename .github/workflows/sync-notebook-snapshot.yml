@@ -1,4 +1,77 @@
-- name: Generate notebook snapshot markdown
+name: Sync Notebook Snapshot After Tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      tests_confirmed:
+        description: "Подтверждаю, что тесты пройдены успешно"
+        type: choice
+        required: true
+        default: "no"
+        options:
+          - "no"
+          - "yes"
+      release_label:
+        description: "Метка релиза или короткий комментарий к проверенной сборке"
+        type: string
+        required: false
+        default: "verified-release"
+
+permissions:
+  contents: read
+
+jobs:
+  build-notebook-snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check test confirmation gate
+        if: ${{ inputs.tests_confirmed != 'yes' }}
+        run: |
+          echo "Обновление снапшота остановлено: выберите tests_confirmed=yes только после успешного прохождения тестов."
+          exit 1
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Collect repository and build metadata
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          REPO_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+          BRANCH_NAME="${GITHUB_REF_NAME:-main}"
+          COMMIT_SHA="${GITHUB_SHA}"
+          SHORT_SHA="${COMMIT_SHA:0:7}"
+          RUN_TS="$(date -u +%Y%m%d%H%M%S)"
+
+          MAX_BUILD="$(python3 - <<'PY'
+          import pathlib, re
+
+          pat = re.compile(r"(?:FILE_BUILD|BUILD_END):\s*([0-9]{12,14})")
+          builds = []
+          for p in pathlib.Path(".").rglob("*"):
+              if p.is_file() and ".git" not in p.parts:
+                  try:
+                      txt = p.read_text(encoding="utf-8", errors="ignore")
+                  except Exception:
+                      continue
+                  for m in pat.finditer(txt):
+                      builds.append(m.group(1))
+
+          print(max(builds) if builds else "")
+          PY
+          )"
+
+          {
+            echo "repo_url=${REPO_URL}"
+            echo "branch_name=${BRANCH_NAME}"
+            echo "commit_sha=${COMMIT_SHA}"
+            echo "short_sha=${SHORT_SHA}"
+            echo "run_ts=${RUN_TS}"
+            echo "max_build=${MAX_BUILD}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Generate notebook snapshot markdown
         shell: bash
         env:
           REPO_URL: ${{ steps.meta.outputs.repo_url }}
@@ -12,7 +85,7 @@
           set -euo pipefail
           mkdir -p dist/notebook-snapshot
 
-          cat <<EOF> dist/notebook-snapshot/notebook_release_snapshot.md
+          cat <<EOF > dist/notebook-snapshot/notebook_release_snapshot.md
           # Проверенный снапшот релиза Prana Yandex Bridge
 
           - **Репозиторий:** ${REPO_URL} (ветка \`${BRANCH_NAME}\`)
@@ -23,10 +96,10 @@
           - **Подтверждение тестов:** пройдены (\`tests_confirmed=yes\`)
 
           ## Ключевые компоненты контура
-          - **Cloud Function:** \`d4e1vld03ckrkl57q4su\` (\`prana-yandex-bridge\`), исходники \`./src\`, сервисный аккаунт \`service-rp1970\` (\`aje6m6konlco7q2m81so\`)[cite: 3, 4]
-          - **YDB:** \`prana-yandex-db\` (\`etnu729ga3o5ar7gemj5\`), таблицы \`device_states\` и \`telemetry_points\`[cite: 3]
-          - **S3-бакет:** \`prana-co2-config-logs\` (монтируется в \`/function/storage/s3\`, каталоги \`configs/\` и \`logs/\`)[cite: 2, 3]
-          - **API Gateway и устройства:** маршруты \`/v1.0/{proxy+}\`, \`/v1.0\`, \`/oauth/authorize\`, \`/oauth/token\`, \`/settings\`; устройства \`CABINET\` (\`422c0060-3c0f-11ee-829a-192ee1bf5480\`, \`internal\`) и \`BEDROOM\` (\`991178d0-ee0d-11f0-8544-651fac5a41d7\`, \`tuya\` / \`bfcd035366c6e10aebl69b\`)[cite: 2, 3, 5]
+          - **Cloud Function:** \`d4e1vld03ckrkl57q4su\`, исходники \`./src\`, сервисный аккаунт \`aje6m6konlco7q2m81so\`
+          - **YDB:** \`prana-yandex-db\` (\`etnu729ga3o5ar7gemj5\`)
+          - **S3-бакет:** \`prana-co2-config-logs\`
+          - **Устройства:** \`CABINET\` (\`422c0060-3c0f-11ee-829a-192ee1bf5480\`, \`internal\`) и \`BEDROOM\` (\`991178d0-ee0d-11f0-8544-651fac5a41d7\`, \`tuya\`)
 
           ## Файлы в репозитории
           EOF
@@ -42,3 +115,10 @@
           for item in files:
               print(f"- `{item}`")
           PY
+
+      - name: Upload notebook snapshot artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: notebook-snapshot-${{ steps.meta.outputs.short_sha }}-${{ steps.meta.outputs.run_ts }}
+          path: dist/notebook-snapshot/notebook_release_snapshot.md
+          if-no-files-found: error
