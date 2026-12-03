@@ -1,6 +1,6 @@
-SECRET_KEY = PranaSecretKey_9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c
+SECRET_KEY = 
 TUYA_API_BASE = https://openapi.tuyaeu.com
-TUYA_SECRET = 5cf995803b434f8ca5c2b30a05992f58
+TUYA_SECRET = 
 TUYA_CLIENT_ID = q3jqaft3py4cvjtvpy5r
 CO2_YELLOW_PPM = 700
 CO2_RED_PPM = 1300
