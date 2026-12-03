@@ -15,7 +15,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install Yandex Cloud CLI
         run: |
@@ -32,26 +32,54 @@ jobs:
           yc config set folder-id b1g88rv7jp85gi8nease
           rm -f sa-key.json
 
-      - name: Deploy Cloud Function
+      - name: Deploy Cloud Function (inheriting SA, env, mounts & limits)
         env:
           YC_FUNCTION_ID: ${{ secrets.YC_FUNCTION_ID }}
         run: |
-          yc serverless function version create \
+          yc serverless function version get \
             --function-id "$YC_FUNCTION_ID" \
-            --runtime python312 \
-            --entrypoint index.handler \
-            --memory 128m \
-            --execution-timeout 5s \
-            --source-path ./src \
-            --environment YC_MOUNT_BUCKET=prana-co2-config-logs
+            --tag '$latest' \
+            --format json > prev_ver.json
 
-      - name: Sync individual files to S3 code/latest/
-        env:
-          YC_SA_JSON_CREDENTIALS: ${{ secrets.YC_SA_JSON_CREDENTIALS }}
-        run: |
           python3 - << 'EOF'
-          import os, json, time, hmac, hashlib, urllib.request, urllib.parse
-          from datetime import datetime, timezone
+          import json, subprocess, os
 
-          # Выгружаем все файлы из src/ в бакет prana-co2-config-logs/code/latest/
+          prev = json.load(open("prev_ver.json"))
+          func_id = os.environ["YC_FUNCTION_ID"]
+          sa_id = prev.get("service_account_id")
+          if not sa_id:
+              raise RuntimeError("Current $latest version has no service_account_id! Restore working version first.")
+
+          env_dict = prev.get("environment", {})
+          mem_bytes = int(prev.get("resources", {}).get("memory", 268435456))
+          mem_mb = f"{mem_bytes // (1024 * 1024)}m"
+          timeout = prev.get("execution_timeout", "30s")
+
+          cmd = [
+              "yc", "serverless", "function", "version", "create",
+              "--function-id", func_id,
+              "--runtime", "python312",
+              "--entrypoint", "index.handler",
+              "--memory", mem_mb,
+              "--execution-timeout", timeout,
+              "--service-account-id", sa_id,
+              "--source-path", "./src",
+          ]
+
+          if env_dict:
+              env_str = ",".join(f"{k}={v}" for k, v in env_dict.items())
+              cmd.extend(["--environment", env_str])
+
+          for m in prev.get("mounts", []):
+              os_m = m.get("object_storage")
+              if os_m:
+                  mode = m.get("mode", "READ_WRITE")
+                  mode_flag = "rw" if mode == "READ_WRITE" else "ro"
+                  cmd.extend([
+                      "--mount",
+                      f"type=object-storage,mount-point={m['mount_point']},bucket={os_m['bucket_id']},mode={mode_flag}"
+                  ])
+
+          subprocess.run(cmd, check=True)
           EOF
+          rm -f prev_ver.json
