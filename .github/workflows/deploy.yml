@@ -36,20 +36,29 @@ jobs:
         env:
           YC_FUNCTION_ID: ${{ secrets.YC_FUNCTION_ID }}
         run: |
-          yc serverless function version get \
+          yc serverless function version list \
             --function-id "$YC_FUNCTION_ID" \
-            --tag '$latest' \
-            --format json > prev_ver.json
+            --format json > versions.json
 
           python3 - << 'EOF'
           import json, subprocess, os
 
-          prev = json.load(open("prev_ver.json"))
+          versions = json.load(open("versions.json"))
           func_id = os.environ["YC_FUNCTION_ID"]
-          sa_id = prev.get("service_account_id")
-          if not sa_id:
-              raise RuntimeError("Current $latest version has no service_account_id! Restore working version first.")
 
+          # Ищем текущую $latest с сервисным аккаунтом; если она пустая — берём последнюю рабочую версию с SA
+          latest_with_sa = next(
+              (v for v in versions if "$latest" in v.get("tags", []) and v.get("service_account_id")),
+              None,
+          )
+          prev = latest_with_sa or next(
+              (v for v in versions if v.get("service_account_id")),
+              None,
+          )
+          if not prev:
+              raise RuntimeError("No previous version with service_account_id found!")
+
+          sa_id = prev["service_account_id"]
           env_dict = prev.get("environment", {})
           mem_bytes = int(prev.get("resources", {}).get("memory", 268435456))
           mem_mb = f"{mem_bytes // (1024 * 1024)}m"
@@ -82,4 +91,4 @@ jobs:
 
           subprocess.run(cmd, check=True)
           EOF
-          rm -f prev_ver.json
+          rm -f versions.json
