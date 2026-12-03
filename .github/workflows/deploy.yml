@@ -1,0 +1,38 @@
+name: Deploy Prana Bridge & Sync Code
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'src/**'
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Deploy Cloud Function
+        uses: yc-actions/yc-sls-function@v3
+        with:
+          yc-sa-json-credentials: ${{ secrets.YC_SA_JSON_CREDENTIALS }}
+          function-id: ${{ secrets.YC_FUNCTION_ID }}
+          runtime: python312
+          entrypoint: index.handler
+          memory: 128Mb
+          execution-timeout: 10s
+          source-root: src
+          include: |
+            *.py
+            requirements.txt
+          service-account: aje6m6konlco7q2m81so
+
+      - name: Sync individual files to S3 code/latest/
+        uses: yc-actions/yc-cli@v1
+        with:
+          yc-sa-json-credentials: ${{ secrets.YC_SA_JSON_CREDENTIALS }}
+          cmd: |
+            yc storage s3 cp --recursive src/ s3://prana-co2-config-logs/code/latest/
