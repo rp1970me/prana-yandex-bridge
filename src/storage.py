@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261201T1510Z-9a4f2c31
+# FILE_BUILD: bld-20261204T1620Z-4c8a1e72
 import json
 import threading
 from datetime import datetime, timedelta, timezone
@@ -145,13 +145,45 @@ def _to_utc_iso(val: Any) -> str:
     if isinstance(val, datetime):
         dt = val.astimezone(timezone.utc) if val.tzinfo else val.replace(tzinfo=timezone.utc)
         return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        num = float(val)
+        if abs(num) > 1e14:
+            num /= 1_000_000.0
+        elif abs(num) > 1e11:
+            num /= 1_000.0
+        dt = datetime.fromtimestamp(num, tz=timezone.utc)
+        return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     if isinstance(val, str) and val.strip():
+        s = val.strip()
         try:
-            dt = datetime.fromisoformat(val.strip()).astimezone(timezone.utc)
+            if s.endswith("Z"):
+                s = s[:-1] + "+00:00"
+            dt = datetime.fromisoformat(s)
+            dt = dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
             return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
         except Exception:
-            pass
+            try:
+                return _to_utc_iso(float(s))
+            except Exception:
+                pass
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _latest_ts(*values: Any) -> str:
+    best_dt: datetime | None = None
+    best_iso: str | None = None
+    for val in values:
+        if val is None or val == "":
+            continue
+        iso = _to_utc_iso(val)
+        try:
+            dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+        except Exception:
+            continue
+        if best_dt is None or dt > best_dt:
+            best_dt = dt
+            best_iso = iso
+    return best_iso or _to_utc_iso(_now_iso())
 
 
 def _yql_str(val: Any) -> str:
@@ -268,7 +300,7 @@ def _rows_to_devices_dict(
         humidity = r.get("humidity")
         last_cmd_raw = r.get("last_command_at")
         updated_raw = r.get("updated_at")
-        updated_iso = _to_utc_iso(updated_raw) if updated_raw else _now_iso()
+        updated_iso = _to_utc_iso(updated_raw) if updated_raw is not None else _now_iso()
 
         devices.append(
             {
@@ -278,7 +310,8 @@ def _rows_to_devices_dict(
                 "sensor_id": sensor_id,
                 "auto_co2": True,
                 "mini_heater": mini_heater,
-                "last_command_at": _to_utc_iso(last_cmd_raw) if last_cmd_raw else None,
+                "last_command_at": _to_utc_iso(last_cmd_raw) if last_cmd_raw is not None else None,
+                "updated_at": updated_iso,
                 "last_sensor": {
                     "co2_ppm": co2_ppm,
                     "co2_level": co2_level,
@@ -375,11 +408,10 @@ def save_device_configs(user_id: str, data: dict[str, Any], wait_timeout: float 
                 continue
             state = dev.get("state") if isinstance(dev.get("state"), dict) else {}
             last_sensor = dev.get("last_sensor") if isinstance(dev.get("last_sensor"), dict) else {}
-            updated_at = (
-                state.get("updated_at")
-                or last_sensor.get("updated_at")
-                or dev.get("updated_at")
-                or _now_iso()
+            updated_at = _latest_ts(
+                dev.get("updated_at"),
+                state.get("updated_at"),
+                last_sensor.get("updated_at"),
             )
             last_cmd_at = dev.get("last_command_at") or state.get("last_command_at")
 
@@ -436,13 +468,16 @@ def update_device_configs_atomic(user_id: str, mutator: Any) -> tuple[dict[str, 
 
 
 def save_sensor_state(user_id: str, device_id: str, sensor_reading: dict[str, Any]) -> dict[str, Any]:
+    now_str = _now_iso()
+
     def _mutate(cfg: dict[str, Any]) -> dict[str, Any]:
         for dev in cfg.get("devices", []):
             if str(dev.get("id")) == str(device_id):
                 dev["last_sensor"] = {
                     **sensor_reading,
-                    "updated_at": _now_iso(),
+                    "updated_at": now_str,
                 }
+                dev["updated_at"] = now_str
                 break
         return cfg
 
@@ -465,6 +500,7 @@ def save_applied_state(
                 state.update(patch)
                 state["updated_at"] = now_str
                 dev["state"] = state
+                dev["updated_at"] = now_str
                 if mark_command:
                     dev["last_command_at"] = now_str
                 break
@@ -591,4 +627,4 @@ def append_log(user_id: str, event_type: str, details: dict[str, Any] | None = N
             ),
             flush=True,
         )
-# BUILD_END: bld-20261201T1510Z-9a4f2c31 | store plaintext Prana credentials in YDB user_credentials table
+# BUILD_END: bld-20261204T1620Z-4c8a1e72 | preserve numeric YDB Timestamp in _to_utc_iso and separate updated_at from last_command_at
