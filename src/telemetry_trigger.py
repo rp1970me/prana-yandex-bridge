@@ -1,5 +1,5 @@
-# FILE_BUILD: bld-20261201T1402Z-5d7c2b18
-from datetime import datetime
+# FILE_BUILD: 20261204113700
+from datetime import datetime, timezone
 from typing import Any
 
 from config import DEBUG_MODE, PRANA_EMAIL, PRANA_PASSWORD, TELEMETRY_COOLDOWN_SEC, TZ
@@ -16,18 +16,65 @@ from storage import (
 )
 
 
+def _parse_dt(raw: Any) -> datetime | None:
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, datetime):
+        dt = raw
+    else:
+        s = str(raw).strip()
+        if not s:
+            return None
+        try:
+            if s.endswith("Z"):
+                s = s[:-1] + "+00:00"
+            dt = datetime.fromisoformat(s)
+        except Exception:
+            try:
+                num = float(s)
+                if num > 1e11:
+                    num /= 1000.0
+                dt = datetime.fromtimestamp(num, tz=timezone.utc)
+            except Exception:
+                return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=TZ)
+    return dt.astimezone(timezone.utc)
+
+
 def _in_command_cooldown(device_cfg: dict[str, Any]) -> bool:
-    raw_ts = str(device_cfg.get("last_command_at") or "").strip()
-    if not raw_ts or TELEMETRY_COOLDOWN_SEC <= 0:
+    last_cmd_dt = _parse_dt(device_cfg.get("last_command_at"))
+    if last_cmd_dt is None or TELEMETRY_COOLDOWN_SEC <= 0:
         return False
-    try:
-        dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=TZ)
-        elapsed = (datetime.now(TZ) - dt).total_seconds()
-        return 0 <= elapsed < TELEMETRY_COOLDOWN_SEC
-    except Exception:
+    now_utc = datetime.now(timezone.utc)
+    elapsed = (now_utc - last_cmd_dt).total_seconds()
+    return 0 <= elapsed < TELEMETRY_COOLDOWN_SEC
+
+
+def _extract_latest_telemetry_ts(telemetry: dict[str, Any]) -> datetime | None:
+    latest: datetime | None = None
+    if not isinstance(telemetry, dict):
+        return None
+    for series in telemetry.values():
+        if not isinstance(series, list):
+            continue
+        for item in series:
+            if not isinstance(item, dict):
+                continue
+            ts_dt = _parse_dt(item.get("ts"))
+            if ts_dt is not None and (latest is None or ts_dt > latest):
+                latest = ts_dt
+    return latest
+
+
+def _has_telemetry_after_last_command(device_cfg: dict[str, Any], telemetry: dict[str, Any]) -> bool:
+    last_cmd_dt = _parse_dt(device_cfg.get("last_command_at"))
+    if last_cmd_dt is None:
+        return True
+    latest_ts = _extract_latest_telemetry_ts(telemetry)
+    if latest_ts is None:
         return False
+    return latest_ts > last_cmd_dt
 
 
 def reconcile_device_state(
@@ -122,6 +169,7 @@ def run_telemetry_poll_trigger() -> dict[str, Any]:
     skipped_off = 0
     skipped_cooldown = 0
     skipped_no_creds = 0
+    skipped_stale_telemetry = 0
 
     for user_id, cfg in list_all_user_configs():
         email = str(cfg.get("email") or PRANA_EMAIL).strip()
@@ -167,6 +215,22 @@ def run_telemetry_poll_trigger() -> dict[str, Any]:
                     level="debug",
                 )
 
+            if not _has_telemetry_after_last_command(dev, telemetry):
+                skipped_stale_telemetry += 1
+                if DEBUG_MODE:
+                    latest_ts = _extract_latest_telemetry_ts(telemetry)
+                    append_log(
+                        user_id,
+                        "telemetry_poll_skipped_stale_command",
+                        {
+                            "device_id": dev_id,
+                            "last_command_at": dev.get("last_command_at"),
+                            "latest_telemetry_ts": latest_ts.isoformat() if latest_ts else None,
+                        },
+                        level="debug",
+                    )
+                continue
+
             parsed = parse_prana_full_telemetry(telemetry)
             if reconcile_device_state(user_id, dev, parsed):
                 reconciled += 1
@@ -178,5 +242,6 @@ def run_telemetry_poll_trigger() -> dict[str, Any]:
         "skipped_off": skipped_off,
         "skipped_cooldown": skipped_cooldown,
         "skipped_no_creds": skipped_no_creds,
+        "skipped_stale_telemetry": skipped_stale_telemetry,
     }
-# BUILD_END: bld-20261201T1402Z-5d7c2b18 | use PRANA_EMAIL/PRANA_PASSWORD fallback and log telemetry trigger start when DEBUG=true
+# BUILD_END: 20261204113700 | command-only cooldown and skip telemetry older than last_command_at
