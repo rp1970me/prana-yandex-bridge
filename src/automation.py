@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261204T1559Z-8e3b1c4a | file=src/automation.py | built_at=2026-12-04T15:59:00Z
+# FILE_BUILD: bld-20261204T1645Z-3f9a71c2
 import time
 from typing import Any
 
@@ -21,22 +21,23 @@ from storage import (
     save_sensor_state,
 )
 
-COMMAND_STATE_KEYS = ("is_on", "speed", "mini_heater", "defrost")
 
-
-def _has_real_state_change(prev_state: dict[str, Any], target_patch: dict[str, Any]) -> bool:
-    for key in COMMAND_STATE_KEYS:
-        if key not in target_patch or target_patch[key] is None:
-            continue
-        old_val = prev_state.get(key)
-        new_val = target_patch[key]
-        if key in ("is_on", "mini_heater", "defrost"):
-            if bool(old_val) != bool(new_val):
-                return True
-        else:
-            if str(old_val or "").strip() != str(new_val).strip():
-                return True
-    return False
+def _send_buttons_batch(
+    email: str,
+    password: str,
+    dev_id: str,
+    buttons: list[int],
+    step_delay: float = 0.05,
+) -> bool:
+    ok = True
+    total = len(buttons)
+    for idx, btn in enumerate(buttons):
+        ok = send_prana_button(email, password, dev_id, btn) and ok
+        if not ok:
+            return False
+        if idx < total - 1 and step_delay > 0:
+            time.sleep(step_delay)
+    return ok
 
 
 def apply_prana_command(
@@ -54,14 +55,19 @@ def apply_prana_command(
     eff_email = str(email or PRANA_EMAIL).strip()
     eff_password = str(password or PRANA_PASSWORD)
     state = dict(device_cfg.get("state") or {})
-
     cur_on = bool(state.get("is_on", False))
-    saved_speed = str(state.get("speed") or "low").strip()
+    saved_speed = str(state.get("speed") or "").strip()
     cur_heater = bool(state.get("mini_heater", False))
     cur_defrost = bool(state.get("defrost", False))
 
     target_on = cur_on if is_on is None else bool(is_on)
-    target_speed = str(speed).strip() if (speed is not None and str(speed).strip()) else saved_speed
+    if speed is not None and str(speed).strip():
+        target_speed = str(speed).strip()
+    elif saved_speed:
+        target_speed = saved_speed
+    else:
+        target_speed = "quiet"
+
     target_heater = cur_heater if mini_heater is None else bool(mini_heater)
     target_defrost = cur_defrost if defrost is None else bool(defrost)
 
@@ -69,33 +75,30 @@ def apply_prana_command(
         append_log(user_id, "prana_credentials_missing", {"device_id": dev_id}, level="warn")
         return {"ok": False, "state": state}
 
+    between_groups_delay = min(0.35, max(0.0, float(POWER_ON_STEP_DELAY_SEC)))
     ok = True
+
     if not target_on:
         if cur_heater:
             ok = send_prana_button(eff_email, eff_password, dev_id, 5) and ok
-            time.sleep(POWER_ON_STEP_DELAY_SEC)
-        ok = send_prana_button(eff_email, eff_password, dev_id, 10) and ok
+            if ok and between_groups_delay > 0:
+                time.sleep(between_groups_delay)
+        if ok:
+            ok = send_prana_button(eff_email, eff_password, dev_id, 10) and ok
         target_heater = False
     else:
-        if not cur_on:
-            for btn in PRESET_BUTTONS.get("quiet", [41, 31]):
-                ok = send_prana_button(eff_email, eff_password, dev_id, btn) and ok
-                time.sleep(0.15)
-            time.sleep(POWER_ON_STEP_DELAY_SEC)
-            for btn in PRESET_BUTTONS.get(target_speed, PRESET_BUTTONS.get("low", [42, 33])):
-                ok = send_prana_button(eff_email, eff_password, dev_id, btn) and ok
-                time.sleep(0.15)
-        elif target_speed != saved_speed:
-            for btn in PRESET_BUTTONS.get(target_speed, PRESET_BUTTONS.get("low", [42, 33])):
-                ok = send_prana_button(eff_email, eff_password, dev_id, btn) and ok
-                time.sleep(0.15)
+        if not cur_on or target_speed != saved_speed:
+            target_btns = list(PRESET_BUTTONS.get(target_speed, PRESET_BUTTONS["quiet"]))
+            ok = _send_buttons_batch(eff_email, eff_password, dev_id, target_btns, step_delay=0.05) and ok
 
-        if target_heater != cur_heater:
-            time.sleep(POWER_ON_STEP_DELAY_SEC)
+        if ok and target_heater != cur_heater:
+            if between_groups_delay > 0:
+                time.sleep(between_groups_delay)
             ok = send_prana_button(eff_email, eff_password, dev_id, 5) and ok
 
-        if target_defrost != cur_defrost:
-            time.sleep(POWER_ON_STEP_DELAY_SEC)
+        if ok and target_defrost != cur_defrost:
+            if between_groups_delay > 0:
+                time.sleep(between_groups_delay)
             ok = send_prana_button(eff_email, eff_password, dev_id, 22) and ok
 
     patch = {
@@ -105,18 +108,9 @@ def apply_prana_command(
         "defrost": target_defrost,
     }
     if ok:
-        changed = _has_real_state_change(state, patch)
-        save_applied_state(user_id, dev_id, patch, mark_command=changed)
-        if DEBUG_MODE and not changed:
-            append_log(
-                user_id,
-                "prana_command_noop",
-                {"device_id": dev_id, "patch": patch},
-                level="debug",
-            )
+        save_applied_state(user_id, dev_id, patch, mark_command=True)
     else:
         append_log(user_id, "prana_command_failed", {"device_id": dev_id, "patch": patch}, level="error")
-
     return {"ok": ok, "state": patch}
 
 
@@ -151,11 +145,7 @@ def run_cron_automation() -> dict[str, Any]:
             state = dict(dev.get("state") or {})
 
             if source == "none":
-                save_sensor_state(
-                    user_id,
-                    dev_id,
-                    {"co2_ppm": None, "co2_level": None, "temperature": None, "humidity": None},
-                )
+                save_sensor_state(user_id, dev_id, {"co2_ppm": None, "co2_level": None, "temperature": None, "humidity": None})
                 processed += 1
                 append_analytics_row(user_id, {
                     "device_id": dev_id,
@@ -175,9 +165,9 @@ def run_cron_automation() -> dict[str, Any]:
                 append_analytics_row(user_id, {
                     "device_id": dev_id,
                     "device_name": dev_name,
-                    "is_on": bool(state.get("is_on", False)),
-                    "mini_heater": bool(state.get("mini_heater", False)),
-                    "defrost": bool(state.get("defrost", False)),
+                    "is_on": state.get("is_on", False),
+                    "mini_heater": state.get("mini_heater", False),
+                    "defrost": state.get("defrost", False),
                     "status": "sensor_error",
                 })
                 continue
@@ -239,4 +229,4 @@ def run_cron_automation() -> dict[str, Any]:
             })
 
     return {"status": "ok", "processed": processed, "changed": changed}
-# BUILD_END: bld-20261204T1559Z-8e3b1c4a | set mark_command=True only when command changes is_on, speed, mini_heater or defrost
+# BUILD_END: bld-20261204T1645Z-3f9a71c2 | send single target speed preset on power-on (saved speed or quiet)
