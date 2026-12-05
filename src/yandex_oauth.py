@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261201T1505Z-4b1c8e27
+# FILE_BUILD: bld-20261205T1015Z-c61bd8c8 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -61,22 +61,49 @@ def unpack_token(token: str) -> dict[str, Any] | None:
         return None
 
 
-def _parse_form_or_json(event: dict[str, Any]) -> dict[str, Any]:
-    body = event.get("body") or ""
-    if event.get("isBase64Encoded") and isinstance(body, str):
-        body = base64.b64decode(body.encode("ascii")).decode("utf-8", errors="replace")
-    if isinstance(body, dict):
-        return body
-    s = str(body).strip()
-    if not s:
-        return {}
-    if s.startswith("{"):
+def parse_request_payload(
+    event: dict[str, Any],
+    allow_form_qs: bool = False,
+) -> tuple[dict[str, Any] | None, bool]:
+    body_raw = event.get("body")
+    if body_raw is None or body_raw == "":
+        return ({}, True) if allow_form_qs else (dict(event), True)
+    if isinstance(body_raw, dict):
+        return body_raw, True
+
+    if event.get("isBase64Encoded") and isinstance(body_raw, str):
         try:
-            parsed = json.loads(s)
-            return parsed if isinstance(parsed, dict) else {}
+            body_raw = base64.b64decode(body_raw.encode("ascii")).decode("utf-8", errors="replace")
         except Exception:
-            return {}
-    return {k: v[0] if len(v) == 1 else v for k, v in urllib.parse.parse_qs(s, keep_blank_values=True).items()}
+            return None, False
+
+    if isinstance(body_raw, str):
+        s = body_raw.strip()
+        if not s:
+            return ({}, True) if allow_form_qs else (dict(event), True)
+
+        if not allow_form_qs or s.startswith("{") or s.startswith("["):
+            try:
+                parsed = json.loads(s)
+                return (parsed if isinstance(parsed, dict) else {}), True
+            except Exception:
+                return None, False
+
+        try:
+            parsed = {
+                k: v[0] if len(v) == 1 else v
+                for k, v in urllib.parse.parse_qs(s, keep_blank_values=True).items()
+            }
+            return parsed, True
+        except Exception:
+            return None, False
+
+    return ({}, True) if allow_form_qs else (dict(event), True)
+
+
+def _parse_form_or_json(event: dict[str, Any]) -> dict[str, Any]:
+    parsed, ok = parse_request_payload(event, allow_form_qs=True)
+    return parsed if (ok and isinstance(parsed, dict)) else {}
 
 
 def _query_params(event: dict[str, Any]) -> dict[str, str]:
@@ -427,4 +454,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки устройств Prana", body, extra_headers)
-# BUILD_END: bld-20261201T1505Z-4b1c8e27 | persist encrypted Prana credentials into YDB on OAuth login/token and settings
+# BUILD_END: bld-20261205T1015Z-c61bd8c8 | src/yandex_oauth.py | share parse_request_payload for form/json decoding while preserving OAuth and settings handlers

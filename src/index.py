@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261201T1423Z-9b4e1c73
+# FILE_BUILD: bld-20261205T1015Z-44b60ba2 | src/index.py
 import json
 from typing import Any
 
@@ -9,6 +9,7 @@ from yandex_oauth import (
     handle_oauth_authorize_post,
     handle_oauth_token,
     handle_settings,
+    parse_request_payload,
     unpack_token,
 )
 from yandex_ui_api import handle_action, handle_discovery, handle_query, handle_unlink
@@ -71,20 +72,7 @@ def _extract_bearer_token(event: dict[str, Any]) -> str:
 
 
 def _parse_json_body(event: dict[str, Any]) -> tuple[dict[str, Any] | None, bool]:
-    body_raw = event.get("body")
-    if body_raw is None or body_raw == "":
-        return dict(event), True
-    if isinstance(body_raw, dict):
-        return body_raw, True
-    if isinstance(body_raw, str):
-        if not body_raw.strip():
-            return dict(event), True
-        try:
-            parsed = json.loads(body_raw)
-            return (parsed if isinstance(parsed, dict) else {}), True
-        except Exception:
-            return None, False
-    return dict(event), True
+    return parse_request_payload(event, allow_form_qs=False)
 
 
 def _format_response(data: dict[str, Any], raw_mode: bool, status_code: int = 200) -> dict[str, Any]:
@@ -221,4 +209,4 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261201T1423Z-9b4e1c73 | route HTML/OAuth endpoints before JSON body parsing
+# BUILD_END: bld-20261205T1015Z-44b60ba2 | src/index.py | delegate JSON body parsing to parse_request_payload

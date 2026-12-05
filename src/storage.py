@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261204T1620Z-4c8a1e72
+# FILE_BUILD: bld-20261205T1015Z-b099e95a | src/storage.py
 import json
 import threading
 from datetime import datetime, timedelta, timezone
@@ -426,7 +426,7 @@ def save_device_configs(user_id: str, data: dict[str, Any], wait_timeout: float 
                 {_yql_str(dev.get("name") or dev.get("device_name") or dev_id)},
                 {_yql_str(dev.get("co2_source") or "none")},
                 {_yql_str(dev.get("sensor_id"))},
-                {_yql_bool(dev.get("mini_heater", state.get("mini_heater", False)))},
+                {_yql_bool(state.get("mini_heater") if "mini_heater" in state else dev.get("mini_heater", False))},
                 {_yql_bool(state.get("is_on", False))},
                 {_yql_str(state.get("speed"))},
                 {_yql_double(last_sensor.get("co2_ppm", state.get("co2_ppm")))},
@@ -501,6 +501,8 @@ def save_applied_state(
                 state["updated_at"] = now_str
                 dev["state"] = state
                 dev["updated_at"] = now_str
+                if "mini_heater" in patch:
+                    dev["mini_heater"] = bool(patch["mini_heater"])
                 if mark_command:
                     dev["last_command_at"] = now_str
                 break
@@ -627,4 +629,4 @@ def append_log(user_id: str, event_type: str, details: dict[str, Any] | None = N
             ),
             flush=True,
         )
-# BUILD_END: bld-20261204T1620Z-4c8a1e72 | preserve numeric YDB Timestamp in _to_utc_iso and separate updated_at from last_command_at
+# BUILD_END: bld-20261205T1015Z-b099e95a | src/storage.py | sync top-level mini_heater in save_applied_state and prioritize state.mini_heater in save_device_configs

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261201T1505Z-6c3a9f41
+# FILE_BUILD: bld-20261205T1015Z-b0207fbb | src/yandex_ui_api.py
 import math
 from typing import Any
 
@@ -34,6 +34,27 @@ def _sync_session_credentials(user_id: str, sess: dict[str, Any]) -> tuple[str, 
     if s_email and s_pass:
         save_user_credentials(user_id, s_email, s_pass, wait_timeout=1.2)
     return s_email, s_pass
+
+
+def _get_user_context_and_devices(
+    user_id: str,
+    session: dict[str, Any] | None = None,
+) -> tuple[str, str, dict[str, dict[str, Any]]]:
+    sess = session if isinstance(session, dict) else {}
+    s_email, s_pass = _sync_session_credentials(user_id, sess)
+    cfg = load_device_configs(user_id, wait_timeout=1.2)
+    email = str(cfg.get("email") or s_email or PRANA_EMAIL).strip()
+    password = str(cfg.get("password") or s_pass or PRANA_PASSWORD)
+
+    by_id: dict[str, dict[str, Any]] = {}
+    for d in sess.get("devices") or []:
+        if isinstance(d, dict) and d.get("id"):
+            by_id[str(d["id"])] = dict(d)
+    for d in cfg.get("devices") or []:
+        if isinstance(d, dict) and d.get("id"):
+            by_id[str(d["id"])] = dict(d)
+
+    return email, password, by_id
 
 
 def build_yandex_devices(devices_cfg: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -152,19 +173,7 @@ def handle_query(
     payload: dict[str, Any],
     session: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    sess = session if isinstance(session, dict) else {}
-    s_email, s_pass = _sync_session_credentials(user_id, sess)
-    cfg = load_device_configs(user_id, wait_timeout=1.2)
-    email = str(cfg.get("email") or s_email or PRANA_EMAIL).strip()
-    password = str(cfg.get("password") or s_pass or PRANA_PASSWORD)
-
-    by_id: dict[str, dict[str, Any]] = {}
-    for d in sess.get("devices") or []:
-        if isinstance(d, dict) and d.get("id"):
-            by_id[str(d["id"])] = dict(d)
-    for d in cfg.get("devices") or []:
-        if isinstance(d, dict) and d.get("id"):
-            by_id[str(d["id"])] = dict(d)
+    email, password, by_id = _get_user_context_and_devices(user_id, session)
 
     req_payload = payload.get("payload") if isinstance(payload.get("payload"), dict) else payload
     req_devices = req_payload.get("devices") if isinstance(req_payload.get("devices"), list) else []
@@ -257,19 +266,7 @@ def handle_action(
     payload: dict[str, Any],
     session: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    sess = session if isinstance(session, dict) else {}
-    s_email, s_pass = _sync_session_credentials(user_id, sess)
-    cfg = load_device_configs(user_id, wait_timeout=1.2)
-    email = str(cfg.get("email") or s_email or PRANA_EMAIL).strip()
-    password = str(cfg.get("password") or s_pass or PRANA_PASSWORD)
-
-    by_id: dict[str, dict[str, Any]] = {}
-    for d in sess.get("devices") or []:
-        if isinstance(d, dict) and d.get("id"):
-            by_id[str(d["id"])] = dict(d)
-    for d in cfg.get("devices") or []:
-        if isinstance(d, dict) and d.get("id"):
-            by_id[str(d["id"])] = dict(d)
+    email, password, by_id = _get_user_context_and_devices(user_id, session)
 
     req_payload = payload.get("payload") if isinstance(payload.get("payload"), dict) else payload
     req_devices = req_payload.get("devices") if isinstance(req_payload.get("devices"), list) else []
@@ -336,4 +333,4 @@ def handle_action(
 def handle_unlink(user_id: str, request_id: str) -> dict[str, Any]:
     append_log(user_id, "yandex_account_unlinked", {})
     return {"request_id": request_id}
-# BUILD_END: bld-20261201T1505Z-6c3a9f41 | sync encrypted credentials from Yandex OAuth session to YDB on discovery/query/action
+# BUILD_END: bld-20261205T1015Z-b0207fbb | src/yandex_ui_api.py | reuse _get_user_context_and_devices across query and action handlers

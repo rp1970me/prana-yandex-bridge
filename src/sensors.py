@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261201T1450Z-7a9c4d13
+# FILE_BUILD: bld-20261205T1015Z-e2929764 | src/sensors.py
 import base64
 import hashlib
 import hmac
@@ -223,38 +223,38 @@ def send_prana_button(email: str, password: str, device_id: str, button_code: in
     return status2 in (200, 201, 202, 204)
 
 
-def _extract_ts_float(telemetry: dict[str, Any], keys: tuple[str, ...]) -> float | None:
+def _extract_ts_raw_items(telemetry: dict[str, Any], keys: tuple[str, ...]):
     low_map = {str(k).lower(): v for k, v in telemetry.items()}
     for key in keys:
         arr = low_map.get(key.lower())
         if isinstance(arr, list) and arr:
-            raw = arr[0].get("value") if isinstance(arr[0], dict) else arr[0]
-            try:
-                val = float(raw)
-                if math.isfinite(val):
-                    return val
-            except (TypeError, ValueError):
-                continue
+            yield arr[0].get("value") if isinstance(arr[0], dict) else arr[0]
+
+
+def _extract_ts_float(telemetry: dict[str, Any], keys: tuple[str, ...]) -> float | None:
+    for raw in _extract_ts_raw_items(telemetry, keys):
+        try:
+            val = float(raw)
+            if math.isfinite(val):
+                return val
+        except (TypeError, ValueError):
+            continue
     return None
 
 
 def _extract_ts_bool(telemetry: dict[str, Any], keys: tuple[str, ...]) -> bool | None:
-    low_map = {str(k).lower(): v for k, v in telemetry.items()}
-    for key in keys:
-        arr = low_map.get(key.lower())
-        if isinstance(arr, list) and arr:
-            raw = arr[0].get("value") if isinstance(arr[0], dict) else arr[0]
-            if isinstance(raw, bool):
-                return raw
-            s = str(raw).strip().lower()
-            if s in ("1", "true", "on", "yes", "enabled"):
-                return True
-            if s in ("0", "false", "off", "no", "disabled"):
-                return False
-            try:
-                return float(s) > 0
-            except (TypeError, ValueError):
-                continue
+    for raw in _extract_ts_raw_items(telemetry, keys):
+        if isinstance(raw, bool):
+            return raw
+        s = str(raw).strip().lower()
+        if s in ("1", "true", "on", "yes", "enabled"):
+            return True
+        if s in ("0", "false", "off", "no", "disabled"):
+            return False
+        try:
+            return float(s) > 0
+        except (TypeError, ValueError):
+            continue
     return None
 
 
@@ -523,4 +523,4 @@ def poll_sensor_branch(
         "humidity": q_hum,
         "ok": True,
     }
-# BUILD_END: bld-20261201T1450Z-7a9c4d13 | support temperature_2/temperature_1, powerPosition/heaterPosition/defrostingPosition, trim device names
+# BUILD_END: bld-20261205T1015Z-e2929764 | src/sensors.py | reuse _extract_ts_raw_items generator in telemetry parsing
