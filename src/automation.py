@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261204T1645Z-3f9a71c2
+# FILE_BUILD: bld-20261205T1045Z-2372a49c | src/automation.py
 import time
 from typing import Any
 
@@ -12,7 +12,7 @@ from config import (
     PRANA_PASSWORD,
     PRESET_BUTTONS,
 )
-from sensors import poll_sensor_branch, send_prana_button
+from sensors import poll_sensor_branch, send_prana_button_with_diag
 from storage import (
     append_analytics_row,
     append_log,
@@ -28,16 +28,19 @@ def _send_buttons_batch(
     dev_id: str,
     buttons: list[int],
     step_delay: float = 0.05,
-) -> bool:
+) -> tuple[bool, list[dict[str, Any]]]:
     ok = True
+    steps: list[dict[str, Any]] = []
     total = len(buttons)
     for idx, btn in enumerate(buttons):
-        ok = send_prana_button(email, password, dev_id, btn) and ok
+        btn_ok, diag = send_prana_button_with_diag(email, password, dev_id, btn)
+        steps.append(diag)
+        ok = btn_ok and ok
         if not ok:
-            return False
+            return False, steps
         if idx < total - 1 and step_delay > 0:
             time.sleep(step_delay)
-    return ok
+    return ok, steps
 
 
 def apply_prana_command(
@@ -77,29 +80,40 @@ def apply_prana_command(
 
     between_groups_delay = min(0.35, max(0.0, float(POWER_ON_STEP_DELAY_SEC)))
     ok = True
+    steps: list[dict[str, Any]] = []
 
     if not target_on:
         if cur_heater:
-            ok = send_prana_button(eff_email, eff_password, dev_id, 5) and ok
+            btn_ok, diag = send_prana_button_with_diag(eff_email, eff_password, dev_id, 5)
+            steps.append(diag)
+            ok = btn_ok and ok
             if ok and between_groups_delay > 0:
                 time.sleep(between_groups_delay)
         if ok:
-            ok = send_prana_button(eff_email, eff_password, dev_id, 10) and ok
+            btn_ok, diag = send_prana_button_with_diag(eff_email, eff_password, dev_id, 10)
+            steps.append(diag)
+            ok = btn_ok and ok
         target_heater = False
     else:
         if not cur_on or target_speed != saved_speed:
             target_btns = list(PRESET_BUTTONS.get(target_speed, PRESET_BUTTONS["quiet"]))
-            ok = _send_buttons_batch(eff_email, eff_password, dev_id, target_btns, step_delay=0.05) and ok
+            batch_ok, batch_steps = _send_buttons_batch(eff_email, eff_password, dev_id, target_btns, step_delay=0.05)
+            steps.extend(batch_steps)
+            ok = batch_ok and ok
 
         if ok and target_heater != cur_heater:
             if between_groups_delay > 0:
                 time.sleep(between_groups_delay)
-            ok = send_prana_button(eff_email, eff_password, dev_id, 5) and ok
+            btn_ok, diag = send_prana_button_with_diag(eff_email, eff_password, dev_id, 5)
+            steps.append(diag)
+            ok = btn_ok and ok
 
         if ok and target_defrost != cur_defrost:
             if between_groups_delay > 0:
                 time.sleep(between_groups_delay)
-            ok = send_prana_button(eff_email, eff_password, dev_id, 22) and ok
+            btn_ok, diag = send_prana_button_with_diag(eff_email, eff_password, dev_id, 22)
+            steps.append(diag)
+            ok = btn_ok and ok
 
     patch = {
         "is_on": target_on,
@@ -107,10 +121,46 @@ def apply_prana_command(
         "mini_heater": target_heater,
         "defrost": target_defrost,
     }
+    cur_state = {
+        "is_on": cur_on,
+        "speed": saved_speed or None,
+        "mini_heater": cur_heater,
+        "defrost": cur_defrost,
+    }
+    req_params = {
+        "is_on": is_on,
+        "speed": speed,
+        "mini_heater": mini_heater,
+        "defrost": defrost,
+    }
     if ok:
         save_applied_state(user_id, dev_id, patch, mark_command=True)
+        if DEBUG_MODE:
+            append_log(
+                user_id,
+                "prana_command_trace",
+                {
+                    "device_id": dev_id,
+                    "cur": cur_state,
+                    "req": req_params,
+                    "target": patch,
+                    "steps": steps,
+                },
+                level="debug",
+            )
     else:
-        append_log(user_id, "prana_command_failed", {"device_id": dev_id, "patch": patch}, level="error")
+        append_log(
+            user_id,
+            "prana_command_failed",
+            {
+                "device_id": dev_id,
+                "cur": cur_state,
+                "req": req_params,
+                "patch": patch,
+                "steps": steps,
+            },
+            level="error",
+        )
     return {"ok": ok, "state": patch}
 
 
@@ -229,4 +279,4 @@ def run_cron_automation() -> dict[str, Any]:
             })
 
     return {"status": "ok", "processed": processed, "changed": changed}
-# BUILD_END: bld-20261204T1645Z-3f9a71c2 | send single target speed preset on power-on (saved speed or quiet)
+# BUILD_END: bld-20261205T1045Z-2372a49c | src/automation.py | log command decision trace and RPC button diagnostics in apply_prana_command

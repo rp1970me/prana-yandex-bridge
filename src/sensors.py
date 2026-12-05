@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261205T1015Z-e2929764 | src/sensors.py
+# FILE_BUILD: bld-20261205T1045Z-fc2b5da5 | src/sensors.py
 import base64
 import hashlib
 import hmac
@@ -202,9 +202,28 @@ def fetch_prana_telemetry(email: str, password: str, device_id: str) -> dict[str
     return data
 
 
-def send_prana_button(email: str, password: str, device_id: str, button_code: int) -> bool:
-    cmd_body = {"method": "buttonClicked", "params": {"buttonNumber": int(button_code)}}
-    status, _ = prana_request(
+def _compact_rpc_resp(data: Any) -> Any:
+    if data is None or isinstance(data, (bool, int, float)):
+        return data
+    if isinstance(data, str):
+        s = data.strip()
+        return s[:200] + "..." if len(s) > 200 else s
+    if isinstance(data, dict):
+        return {str(k): _compact_rpc_resp(v) for k, v in list(data.items())[:10]}
+    if isinstance(data, list):
+        return [_compact_rpc_resp(v) for v in data[:5]]
+    return str(data)[:200]
+
+
+def send_prana_button_with_diag(
+    email: str,
+    password: str,
+    device_id: str,
+    button_code: int,
+) -> tuple[bool, dict[str, Any]]:
+    btn = int(button_code)
+    cmd_body = {"method": "buttonClicked", "params": {"buttonNumber": btn}}
+    status, data = prana_request(
         f"/api/rpc/twoway/{device_id}",
         email=email,
         password=password,
@@ -212,15 +231,33 @@ def send_prana_button(email: str, password: str, device_id: str, button_code: in
         body=cmd_body,
     )
     if status in (200, 201, 202, 204):
-        return True
-    status2, _ = prana_request(
+        return True, {
+            "button": btn,
+            "endpoint": "/api/rpc/twoway",
+            "status": status,
+            "resp": _compact_rpc_resp(data),
+        }
+    status2, data2 = prana_request(
         f"/api/plugins/rpc/twoway/{device_id}",
         email=email,
         password=password,
         method="POST",
         body=cmd_body,
     )
-    return status2 in (200, 201, 202, 204)
+    ok2 = status2 in (200, 201, 202, 204)
+    return ok2, {
+        "button": btn,
+        "endpoint": "/api/plugins/rpc/twoway",
+        "primary_status": status,
+        "primary_resp": _compact_rpc_resp(data),
+        "status": status2,
+        "resp": _compact_rpc_resp(data2),
+    }
+
+
+def send_prana_button(email: str, password: str, device_id: str, button_code: int) -> bool:
+    ok, _ = send_prana_button_with_diag(email, password, device_id, button_code)
+    return ok
 
 
 def _extract_ts_raw_items(telemetry: dict[str, Any], keys: tuple[str, ...]):
@@ -523,4 +560,4 @@ def poll_sensor_branch(
         "humidity": q_hum,
         "ok": True,
     }
-# BUILD_END: bld-20261205T1015Z-e2929764 | src/sensors.py | reuse _extract_ts_raw_items generator in telemetry parsing
+# BUILD_END: bld-20261205T1045Z-fc2b5da5 | src/sensors.py | add send_prana_button_with_diag with endpoint, status and compact response diagnostics
