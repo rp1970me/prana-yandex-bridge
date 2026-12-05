@@ -1,4 +1,4 @@
-# FILE_BUILD: 20261204113700
+# FILE_BUILD: bld-20261205T1305Z-3e6b246e | src/telemetry_trigger.py
 from datetime import datetime, timezone
 from typing import Any
 
@@ -11,7 +11,9 @@ from sensors import (
 from storage import (
     append_log,
     list_all_user_configs,
+    load_lookahead_state,
     save_applied_state,
+    save_lookahead_state,
     save_sensor_state,
 )
 
@@ -157,6 +159,31 @@ def reconcile_device_state(
             "sensor_patch": sensor_patch,
         },
     )
+    if "speed" in forced_changes or "is_on" in forced_changes:
+        lh_state = load_lookahead_state(user_id, dev_id)
+        prev_hold = lh_state.get("hold_until")
+        prev_reset = lh_state.get("window_reset_at")
+        save_lookahead_state(
+            user_id,
+            dev_id,
+            {
+                **lh_state,
+                "hold_until": None,
+                "window_reset_at": None,
+                "last_target_speed": state_patch.get("speed", lh_state.get("last_target_speed")),
+            },
+        )
+        append_log(
+            user_id,
+            "predictive_state_reset_on_sync",
+            {
+                "device_id": dev_id,
+                "forced_changes": {k: v for k, v in forced_changes.items() if k in ("speed", "is_on")},
+                "prev_hold_until": prev_hold,
+                "prev_window_reset_at": prev_reset,
+            },
+            level="warn",
+        )
     return True
 
 
@@ -245,3 +272,4 @@ def run_telemetry_poll_trigger() -> dict[str, Any]:
         "skipped_stale_telemetry": skipped_stale_telemetry,
     }
 # BUILD_END: 20261204113700 | command-only cooldown and skip telemetry older than last_command_at
+# BUILD_END: bld-20261205T1305Z-3e6b246e | src/telemetry_trigger.py | reset predictive hold_until and window_reset_at when telemetry_forced_sync rolls back speed or is_on

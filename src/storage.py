@@ -1,11 +1,26 @@
-# FILE_BUILD: bld-20261205T1015Z-b099e95a | src/storage.py
+# FILE_BUILD: bld-20261205T1305Z-2d8b7219 | src/storage.py
 import json
+import math
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from config import (
+    AUTO_SPEED_GREEN,
+    AUTO_SPEED_RED,
+    AUTO_SPEED_YELLOW,
+    CO2_HYSTERESIS_PPM,
+    CO2_IGNORE_NEGATIVE_SLOPE,
+    CO2_LOOK_AHEAD_MINUTES,
+    CO2_MIN_HOLD_MINUTES,
+    CO2_MIN_POINTS,
+    CO2_MIN_R2,
+    CO2_MIN_SLOPE_PPM_H,
+    CO2_PREDICTIVE_ENABLED,
+    CO2_RED_PPM,
+    CO2_WINDOW_MINUTES,
+    CO2_YELLOW_PPM,
     DEBUG_MODE,
     LOGS_DIR,
     PRANA_EMAIL,
@@ -26,6 +41,7 @@ _YDB_DRIVER = None
 _YDB_POOL = None
 _YDB_LOCK = threading.Lock()
 _CRED_TABLE_READY = False
+_REGULATION_TABLES_READY = False
 
 try:
     import ydb
@@ -200,11 +216,20 @@ def _yql_bool(val: Any) -> str:
 
 
 def _yql_double(val: Any) -> str:
-    if val is None or val == "":
+    if val is None or val == "" or isinstance(val, bool):
         return "NULL"
     try:
         num = float(val)
-        return "NULL" if num != num else repr(num)
+        return repr(num) if math.isfinite(num) else "NULL"
+    except (ValueError, TypeError):
+        return "NULL"
+
+
+def _yql_int(val: Any) -> str:
+    if val is None or val == "" or isinstance(val, bool):
+        return "NULL"
+    try:
+        return str(int(val))
     except (ValueError, TypeError):
         return "NULL"
 
@@ -512,6 +537,323 @@ def save_applied_state(
     return updated
 
 
+def _ensure_regulation_tables(wait_timeout: float = 2.0) -> None:
+    global _REGULATION_TABLES_READY
+    if _REGULATION_TABLES_READY:
+        return
+    ddl_rules = """
+    CREATE TABLE co2_regulation_rules (
+        user_id Utf8 NOT NULL,
+        device_id Utf8 NOT NULL,
+        device_name Utf8,
+        predictive_enabled Bool,
+        yellow_ppm Double,
+        red_ppm Double,
+        hysteresis_ppm Double,
+        window_minutes Int32,
+        look_ahead_minutes Int32,
+        min_r2 Double,
+        min_slope_ppm_h Double,
+        min_hold_minutes Int32,
+        min_points Int32,
+        ignore_negative_slope Bool,
+        speed_green Utf8,
+        speed_yellow Utf8,
+        speed_red Utf8,
+        updated_at Timestamp,
+        PRIMARY KEY (user_id, device_id)
+    );
+    """
+    _ydb_scheme_exec(ddl_rules, wait_timeout=wait_timeout)
+
+    lookahead_cols = (
+        ("hold_until", "Timestamp"),
+        ("window_reset_at", "Timestamp"),
+        ("last_predictive_at", "Timestamp"),
+        ("last_slope_ppm_h", "Double"),
+        ("last_r2", "Double"),
+        ("last_predicted_co2", "Double"),
+        ("last_eff_co2", "Double"),
+        ("last_target_speed", "Utf8"),
+    )
+    for col_name, col_type in lookahead_cols:
+        _ydb_scheme_exec(
+            f"ALTER TABLE co2_lookahead_state ADD COLUMN {col_name} {col_type};",
+            wait_timeout=wait_timeout,
+        )
+    _REGULATION_TABLES_READY = True
+
+
+def default_regulation_rule(user_id: str, device_id: str, device_name: str = "") -> dict[str, Any]:
+    return {
+        "user_id": str(user_id or "").strip(),
+        "device_id": str(device_id or "").strip(),
+        "device_name": str(device_name or device_id or "").strip(),
+        "predictive_enabled": bool(CO2_PREDICTIVE_ENABLED),
+        "yellow_ppm": float(CO2_YELLOW_PPM),
+        "red_ppm": float(CO2_RED_PPM),
+        "hysteresis_ppm": float(CO2_HYSTERESIS_PPM),
+        "window_minutes": int(CO2_WINDOW_MINUTES),
+        "look_ahead_minutes": int(CO2_LOOK_AHEAD_MINUTES),
+        "min_r2": float(CO2_MIN_R2),
+        "min_slope_ppm_h": float(CO2_MIN_SLOPE_PPM_H),
+        "min_hold_minutes": int(CO2_MIN_HOLD_MINUTES),
+        "min_points": int(CO2_MIN_POINTS),
+        "ignore_negative_slope": bool(CO2_IGNORE_NEGATIVE_SLOPE),
+        "speed_green": str(AUTO_SPEED_GREEN),
+        "speed_yellow": str(AUTO_SPEED_YELLOW),
+        "speed_red": str(AUTO_SPEED_RED),
+    }
+
+
+def _pick_float(val: Any, fallback: float) -> float:
+    if val is None or isinstance(val, bool):
+        return fallback
+    try:
+        num = float(val)
+        return num if math.isfinite(num) else fallback
+    except (TypeError, ValueError):
+        return fallback
+
+
+def _pick_int(val: Any, fallback: int) -> int:
+    if val is None or isinstance(val, bool):
+        return fallback
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return fallback
+
+
+def save_device_regulation_rule(rule: dict[str, Any], wait_timeout: float = 2.0) -> bool:
+    uid = str(rule.get("user_id") or "").strip()
+    dev_id = str(rule.get("device_id") or "").strip()
+    if not uid or not dev_id:
+        return False
+    try:
+        _ensure_regulation_tables(wait_timeout=wait_timeout)
+        query = f"""
+        UPSERT INTO co2_regulation_rules (
+            user_id, device_id, device_name, predictive_enabled,
+            yellow_ppm, red_ppm, hysteresis_ppm,
+            window_minutes, look_ahead_minutes, min_r2, min_slope_ppm_h,
+            min_hold_minutes, min_points, ignore_negative_slope,
+            speed_green, speed_yellow, speed_red, updated_at
+        ) VALUES (
+            {_yql_str(uid)},
+            {_yql_str(dev_id)},
+            {_yql_str(rule.get("device_name") or dev_id)},
+            {_yql_bool(rule.get("predictive_enabled", True))},
+            {_yql_double(rule.get("yellow_ppm"))},
+            {_yql_double(rule.get("red_ppm"))},
+            {_yql_double(rule.get("hysteresis_ppm"))},
+            {_yql_int(rule.get("window_minutes"))},
+            {_yql_int(rule.get("look_ahead_minutes"))},
+            {_yql_double(rule.get("min_r2"))},
+            {_yql_double(rule.get("min_slope_ppm_h"))},
+            {_yql_int(rule.get("min_hold_minutes"))},
+            {_yql_int(rule.get("min_points"))},
+            {_yql_bool(rule.get("ignore_negative_slope", True))},
+            {_yql_str(rule.get("speed_green") or AUTO_SPEED_GREEN)},
+            {_yql_str(rule.get("speed_yellow") or AUTO_SPEED_YELLOW)},
+            {_yql_str(rule.get("speed_red") or AUTO_SPEED_RED)},
+            {_yql_ts(_now_iso())}
+        );
+        """
+        _ydb_exec(query, wait_timeout=wait_timeout)
+        return True
+    except Exception as exc:
+        append_log(uid, "ydb_regulation_rule_write_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
+        return False
+
+
+def load_device_regulation_rule(
+    user_id: str,
+    device_id: str,
+    device_name: str = "",
+    ensure_row: bool = True,
+    wait_timeout: float = 1.5,
+) -> dict[str, Any]:
+    uid = str(user_id or "").strip()
+    dev_id = str(device_id or "").strip()
+    rule = default_regulation_rule(uid, dev_id, device_name=device_name)
+    if not uid or not dev_id:
+        return rule
+    try:
+        _ensure_regulation_tables(wait_timeout=wait_timeout)
+        query = f"""
+        SELECT
+            device_name, predictive_enabled, yellow_ppm, red_ppm, hysteresis_ppm,
+            window_minutes, look_ahead_minutes, min_r2, min_slope_ppm_h,
+            min_hold_minutes, min_points, ignore_negative_slope,
+            speed_green, speed_yellow, speed_red
+        FROM co2_regulation_rules
+        WHERE user_id = {_yql_str(uid)} AND device_id = {_yql_str(dev_id)};
+        """
+        res = _ydb_exec(query, wait_timeout=wait_timeout)
+        if res and res[0].rows:
+            r = res[0].rows[0]
+            if r.get("predictive_enabled") is not None:
+                rule["predictive_enabled"] = bool(r.get("predictive_enabled"))
+            rule["device_name"] = _decode_val(r.get("device_name")) or rule["device_name"]
+            rule["yellow_ppm"] = _pick_float(r.get("yellow_ppm"), rule["yellow_ppm"])
+            rule["red_ppm"] = _pick_float(r.get("red_ppm"), rule["red_ppm"])
+            rule["hysteresis_ppm"] = _pick_float(r.get("hysteresis_ppm"), rule["hysteresis_ppm"])
+            rule["window_minutes"] = max(5, _pick_int(r.get("window_minutes"), rule["window_minutes"]))
+            rule["look_ahead_minutes"] = max(0, _pick_int(r.get("look_ahead_minutes"), rule["look_ahead_minutes"]))
+            rule["min_r2"] = min(1.0, max(0.0, _pick_float(r.get("min_r2"), rule["min_r2"])))
+            rule["min_slope_ppm_h"] = max(0.0, _pick_float(r.get("min_slope_ppm_h"), rule["min_slope_ppm_h"]))
+            rule["min_hold_minutes"] = max(0, _pick_int(r.get("min_hold_minutes"), rule["min_hold_minutes"]))
+            rule["min_points"] = max(3, _pick_int(r.get("min_points"), rule["min_points"]))
+            if r.get("ignore_negative_slope") is not None:
+                rule["ignore_negative_slope"] = bool(r.get("ignore_negative_slope"))
+            rule["speed_green"] = (_decode_val(r.get("speed_green")) or rule["speed_green"]).strip()
+            rule["speed_yellow"] = (_decode_val(r.get("speed_yellow")) or rule["speed_yellow"]).strip()
+            rule["speed_red"] = (_decode_val(r.get("speed_red")) or rule["speed_red"]).strip()
+            return rule
+        if ensure_row:
+            if save_device_regulation_rule(rule, wait_timeout=wait_timeout):
+                append_log(
+                    uid,
+                    "co2_regulation_rule_seeded",
+                    {
+                        "device_id": dev_id,
+                        "device_name": rule["device_name"],
+                        "red_ppm": rule["red_ppm"],
+                        "window_minutes": rule["window_minutes"],
+                        "look_ahead_minutes": rule["look_ahead_minutes"],
+                        "min_hold_minutes": rule["min_hold_minutes"],
+                    },
+                )
+    except Exception as exc:
+        append_log(uid, "ydb_regulation_rule_read_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
+    return rule
+
+
+def load_recent_co2_points(
+    user_id: str,
+    device_id: str,
+    window_minutes: int,
+    min_ts: Any = None,
+    wait_timeout: float = 1.5,
+) -> list[tuple[datetime, float]]:
+    uid = str(user_id or "").strip()
+    dev_id = str(device_id or "").strip()
+    if not uid or not dev_id or window_minutes <= 0:
+        return []
+    since_dt = datetime.now(timezone.utc) - timedelta(minutes=int(window_minutes))
+    if min_ts is not None and min_ts != "":
+        try:
+            min_iso = _to_utc_iso(min_ts)
+            min_dt = datetime.fromisoformat(min_iso.replace("Z", "+00:00"))
+            if min_dt > since_dt:
+                since_dt = min_dt
+        except Exception:
+            pass
+    since_utc = since_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    points: list[tuple[datetime, float]] = []
+    try:
+        query = f"""
+        SELECT ts, co2_ppm
+        FROM telemetry_points
+        WHERE user_id = {_yql_str(uid)}
+          AND device_id = {_yql_str(dev_id)}
+          AND ts >= Timestamp("{since_utc}")
+        ORDER BY ts ASC;
+        """
+        res = _ydb_exec(query, wait_timeout=wait_timeout)
+        if res and res[0].rows:
+            for r in res[0].rows:
+                raw_co2 = r.get("co2_ppm")
+                if raw_co2 is None or isinstance(raw_co2, bool):
+                    continue
+                try:
+                    co2_val = float(raw_co2)
+                except (TypeError, ValueError):
+                    continue
+                if not math.isfinite(co2_val) or co2_val <= 0:
+                    continue
+                raw_ts = r.get("ts")
+                if raw_ts is None:
+                    continue
+                ts_iso = _to_utc_iso(raw_ts)
+                dt = datetime.fromisoformat(ts_iso.replace("Z", "+00:00"))
+                points.append((dt, co2_val))
+    except Exception as exc:
+        append_log(uid, "ydb_recent_co2_read_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
+    return points
+
+
+def load_lookahead_state(user_id: str, device_id: str, wait_timeout: float = 1.5) -> dict[str, Any]:
+    uid = str(user_id or "").strip()
+    dev_id = str(device_id or "").strip()
+    if not uid or not dev_id:
+        return {}
+    try:
+        _ensure_regulation_tables(wait_timeout=wait_timeout)
+        query = f"""
+        SELECT
+            hold_until, window_reset_at, last_predictive_at, last_slope_ppm_h, last_r2,
+            last_predicted_co2, last_eff_co2, last_target_speed, updated_at
+        FROM co2_lookahead_state
+        WHERE user_id = {_yql_str(uid)} AND device_id = {_yql_str(dev_id)};
+        """
+        res = _ydb_exec(query, wait_timeout=wait_timeout)
+        if res and res[0].rows:
+            r = res[0].rows[0]
+            hold_raw = r.get("hold_until")
+            reset_raw = r.get("window_reset_at")
+            pred_raw = r.get("last_predictive_at")
+            upd_raw = r.get("updated_at")
+            return {
+                "hold_until": _to_utc_iso(hold_raw) if hold_raw is not None else None,
+                "window_reset_at": _to_utc_iso(reset_raw) if reset_raw is not None else None,
+                "last_predictive_at": _to_utc_iso(pred_raw) if pred_raw is not None else None,
+                "last_slope_ppm_h": r.get("last_slope_ppm_h"),
+                "last_r2": r.get("last_r2"),
+                "last_predicted_co2": r.get("last_predicted_co2"),
+                "last_eff_co2": r.get("last_eff_co2"),
+                "last_target_speed": _decode_val(r.get("last_target_speed")),
+                "updated_at": _to_utc_iso(upd_raw) if upd_raw is not None else None,
+            }
+    except Exception as exc:
+        append_log(uid, "ydb_lookahead_read_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
+    return {}
+
+
+def save_lookahead_state(user_id: str, device_id: str, state: dict[str, Any], wait_timeout: float = 1.5) -> bool:
+    uid = str(user_id or "").strip()
+    dev_id = str(device_id or "").strip()
+    if not uid or not dev_id:
+        return False
+    try:
+        _ensure_regulation_tables(wait_timeout=wait_timeout)
+        query = f"""
+        UPSERT INTO co2_lookahead_state (
+            user_id, device_id, hold_until, window_reset_at, last_predictive_at,
+            last_slope_ppm_h, last_r2, last_predicted_co2, last_eff_co2,
+            last_target_speed, updated_at
+        ) VALUES (
+            {_yql_str(uid)},
+            {_yql_str(dev_id)},
+            {_yql_ts(state.get("hold_until"))},
+            {_yql_ts(state.get("window_reset_at"))},
+            {_yql_ts(state.get("last_predictive_at"))},
+            {_yql_double(state.get("last_slope_ppm_h"))},
+            {_yql_double(state.get("last_r2"))},
+            {_yql_double(state.get("last_predicted_co2"))},
+            {_yql_double(state.get("last_eff_co2"))},
+            {_yql_str(state.get("last_target_speed"))},
+            {_yql_ts(_now_iso())}
+        );
+        """
+        _ydb_exec(query, wait_timeout=wait_timeout)
+        return True
+    except Exception as exc:
+        append_log(uid, "ydb_lookahead_write_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
+        return False
+
+
 def append_analytics_row(user_id: str, row: dict[str, Any]) -> None:
     uid = str(user_id or "").strip()
     dev_id = str(row.get("device_id") or "").strip()
@@ -629,4 +971,4 @@ def append_log(user_id: str, event_type: str, details: dict[str, Any] | None = N
             ),
             flush=True,
         )
-# BUILD_END: bld-20261205T1015Z-b099e95a | src/storage.py | sync top-level mini_heater in save_applied_state and prioritize state.mini_heater in save_device_configs
+# BUILD_END: bld-20261205T1305Z-2d8b7219 | src/storage.py | add window_reset_at to co2_lookahead_state, min_ts filter in load_recent_co2_points, and co2_regulation_rule_seeded log

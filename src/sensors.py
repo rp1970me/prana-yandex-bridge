@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261205T1045Z-fc2b5da5 | src/sensors.py
+# FILE_BUILD: bld-20261205T1235Z-44d1f6b3 | src/sensors.py
 import base64
 import hashlib
 import hmac
@@ -483,25 +483,35 @@ def quantize_step(value: float | None, step: float) -> float | None:
     return round(round(value / step) * step, 2)
 
 
-def compute_co2_level(co2_ppm: float | None, prev_level: str | None = None) -> str | None:
+def compute_co2_level(
+    co2_ppm: float | None,
+    prev_level: str | None = None,
+    *,
+    yellow_ppm: float | None = None,
+    red_ppm: float | None = None,
+    hysteresis_ppm: float | None = None,
+) -> str | None:
     if co2_ppm is None or not math.isfinite(co2_ppm) or co2_ppm <= 0:
         return None
-    hyst = max(0.0, CO2_HYSTERESIS_PPM)
+    y_thr = float(yellow_ppm) if yellow_ppm is not None and math.isfinite(float(yellow_ppm)) else CO2_YELLOW_PPM
+    r_thr = float(red_ppm) if red_ppm is not None and math.isfinite(float(red_ppm)) else CO2_RED_PPM
+    h_raw = float(hysteresis_ppm) if hysteresis_ppm is not None and math.isfinite(float(hysteresis_ppm)) else CO2_HYSTERESIS_PPM
+    hyst = max(0.0, h_raw)
     if prev_level == "red":
-        if co2_ppm >= CO2_RED_PPM - hyst:
+        if co2_ppm >= r_thr - hyst:
             return "red"
-        if co2_ppm >= CO2_YELLOW_PPM - hyst:
+        if co2_ppm >= y_thr - hyst:
             return "yellow"
         return "green"
     if prev_level == "yellow":
-        if co2_ppm >= CO2_RED_PPM:
+        if co2_ppm >= r_thr:
             return "red"
-        if co2_ppm >= CO2_YELLOW_PPM - hyst:
+        if co2_ppm >= y_thr - hyst:
             return "yellow"
         return "green"
-    if co2_ppm >= CO2_RED_PPM:
+    if co2_ppm >= r_thr:
         return "red"
-    if co2_ppm >= CO2_YELLOW_PPM:
+    if co2_ppm >= y_thr:
         return "yellow"
     return "green"
 
@@ -560,4 +570,4 @@ def poll_sensor_branch(
         "humidity": q_hum,
         "ok": True,
     }
-# BUILD_END: bld-20261205T1045Z-fc2b5da5 | src/sensors.py | add send_prana_button_with_diag with endpoint, status and compact response diagnostics
+# BUILD_END: bld-20261205T1235Z-44d1f6b3 | src/sensors.py | support per-device thresholds in compute_co2_level

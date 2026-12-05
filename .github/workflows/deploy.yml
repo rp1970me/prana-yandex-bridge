@@ -1,3 +1,4 @@
+# FILE_BUILD: bld-20261205T1314Z-4d92e5b1 | .github/workflows/deploy.yml
 name: Deploy Prana Bridge & Sync Code
 
 on:
@@ -16,6 +17,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
+
+      - name: Validate Python syntax
+        run: python3 -m py_compile src/*.py
 
       - name: Install Yandex Cloud CLI
         run: |
@@ -99,3 +103,4 @@ jobs:
           subprocess.run(cmd, check=True)
           EOF
           rm -f versions.json
+# BUILD_END: bld-20261205T1314Z-4d92e5b1 | .github/workflows/deploy.yml | add py_compile validation before Cloud Function deploy

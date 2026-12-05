@@ -1,5 +1,7 @@
-# FILE_BUILD: bld-20261205T1045Z-2372a49c | src/automation.py
+# FILE_BUILD: bld-20261205T1305Z-6926f180 | src/automation.py
+import math
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from config import (
@@ -12,12 +14,16 @@ from config import (
     PRANA_PASSWORD,
     PRESET_BUTTONS,
 )
-from sensors import poll_sensor_branch, send_prana_button_with_diag
+from sensors import compute_co2_level, poll_sensor_branch, send_prana_button_with_diag
 from storage import (
     append_analytics_row,
     append_log,
     list_all_user_configs,
+    load_device_regulation_rule,
+    load_lookahead_state,
+    load_recent_co2_points,
     save_applied_state,
+    save_lookahead_state,
     save_sensor_state,
 )
 
@@ -164,6 +170,252 @@ def apply_prana_command(
     return {"ok": ok, "state": patch}
 
 
+_SPEED_RANK = {
+    "quiet": 0,
+    "low": 1,
+    "medium": 2,
+    "high": 3,
+    "turbo": 4,
+}
+
+
+def _compute_ols_trend(
+    points: list[tuple[datetime, float]],
+    min_points: int = 10,
+) -> tuple[float | None, float | None, int]:
+    n = len(points)
+    if n < max(3, int(min_points)):
+        return None, None, n
+    t0 = points[0][0]
+    xs = [(ts - t0).total_seconds() / 3600.0 for ts, _ in points]
+    ys = [float(val) for _, val in points]
+    x_mean = sum(xs) / n
+    y_mean = sum(ys) / n
+    s_xx = sum((x - x_mean) ** 2 for x in xs)
+    if s_xx <= 1e-9:
+        return None, None, n
+    s_xy = sum((x - x_mean) * (y - y_mean) for x, y in zip(xs, ys))
+    slope = s_xy / s_xx
+    intercept = y_mean - slope * x_mean
+    ss_tot = sum((y - y_mean) ** 2 for y in ys)
+    if ss_tot <= 1e-9:
+        r2 = 0.0
+    else:
+        ss_res = sum((y - (intercept + slope * x)) ** 2 for x, y in zip(xs, ys))
+        r2 = max(0.0, 1.0 - ss_res / ss_tot)
+    if not (math.isfinite(slope) and math.isfinite(r2)):
+        return None, None, n
+    return slope, r2, n
+
+
+def _speed_to_level(speed: str | None, rule: dict[str, Any]) -> str | None:
+    sp = str(speed or "").strip()
+    if not sp:
+        return None
+    if sp == rule.get("speed_red"):
+        return "red"
+    if sp == rule.get("speed_yellow"):
+        return "yellow"
+    if sp == rule.get("speed_green"):
+        return "green"
+    return None
+
+
+def _target_speed_for_rule(level: str | None, rule: dict[str, Any]) -> str | None:
+    if level == "red":
+        return str(rule.get("speed_red") or AUTO_SPEED_RED)
+    if level == "yellow":
+        return str(rule.get("speed_yellow") or AUTO_SPEED_YELLOW)
+    if level == "green":
+        return str(rule.get("speed_green") or AUTO_SPEED_GREEN)
+    return None
+
+
+def _parse_utc_dt(raw: Any) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        s = raw.strip()
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        dt = datetime.fromisoformat(s)
+        return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+def _evaluate_predictive_control(
+    user_id: str,
+    dev_id: str,
+    dev_name: str,
+    cur_co2: Any,
+    prev_sensor_level: str | None,
+    cur_on: bool,
+    cur_speed: str,
+    auto_enabled: bool,
+) -> dict[str, Any]:
+    rule = load_device_regulation_rule(user_id, dev_id, device_name=dev_name, ensure_row=True)
+    if cur_co2 is None or isinstance(cur_co2, bool):
+        return {
+            "fact_level": prev_sensor_level,
+            "eff_level": prev_sensor_level,
+            "target_speed": None,
+            "eff_co2": None,
+            "predicted_co2": None,
+            "slope_ppm_h": None,
+            "r2": None,
+            "n_points": 0,
+            "trend_valid": False,
+            "hold_blocked": False,
+        }
+    try:
+        co2_val = float(cur_co2)
+    except (TypeError, ValueError):
+        co2_val = float("nan")
+    if not math.isfinite(co2_val) or co2_val <= 0:
+        return {
+            "fact_level": prev_sensor_level,
+            "eff_level": prev_sensor_level,
+            "target_speed": None,
+            "eff_co2": None,
+            "predicted_co2": None,
+            "slope_ppm_h": None,
+            "r2": None,
+            "n_points": 0,
+            "trend_valid": False,
+            "hold_blocked": False,
+        }
+
+    fact_level = compute_co2_level(
+        co2_val,
+        prev_level=prev_sensor_level,
+        yellow_ppm=rule["yellow_ppm"],
+        red_ppm=rule["red_ppm"],
+        hysteresis_ppm=rule["hysteresis_ppm"],
+    )
+
+    if not auto_enabled:
+        return {
+            "fact_level": fact_level,
+            "eff_level": fact_level,
+            "target_speed": None,
+            "eff_co2": co2_val,
+            "predicted_co2": None,
+            "slope_ppm_h": None,
+            "r2": None,
+            "n_points": 0,
+            "trend_valid": False,
+            "hold_blocked": False,
+        }
+
+    now_utc = datetime.now(timezone.utc)
+    lh_state = load_lookahead_state(user_id, dev_id)
+    window_reset_at = lh_state.get("window_reset_at")
+    slope_ppm_h: float | None = None
+    r2: float | None = None
+    n_pts = 0
+    trend_valid = False
+    predicted_co2: float | None = None
+    eff_co2 = co2_val
+    reason = "reactive_only"
+
+    if not rule.get("predictive_enabled", True):
+        reason = "predictive_disabled"
+    else:
+        pts = load_recent_co2_points(
+            user_id,
+            dev_id,
+            int(rule["window_minutes"]),
+            min_ts=window_reset_at,
+        )
+        if not pts or (now_utc - pts[-1][0]).total_seconds() >= 5.0:
+            pts.append((now_utc, co2_val))
+        slope_ppm_h, r2, n_pts = _compute_ols_trend(pts, min_points=int(rule["min_points"]))
+        if n_pts < int(rule["min_points"]) or slope_ppm_h is None or r2 is None:
+            reason = "insufficient_points"
+        elif r2 < float(rule["min_r2"]):
+            reason = "low_r2"
+        else:
+            min_slope = float(rule["min_slope_ppm_h"])
+            if rule.get("ignore_negative_slope", True):
+                slope_ok = slope_ppm_h >= min_slope
+            else:
+                slope_ok = abs(slope_ppm_h) >= min_slope
+            if not slope_ok:
+                reason = "slope_below_min"
+            else:
+                trend_valid = True
+                predicted_co2 = co2_val + slope_ppm_h * (float(rule["look_ahead_minutes"]) / 60.0)
+                if rule.get("ignore_negative_slope", True):
+                    eff_co2 = max(co2_val, predicted_co2)
+                else:
+                    eff_co2 = max(0.0, predicted_co2)
+
+    prev_eff_level = _speed_to_level(cur_speed, rule) or fact_level
+    eff_level = compute_co2_level(
+        eff_co2,
+        prev_level=prev_eff_level,
+        yellow_ppm=rule["yellow_ppm"],
+        red_ppm=rule["red_ppm"],
+        hysteresis_ppm=rule["hysteresis_ppm"],
+    )
+    if trend_valid:
+        reason = "predictive_boost" if eff_level != fact_level else "predictive_valid_same_level"
+
+    target_speed = _target_speed_for_rule(eff_level, rule)
+    would_target_speed = target_speed
+
+    hold_until_dt = _parse_utc_dt(lh_state.get("hold_until"))
+    new_hold_until = hold_until_dt
+    hold_blocked = False
+
+    if cur_on and target_speed:
+        cur_rank = _SPEED_RANK.get(cur_speed, 1)
+        tgt_rank = _SPEED_RANK.get(target_speed, 1)
+        if tgt_rank > cur_rank:
+            hold_mins = max(0, int(rule.get("min_hold_minutes", 0)))
+            if hold_mins > 0:
+                candidate_hold = now_utc + timedelta(minutes=hold_mins)
+                if new_hold_until is None or candidate_hold > new_hold_until:
+                    new_hold_until = candidate_hold
+        elif tgt_rank < cur_rank and hold_until_dt is not None and now_utc < hold_until_dt:
+            target_speed = cur_speed
+            hold_blocked = True
+            reason = "hold_blocked"
+
+    hold_until_iso = new_hold_until.strftime("%Y-%m-%dT%H:%M:%SZ") if new_hold_until else None
+    lh_payload = {
+        "hold_until": hold_until_iso,
+        "window_reset_at": window_reset_at,
+        "last_predictive_at": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ") if trend_valid else lh_state.get("last_predictive_at"),
+        "last_slope_ppm_h": round(slope_ppm_h, 2) if slope_ppm_h is not None else None,
+        "last_r2": round(r2, 4) if r2 is not None else None,
+        "last_predicted_co2": round(predicted_co2, 2) if predicted_co2 is not None else None,
+        "last_eff_co2": round(eff_co2, 2),
+        "last_target_speed": target_speed,
+    }
+    save_lookahead_state(user_id, dev_id, lh_payload)
+
+    return {
+        "fact_level": fact_level,
+        "eff_level": eff_level,
+        "target_speed": target_speed,
+        "would_target_speed": would_target_speed,
+        "eff_co2": eff_co2,
+        "predicted_co2": predicted_co2,
+        "slope_ppm_h": slope_ppm_h,
+        "r2": r2,
+        "n_points": n_pts,
+        "trend_valid": trend_valid,
+        "hold_blocked": hold_blocked,
+        "hold_until": hold_until_iso,
+        "window_reset_at": window_reset_at,
+        "reason": reason,
+        "rule": rule,
+        "lh_payload": lh_payload,
+    }
+
+
 def _target_speed_for_level(level: str | None) -> str | None:
     if level == "red":
         return AUTO_SPEED_RED
@@ -222,23 +474,77 @@ def run_cron_automation() -> dict[str, Any]:
                 })
                 continue
 
+            auto_enabled = bool(dev.get("auto_co2", True))
+            cur_on = bool(state.get("is_on", False))
+            cur_speed = str(state.get("speed") or "low")
+            applied_speed = cur_speed
+            prev_sensor = dev.get("last_sensor") if isinstance(dev.get("last_sensor"), dict) else {}
+
+            pred_res = _evaluate_predictive_control(
+                user_id=user_id,
+                dev_id=dev_id,
+                dev_name=dev_name,
+                cur_co2=reading.get("co2_ppm"),
+                prev_sensor_level=prev_sensor.get("co2_level"),
+                cur_on=cur_on,
+                cur_speed=cur_speed,
+                auto_enabled=auto_enabled,
+            )
+
             clean_reading = {
                 "co2_ppm": reading.get("co2_ppm"),
-                "co2_level": reading.get("co2_level"),
+                "co2_level": pred_res["fact_level"] if pred_res["fact_level"] is not None else reading.get("co2_level"),
                 "temperature": reading.get("temperature"),
                 "humidity": reading.get("humidity"),
             }
             save_sensor_state(user_id, dev_id, clean_reading)
             processed += 1
 
+            rule_cfg = pred_res.get("rule") if isinstance(pred_res.get("rule"), dict) else {}
             if DEBUG_MODE:
                 append_log(user_id, "cron_sensor_polled", {"device_id": dev_id, **clean_reading}, level="debug")
+                if clean_reading.get("co2_ppm") is not None:
+                    append_log(
+                        user_id,
+                        "predictive_control_eval",
+                        {
+                            "device_id": dev_id,
+                            "reason": pred_res.get("reason"),
+                            "co2_ppm": clean_reading.get("co2_ppm"),
+                            "fact_level": pred_res.get("fact_level"),
+                            "eff_co2": round(pred_res["eff_co2"], 2) if pred_res.get("eff_co2") is not None else None,
+                            "eff_level": pred_res.get("eff_level"),
+                            "predicted_co2": round(pred_res["predicted_co2"], 2) if pred_res.get("predicted_co2") is not None else None,
+                            "slope_ppm_h": round(pred_res["slope_ppm_h"], 2) if pred_res.get("slope_ppm_h") is not None else None,
+                            "r2": round(pred_res["r2"], 4) if pred_res.get("r2") is not None else None,
+                            "n_points": pred_res.get("n_points"),
+                            "cur_speed": cur_speed,
+                            "target_speed": pred_res.get("target_speed"),
+                            "hold_blocked": pred_res.get("hold_blocked"),
+                            "hold_until": pred_res.get("hold_until"),
+                            "window_reset_at": pred_res.get("window_reset_at"),
+                            "window_minutes": rule_cfg.get("window_minutes"),
+                            "look_ahead_minutes": rule_cfg.get("look_ahead_minutes"),
+                            "red_ppm": rule_cfg.get("red_ppm"),
+                        },
+                        level="debug",
+                    )
 
-            auto_enabled = bool(dev.get("auto_co2", True))
-            target_speed = _target_speed_for_level(clean_reading.get("co2_level")) if auto_enabled else None
-            cur_on = bool(state.get("is_on", False))
-            cur_speed = str(state.get("speed") or "low")
-            applied_speed = cur_speed
+            if auto_enabled and cur_on and pred_res.get("hold_blocked"):
+                append_log(
+                    user_id,
+                    "predictive_hold_blocked",
+                    {
+                        "device_id": dev_id,
+                        "co2_ppm": clean_reading.get("co2_ppm"),
+                        "eff_co2": round(pred_res["eff_co2"], 2) if pred_res.get("eff_co2") is not None else None,
+                        "cur_speed": cur_speed,
+                        "would_target_speed": pred_res.get("would_target_speed"),
+                        "hold_until": pred_res.get("hold_until"),
+                    },
+                )
+
+            target_speed = pred_res.get("target_speed") if auto_enabled else None
 
             if auto_enabled and cur_on and target_speed and target_speed != cur_speed and email and password:
                 res = apply_prana_command(
@@ -252,15 +558,26 @@ def run_cron_automation() -> dict[str, Any]:
                 if res.get("ok"):
                     changed += 1
                     applied_speed = target_speed
+                    reset_ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                    lh_payload = dict(pred_res.get("lh_payload") or {})
+                    lh_payload["window_reset_at"] = reset_ts
+                    save_lookahead_state(user_id, dev_id, lh_payload)
                     append_log(
                         user_id,
                         "automation_decision_applied",
                         {
                             "device_id": dev_id,
+                            "reason": pred_res.get("reason"),
                             "co2_ppm": clean_reading.get("co2_ppm"),
-                            "co2_level": clean_reading.get("co2_level"),
+                            "eff_co2": round(pred_res["eff_co2"], 2) if pred_res.get("eff_co2") is not None else None,
+                            "predicted_co2": round(pred_res["predicted_co2"], 2) if pred_res.get("predicted_co2") is not None else None,
+                            "slope_ppm_h": round(pred_res["slope_ppm_h"], 2) if pred_res.get("slope_ppm_h") is not None else None,
+                            "r2": round(pred_res["r2"], 4) if pred_res.get("r2") is not None else None,
+                            "co2_level": pred_res.get("eff_level") or clean_reading.get("co2_level"),
                             "from_speed": cur_speed,
                             "to_speed": target_speed,
+                            "window_reset_at": reset_ts,
+                            "hold_until": pred_res.get("hold_until"),
                         },
                     )
 
@@ -279,4 +596,4 @@ def run_cron_automation() -> dict[str, Any]:
             })
 
     return {"status": "ok", "processed": processed, "changed": changed}
-# BUILD_END: bld-20261205T1045Z-2372a49c | src/automation.py | log command decision trace and RPC button diagnostics in apply_prana_command
+# BUILD_END: bld-20261205T1305Z-6926f180 | src/automation.py | add OLS window_reset_at cutoff on speed switch and full predictive logging

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261201T1402Z-4a7e8d12
+# FILE_BUILD: bld-20261205T1307Z-22382d0e | src/config.py
 import os
 from datetime import timedelta, timezone
 from pathlib import Path
@@ -41,6 +41,15 @@ AUTO_SPEED_GREEN = os.environ.get("AUTO_SPEED_GREEN", "low")
 AUTO_SPEED_YELLOW = os.environ.get("AUTO_SPEED_YELLOW", "medium")
 AUTO_SPEED_RED = os.environ.get("AUTO_SPEED_RED", "high")
 
+CO2_PREDICTIVE_ENABLED = os.environ.get("CO2_PREDICTIVE_ENABLED", "false").lower() in ("true", "1", "yes", "on")
+CO2_WINDOW_MINUTES = int(os.environ.get("CO2_WINDOW_MINUTES", "60"))
+CO2_LOOK_AHEAD_MINUTES = int(os.environ.get("CO2_LOOK_AHEAD_MINUTES", "60"))
+CO2_MIN_R2 = float(os.environ.get("CO2_MIN_R2", "0.6"))
+CO2_MIN_SLOPE_PPM_H = float(os.environ.get("CO2_MIN_SLOPE_PPM_H", "30.0"))
+CO2_MIN_HOLD_MINUTES = int(os.environ.get("CO2_MIN_HOLD_MINUTES", "30"))
+CO2_MIN_POINTS = int(os.environ.get("CO2_MIN_POINTS", "10"))
+CO2_IGNORE_NEGATIVE_SLOPE = os.environ.get("CO2_IGNORE_NEGATIVE_SLOPE", "true").lower() in ("true", "1", "yes", "on")
+
 PRESET_BUTTONS = {
     "quiet": [41, 31],
     "low": [42, 33],
@@ -58,4 +67,4 @@ PRESET_COORDS = {
 }
 
 BUTTONS_TO_SPEED = {tuple(btns): speed for speed, btns in PRESET_BUTTONS.items()}
-# BUILD_END: bld-20261201T1402Z-4a7e8d12 | keep S3_MOUNT_DIR/LOGS_DIR for mounted bucket logs, state and telemetry in YDB
+# BUILD_END: bld-20261205T1307Z-22382d0e | src/config.py | set CO2_PREDICTIVE_ENABLED default to false

@@ -1,6 +1,7 @@
+-- FILE_BUILD: bld-20261205T1305Z-c766b604 | db/schema.yql
 -- YDB DDL schema for Prana Yandex Bridge
 -- Database: /ru-central1/b1gkboi7c3gsfri54ep9/etnu729ga3o5ar7gemj5 (grpcs://ydb.serverless.yandexcloud.net:2135)
--- Generated (UTC): 2026-12-03T14:20:22Z
+-- Updated (UTC): 2026-12-05T12:35:00Z
 
 CREATE TABLE device_states (
     user_id Utf8 NOT NULL,
@@ -49,9 +50,39 @@ CREATE TABLE user_credentials (
     PRIMARY KEY (user_id)
 );
 
+CREATE TABLE co2_regulation_rules (
+    user_id Utf8 NOT NULL,
+    device_id Utf8 NOT NULL,
+    device_name Utf8,
+    predictive_enabled Bool,
+    yellow_ppm Double,
+    red_ppm Double,
+    hysteresis_ppm Double,
+    window_minutes Int32,
+    look_ahead_minutes Int32,
+    min_r2 Double,
+    min_slope_ppm_h Double,
+    min_hold_minutes Int32,
+    min_points Int32,
+    ignore_negative_slope Bool,
+    speed_green Utf8,
+    speed_yellow Utf8,
+    speed_red Utf8,
+    updated_at Timestamp,
+    PRIMARY KEY (user_id, device_id)
+);
+
 CREATE TABLE co2_lookahead_state (
     user_id Utf8 NOT NULL,
     device_id Utf8 NOT NULL,
+    hold_until Timestamp,
+    window_reset_at Timestamp,
+    last_predictive_at Timestamp,
+    last_slope_ppm_h Double,
+    last_r2 Double,
+    last_predicted_co2 Double,
+    last_eff_co2 Double,
+    last_target_speed Utf8,
     updated_at Timestamp,
     PRIMARY KEY (user_id, device_id)
 );
@@ -73,3 +104,4 @@ CREATE TABLE device_states_backup (
     updated_at Timestamp,
     PRIMARY KEY (user_id, device_id)
 );
+-- BUILD_END: bld-20261205T1305Z-c766b604 | db/schema.yql | add window_reset_at to co2_lookahead_state
