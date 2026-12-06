@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261205T1305Z-6926f180 | src/automation.py
+# FILE_BUILD: bld-20261206T1106Z-e84b19c2 | src/automation.py
 import math
 import time
 from datetime import datetime, timedelta, timezone
@@ -294,7 +294,7 @@ def _evaluate_predictive_control(
         hysteresis_ppm=rule["hysteresis_ppm"],
     )
 
-    if not auto_enabled:
+    if not auto_enabled or not cur_on:
         return {
             "fact_level": fact_level,
             "eff_level": fact_level,
@@ -306,6 +306,8 @@ def _evaluate_predictive_control(
             "n_points": 0,
             "trend_valid": False,
             "hold_blocked": False,
+            "reason": "device_off" if not cur_on else "auto_disabled",
+            "rule": rule,
         }
 
     now_utc = datetime.now(timezone.utc)
@@ -503,7 +505,7 @@ def run_cron_automation() -> dict[str, Any]:
             rule_cfg = pred_res.get("rule") if isinstance(pred_res.get("rule"), dict) else {}
             if DEBUG_MODE:
                 append_log(user_id, "cron_sensor_polled", {"device_id": dev_id, **clean_reading}, level="debug")
-                if clean_reading.get("co2_ppm") is not None:
+                if cur_on and clean_reading.get("co2_ppm") is not None:
                     append_log(
                         user_id,
                         "predictive_control_eval",
@@ -596,4 +598,4 @@ def run_cron_automation() -> dict[str, Any]:
             })
 
     return {"status": "ok", "processed": processed, "changed": changed}
-# BUILD_END: bld-20261205T1305Z-6926f180 | src/automation.py | add OLS window_reset_at cutoff on speed switch and full predictive logging
+# BUILD_END: bld-20261206T1106Z-e84b19c2 | src/automation.py | skip predictive OLS and lookahead state updates when device is off
