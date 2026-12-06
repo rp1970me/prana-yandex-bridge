@@ -54,7 +54,7 @@ PRESET_BUTTONS = {
     "quiet": [41, 31],
     "low": [42, 33],
     "medium": [45, 36],
-    "high": [48, 39],
+    "high": [47, 38],
     "turbo": [7],
 }
 
@@ -62,7 +62,7 @@ PRESET_COORDS = {
     "quiet": (1, 1),
     "low": (2, 3),
     "medium": (5, 6),
-    "high": (8, 9),
+    "high": (7, 8),
     "turbo": (10, 10),
 }
 
