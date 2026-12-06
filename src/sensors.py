@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261205T1235Z-44d1f6b3 | src/sensors.py
+# FILE_BUILD: bld-20261206T1128Z-7f3a9c12 | src/sensors.py
 import base64
 import hashlib
 import hmac
@@ -350,17 +350,6 @@ def parse_prana_full_telemetry(telemetry: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def parse_prana_operational_state(telemetry: dict[str, Any]) -> dict[str, Any]:
-    full = parse_prana_full_telemetry(telemetry)
-    return {
-        "is_on": full["is_on"],
-        "speed": full["speed"],
-        "mini_heater": full["mini_heater"],
-        "defrost": full["defrost"],
-        "supply": full["supply"],
-        "exhaust": full["exhaust"],
-    }
-
 
 def _tuya_sign(method: str, path_with_query: str, body_str: str, access_token: str = "") -> dict[str, str]:
     t = str(int(time.time() * 1000))
@@ -570,4 +559,4 @@ def poll_sensor_branch(
         "humidity": q_hum,
         "ok": True,
     }
-# BUILD_END: bld-20261205T1235Z-44d1f6b3 | src/sensors.py | support per-device thresholds in compute_co2_level
+# BUILD_END: bld-20261206T1128Z-7f3a9c12 | src/sensors.py | remove unused parse_prana_operational_state

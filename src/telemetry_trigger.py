@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261205T1305Z-3e6b246e | src/telemetry_trigger.py
+# FILE_BUILD: bld-20261206T1128Z-7f3a9c12 | src/telemetry_trigger.py
 from datetime import datetime, timezone
 from typing import Any
 
@@ -271,5 +271,4 @@ def run_telemetry_poll_trigger() -> dict[str, Any]:
         "skipped_no_creds": skipped_no_creds,
         "skipped_stale_telemetry": skipped_stale_telemetry,
     }
-# BUILD_END: 20261204113700 | command-only cooldown and skip telemetry older than last_command_at
-# BUILD_END: bld-20261205T1305Z-3e6b246e | src/telemetry_trigger.py | reset predictive hold_until and window_reset_at when telemetry_forced_sync rolls back speed or is_on
+# BUILD_END: bld-20261206T1128Z-7f3a9c12 | src/telemetry_trigger.py | remove duplicate legacy BUILD_END marker

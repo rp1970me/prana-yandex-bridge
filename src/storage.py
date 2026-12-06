@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261205T1305Z-2d8b7219 | src/storage.py
+# FILE_BUILD: bld-20261206T1128Z-7f3a9c12 | src/storage.py
 import json
 import math
 import threading
@@ -42,6 +42,7 @@ _YDB_POOL = None
 _YDB_LOCK = threading.Lock()
 _CRED_TABLE_READY = False
 _REGULATION_TABLES_READY = False
+_DEVICE_STATES_AUTO_CO2_READY = False
 
 try:
     import ydb
@@ -138,6 +139,17 @@ def _ydb_scheme_exec(ddl: str, wait_timeout: float = 2.5) -> bool:
         return True
     except Exception:
         return False
+
+
+def _ensure_device_states_auto_co2(wait_timeout: float = 2.0) -> None:
+    global _DEVICE_STATES_AUTO_CO2_READY
+    if _DEVICE_STATES_AUTO_CO2_READY:
+        return
+    _ydb_scheme_exec(
+        "ALTER TABLE device_states ADD COLUMN auto_co2 Bool;",
+        wait_timeout=wait_timeout,
+    )
+    _DEVICE_STATES_AUTO_CO2_READY = True
 
 
 def _ensure_credentials_table(wait_timeout: float = 2.0) -> None:
@@ -316,6 +328,8 @@ def _rows_to_devices_dict(
         dev_name = _decode_val(r.get("device_name")) or dev_id
         co2_source = _decode_val(r.get("co2_source")) or "none"
         sensor_id = _decode_val(r.get("sensor_id"))
+        raw_auto = r.get("auto_co2")
+        auto_co2 = True if raw_auto is None else bool(raw_auto)
         mini_heater = bool(r.get("mini_heater", False))
         is_on = bool(r.get("is_on", False))
         speed = _decode_val(r.get("speed"))
@@ -333,7 +347,7 @@ def _rows_to_devices_dict(
                 "name": dev_name,
                 "co2_source": co2_source,
                 "sensor_id": sensor_id,
-                "auto_co2": True,
+                "auto_co2": auto_co2,
                 "mini_heater": mini_heater,
                 "last_command_at": _to_utc_iso(last_cmd_raw) if last_cmd_raw is not None else None,
                 "updated_at": updated_iso,
@@ -364,11 +378,12 @@ def _rows_to_devices_dict(
 
 def list_all_user_configs() -> list[tuple[str, dict[str, Any]]]:
     try:
+        _ensure_device_states_auto_co2(wait_timeout=2.0)
         res = _ydb_exec(
             """
             SELECT
                 user_id, device_id, device_name, co2_source, sensor_id,
-                mini_heater, is_on, speed, co2_ppm, co2_level,
+                auto_co2, mini_heater, is_on, speed, co2_ppm, co2_level,
                 temperature, humidity, last_command_at, updated_at
             FROM device_states;
             """,
@@ -396,10 +411,11 @@ def load_device_configs(user_id: str, wait_timeout: float = 1.5) -> dict[str, An
         return {"user_id": "", "email": PRANA_EMAIL, "password": PRANA_PASSWORD, "devices": []}
     creds = load_user_credentials(uid, wait_timeout=wait_timeout)
     try:
+        _ensure_device_states_auto_co2(wait_timeout=wait_timeout)
         query = f"""
         SELECT
             user_id, device_id, device_name, co2_source, sensor_id,
-            mini_heater, is_on, speed, co2_ppm, co2_level,
+            auto_co2, mini_heater, is_on, speed, co2_ppm, co2_level,
             temperature, humidity, last_command_at, updated_at
         FROM device_states
         WHERE user_id = {_yql_str(uid)};
@@ -425,6 +441,7 @@ def save_device_configs(user_id: str, data: dict[str, Any], wait_timeout: float 
         save_user_credentials(uid, email, password, wait_timeout=wait_timeout)
 
     try:
+        _ensure_device_states_auto_co2(wait_timeout=wait_timeout)
         for dev in devices:
             if not isinstance(dev, dict):
                 continue
@@ -443,7 +460,7 @@ def save_device_configs(user_id: str, data: dict[str, Any], wait_timeout: float 
             query = f"""
             UPSERT INTO device_states (
                 user_id, device_id, device_name, co2_source, sensor_id,
-                mini_heater, is_on, speed, co2_ppm, co2_level,
+                auto_co2, mini_heater, is_on, speed, co2_ppm, co2_level,
                 temperature, humidity, last_command_at, updated_at
             ) VALUES (
                 {_yql_str(uid)},
@@ -451,6 +468,7 @@ def save_device_configs(user_id: str, data: dict[str, Any], wait_timeout: float 
                 {_yql_str(dev.get("name") or dev.get("device_name") or dev_id)},
                 {_yql_str(dev.get("co2_source") or "none")},
                 {_yql_str(dev.get("sensor_id"))},
+                {_yql_bool(dev.get("auto_co2", True))},
                 {_yql_bool(state.get("mini_heater") if "mini_heater" in state else dev.get("mini_heater", False))},
                 {_yql_bool(state.get("is_on", False))},
                 {_yql_str(state.get("speed"))},
@@ -475,8 +493,8 @@ def save_device_configs_async(user_id: str, data: dict[str, Any]) -> None:
     def _worker() -> None:
         try:
             save_device_configs(user_id, snapshot, wait_timeout=3.0)
-        except Exception:
-            pass
+        except Exception as exc:
+            append_log(user_id, "ydb_async_config_write_error", {"error": str(exc)}, level="warn")
 
     threading.Thread(target=_worker, daemon=True).start()
 
@@ -971,4 +989,4 @@ def append_log(user_id: str, event_type: str, details: dict[str, Any] | None = N
             ),
             flush=True,
         )
-# BUILD_END: bld-20261205T1305Z-2d8b7219 | src/storage.py | add window_reset_at to co2_lookahead_state, min_ts filter in load_recent_co2_points, and co2_regulation_rule_seeded log
+# BUILD_END: bld-20261206T1128Z-7f3a9c12 | src/storage.py | persist auto_co2 in device_states and log async save errors

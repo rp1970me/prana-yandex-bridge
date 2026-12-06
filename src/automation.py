@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261206T1106Z-e84b19c2 | src/automation.py
+# FILE_BUILD: bld-20261206T1128Z-7f3a9c12 | src/automation.py
 import math
 import time
 from datetime import datetime, timedelta, timezone
@@ -418,15 +418,6 @@ def _evaluate_predictive_control(
     }
 
 
-def _target_speed_for_level(level: str | None) -> str | None:
-    if level == "red":
-        return AUTO_SPEED_RED
-    if level == "yellow":
-        return AUTO_SPEED_YELLOW
-    if level == "green":
-        return AUTO_SPEED_GREEN
-    return None
-
 
 def run_cron_automation() -> dict[str, Any]:
     if DEBUG_MODE:
@@ -598,4 +589,4 @@ def run_cron_automation() -> dict[str, Any]:
             })
 
     return {"status": "ok", "processed": processed, "changed": changed}
-# BUILD_END: bld-20261206T1106Z-e84b19c2 | src/automation.py | skip predictive OLS and lookahead state updates when device is off
+# BUILD_END: bld-20261206T1128Z-7f3a9c12 | src/automation.py | remove unused _target_speed_for_level
