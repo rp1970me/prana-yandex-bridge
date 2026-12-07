@@ -1,8 +1,9 @@
-# FILE_BUILD: bld-20261206T0949Z-d3a7c1e4 | dump-state.ps1
+# FILE_BUILD: bld-20261207T0754Z-9c4e1b2d | dump-state.ps1
 [CmdletBinding()]
 param(
     [string]$Day = (Get-Date).ToString("yyyy-MM-dd"),
     [string]$DeviceName = "BEDROOM",
+    [string]$UserId = "",
     [int]$TzOffsetHours = 3,
     [string]$OutDir = "",
     [string]$Bucket = "prana-co2-config-logs",
@@ -72,10 +73,7 @@ $dayParsed = [DateTime]::ParseExact($Day, "yyyy-MM-dd", [System.Globalization.Cu
 $startLocal = [DateTimeOffset]::new($dayParsed, $tzSpan)
 $midLocal = $startLocal.AddHours(12)
 $endLocal = $startLocal.AddDays(1)
-
-$startUtc = $startLocal.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-$midUtc = $midLocal.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-$endUtc = $endLocal.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+$nowUtc = [DateTimeOffset]::UtcNow
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
@@ -90,7 +88,8 @@ function Invoke-YdbQueryLines {
         Write-Warning "YDB query failed for ${Label}: $errText"
         return $null
     }
-    return @($raw | ForEach-Object { [string]$_ } | Where-Object { $_.Trim() -ne "" })
+    $lines = [string[]]@($raw | ForEach-Object { [string]$_ } | Where-Object { $_.Trim() -ne "" })
+    return ,$lines
 }
 
 function Export-YdbQuery {
@@ -99,56 +98,115 @@ function Export-YdbQuery {
         [string]$OutFile
     )
     $lines = Invoke-YdbQueryLines -Query $Query -Label $OutFile
-    if ($null -eq $lines) { return }
+    if ($null -eq $lines) { return ,@() }
     $content = if ($lines.Count -gt 0) { ($lines -join "`n") + "`n" } else { "" }
     [System.IO.File]::WriteAllText($OutFile, $content, $utf8NoBom)
     Write-Host "Saved YDB: $OutFile" -ForegroundColor Green
+    return ,$lines
 }
 
-Export-YdbQuery `
+$deviceStateLines = Export-YdbQuery `
     -Query "SELECT * FROM device_states ORDER BY user_id, device_id;" `
     -OutFile (Join-Path $OutDir "ydb_device_states_${Day}.txt")
 
 Export-YdbQuery `
     -Query "SELECT * FROM co2_regulation_rules ORDER BY user_id, device_id;" `
-    -OutFile (Join-Path $OutDir "ydb_co2_regulation_rules_${Day}.txt")
+    -OutFile (Join-Path $OutDir "ydb_co2_regulation_rules_${Day}.txt") | Out-Null
 
 Export-YdbQuery `
     -Query "SELECT * FROM co2_lookahead_state ORDER BY user_id, device_id;" `
-    -OutFile (Join-Path $OutDir "ydb_co2_lookahead_${Day}.txt")
+    -OutFile (Join-Path $OutDir "ydb_co2_lookahead_${Day}.txt") | Out-Null
+
+# Определяем (user_id, device_id) из device_states для быстрого запроса telemetry_points по PRIMARY KEY
+$pkTargets = [System.Collections.Generic.List[hashtable]]::new()
+foreach ($line in $deviceStateLines) {
+    try {
+        $row = $line | ConvertFrom-Json
+        if (-not $row) { continue }
+        $rUid = [string]$row.user_id
+        $rDid = [string]$row.device_id
+        $rName = [string]$row.device_name
+        if (-not $rUid -or -not $rDid) { continue }
+        if ($UserId -and $rUid -ne $UserId) { continue }
+        if ($DeviceName -and $rName -ne $DeviceName) { continue }
+        $pkTargets.Add(@{ UserId = $rUid; DeviceId = $rDid })
+    }
+    catch {
+        continue
+    }
+}
 
 # Выгрузка telemetry_points двумя 12-часовыми окнами (обход лимита 1000 строк ydb CLI)
 $telemetryFile = Join-Path $OutDir "ydb_telemetry_points_${Day}.txt"
-$deviceFilter = ""
-if ($DeviceName) {
-    $safeDeviceName = $DeviceName.Replace("'", "''")
-    $deviceFilter = " AND device_name = '$safeDeviceName'"
-}
-
 $telemetryLines = [System.Collections.Generic.List[string]]::new()
 $windows = @(
-    @{ Start = $startUtc; End = $midUtc },
-    @{ Start = $midUtc; End = $endUtc }
+    @{ Start = $startLocal.ToUniversalTime(); End = $midLocal.ToUniversalTime() },
+    @{ Start = $midLocal.ToUniversalTime(); End = $endLocal.ToUniversalTime() }
 )
 
-$telemetryFailed = $false
-foreach ($win in $windows) {
-    $q = "SELECT * FROM telemetry_points WHERE ts >= Timestamp('$($win.Start)') AND ts < Timestamp('$($win.End)')$deviceFilter ORDER BY device_id, ts;"
-    $part = Invoke-YdbQueryLines -Query $q -Label "$telemetryFile ($($win.Start)..$($win.End))"
-    if ($null -eq $part) {
-        $telemetryFailed = $true
-        break
+$telemetryAnySuccess = $false
+$hasNonFutureWindow = $false
+
+if ($pkTargets.Count -gt 0) {
+    foreach ($tgt in $pkTargets) {
+        $safeUid = $tgt.UserId.Replace("'", "''")
+        $safeDid = $tgt.DeviceId.Replace("'", "''")
+        foreach ($win in $windows) {
+            $winStartStr = $win.Start.ToString("yyyy-MM-ddTHH:mm:ssZ")
+            $winEndStr = $win.End.ToString("yyyy-MM-ddTHH:mm:ssZ")
+            if ($win.Start -gt $nowUtc) {
+                Write-Host "Skipping future window: $winStartStr..$winEndStr" -ForegroundColor DarkGray
+                continue
+            }
+            $hasNonFutureWindow = $true
+            $q = "SELECT * FROM telemetry_points WHERE user_id = '$safeUid' AND device_id = '$safeDid' AND ts >= Timestamp('$winStartStr') AND ts < Timestamp('$winEndStr') ORDER BY ts;"
+            $part = Invoke-YdbQueryLines -Query $q -Label "$telemetryFile ($($tgt.DeviceId) $winStartStr..$winEndStr)"
+            if ($null -eq $part) { continue }
+            $telemetryAnySuccess = $true
+            foreach ($line in $part) {
+                $telemetryLines.Add($line)
+            }
+        }
     }
-    foreach ($line in $part) {
-        $telemetryLines.Add($line)
+}
+else {
+    $fallbackFilter = ""
+    if ($UserId) {
+        $safeUid = $UserId.Replace("'", "''")
+        $fallbackFilter += " AND user_id = '$safeUid'"
+    }
+    if ($DeviceName) {
+        $safeDeviceName = $DeviceName.Replace("'", "''")
+        $fallbackFilter += " AND device_name = '$safeDeviceName'"
+    }
+    foreach ($win in $windows) {
+        $winStartStr = $win.Start.ToString("yyyy-MM-ddTHH:mm:ssZ")
+        $winEndStr = $win.End.ToString("yyyy-MM-ddTHH:mm:ssZ")
+        if ($win.Start -gt $nowUtc) {
+            Write-Host "Skipping future window: $winStartStr..$winEndStr" -ForegroundColor DarkGray
+            continue
+        }
+        $hasNonFutureWindow = $true
+        $q = "SELECT * FROM telemetry_points WHERE ts >= Timestamp('$winStartStr') AND ts < Timestamp('$winEndStr')$fallbackFilter ORDER BY device_id, ts;"
+        $part = Invoke-YdbQueryLines -Query $q -Label "$telemetryFile ($winStartStr..$winEndStr)"
+        if ($null -eq $part) { continue }
+        $telemetryAnySuccess = $true
+        foreach ($line in $part) {
+            $telemetryLines.Add($line)
+        }
     }
 }
 
-if (-not $telemetryFailed) {
+if ($telemetryAnySuccess -or -not $hasNonFutureWindow) {
     $content = if ($telemetryLines.Count -gt 0) { ($telemetryLines -join "`n") + "`n" } else { "" }
     [System.IO.File]::WriteAllText($telemetryFile, $content, $utf8NoBom)
     Write-Host "Saved YDB: $telemetryFile ($($telemetryLines.Count) rows)" -ForegroundColor Green
 }
+else {
+    Write-Warning "All telemetry_points queries failed; file not written: $telemetryFile"
+}
 
 Write-Host "Done. Output directory: $OutDir" -ForegroundColor Cyan
-# BUILD_END: bld-20261206T0949Z-d3a7c1e4 | dump-state.ps1 | filter telemetry_points by BEDROOM and split into 12h windows to avoid 1000-row limit
+# BUILD_END: bld-20261207T0754Z-9c4e1b2d | dump-state.ps1 | preserve empty arrays in Invoke-YdbQueryLines, skip future windows, and query by PK
+
+
