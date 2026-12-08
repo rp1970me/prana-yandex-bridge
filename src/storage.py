@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261206T1128Z-7f3a9c12 | src/storage.py
+# FILE_BUILD: bld-20261208T1220Z-4a8c3e71 | src/storage.py
 import json
 import math
 import threading
@@ -114,14 +114,23 @@ def _get_ydb_pool(wait_timeout: float = 1.5):
             return None
 
 
-def _ydb_exec(query: str, params: dict[str, Any] | None = None, wait_timeout: float = 1.5):
+def _ydb_exec(
+    query: str,
+    params: dict[str, Any] | None = None,
+    wait_timeout: float = 1.5,
+    read_only: bool = False,
+):
     pool = _get_ydb_pool(wait_timeout=wait_timeout)
     if pool is None:
         return None
 
     def _op(session):
-        tx = session.transaction(ydb.SerializableReadWrite())
-        return tx.execute(query, params or {}, commit_tx=True)
+        tx_mode = ydb.OnlineReadOnly() if read_only else ydb.SerializableReadWrite()
+        tx = session.transaction(tx_mode)
+        if params:
+            prepared = session.prepare(query)
+            return tx.execute(prepared, params, commit_tx=True)
+        return tx.execute(query, {}, commit_tx=True)
 
     return pool.retry_operation_sync(_op)
 
@@ -256,6 +265,70 @@ def _decode_val(val: Any) -> Any:
     return val.decode("utf-8") if isinstance(val, bytes) else val
 
 
+def _param_bool(val: Any, default: bool = False) -> bool:
+    if val is None:
+        return default
+    if isinstance(val, str):
+        return val.strip().lower() in ("true", "1", "yes", "on")
+    return bool(val)
+
+
+def _param_int(val: Any, default: int = 0) -> int:
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def normalize_hhmm(raw: Any) -> str:
+    s = str(raw or "").strip()
+    if not s or ":" not in s:
+        return ""
+    parts = s.split(":")
+    if len(parts) < 2:
+        return ""
+    try:
+        hh = int(parts[0])
+        mm = int(parts[1])
+    except (TypeError, ValueError):
+        return ""
+    if 0 <= hh <= 23 and 0 <= mm <= 59:
+        return f"{hh:02d}:{mm:02d}"
+    return ""
+
+
+def _opt_double(val: Any) -> float | None:
+    if val is None or val == "" or isinstance(val, bool):
+        return None
+    try:
+        num = float(val)
+        return num if math.isfinite(num) else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _opt_str(val: Any) -> str | None:
+    if val is None:
+        return None
+    s = str(val)
+    return s
+
+
+def _sensor_values_equal(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    for k in ("co2_ppm", "temperature", "humidity"):
+        fa = _opt_double(a.get(k))
+        fb = _opt_double(b.get(k))
+        if fa is None and fb is None:
+            continue
+        if fa is None or fb is None or abs(fa - fb) > 1e-4:
+            return False
+    la = str(a.get("co2_level") or "")
+    lb = str(b.get("co2_level") or "")
+    return la == lb
+
+
 def save_user_credentials(user_id: str, email: str, password: str, wait_timeout: float = 2.0) -> bool:
     uid = str(user_id or "").strip()
     clean_email = str(email or "").strip()
@@ -287,8 +360,10 @@ def load_user_credentials(user_id: str, wait_timeout: float = 1.5) -> tuple[str,
         return PRANA_EMAIL, PRANA_PASSWORD
     try:
         res = _ydb_exec(
-            f"SELECT email, password FROM user_credentials WHERE user_id = {_yql_str(uid)};",
+            "DECLARE $uid AS Utf8; SELECT email, password FROM user_credentials WHERE user_id = $uid;",
+            params={"$uid": uid},
             wait_timeout=wait_timeout,
+            read_only=True,
         )
         if res and res[0].rows:
             row = res[0].rows[0]
@@ -304,7 +379,7 @@ def load_user_credentials(user_id: str, wait_timeout: float = 1.5) -> tuple[str,
 def _load_all_credentials(wait_timeout: float = 2.0) -> dict[str, tuple[str, str]]:
     out: dict[str, tuple[str, str]] = {}
     try:
-        res = _ydb_exec("SELECT user_id, email, password FROM user_credentials;", wait_timeout=wait_timeout)
+        res = _ydb_exec("SELECT user_id, email, password FROM user_credentials;", wait_timeout=wait_timeout, read_only=True)
         if res and res[0].rows:
             for row in res[0].rows:
                 uid = _decode_val(row.get("user_id")) or ""
@@ -388,6 +463,7 @@ def list_all_user_configs() -> list[tuple[str, dict[str, Any]]]:
             FROM device_states;
             """,
             wait_timeout=3.0,
+            read_only=True,
         )
         creds_map = _load_all_credentials(wait_timeout=2.0)
         grouped: dict[str, list[dict[str, Any]]] = {}
@@ -412,15 +488,16 @@ def load_device_configs(user_id: str, wait_timeout: float = 1.5) -> dict[str, An
     creds = load_user_credentials(uid, wait_timeout=wait_timeout)
     try:
         _ensure_device_states_auto_co2(wait_timeout=wait_timeout)
-        query = f"""
+        query = """
+        DECLARE $uid AS Utf8;
         SELECT
             user_id, device_id, device_name, co2_source, sensor_id,
             auto_co2, mini_heater, is_on, speed, co2_ppm, co2_level,
             temperature, humidity, last_command_at, updated_at
         FROM device_states
-        WHERE user_id = {_yql_str(uid)};
+        WHERE user_id = $uid;
         """
-        res = _ydb_exec(query, wait_timeout=wait_timeout)
+        res = _ydb_exec(query, params={"$uid": uid}, wait_timeout=wait_timeout, read_only=True)
         if res and res[0].rows:
             return _rows_to_devices_dict(uid, list(res[0].rows), creds=creds)
     except Exception as exc:
@@ -510,22 +587,51 @@ def update_device_configs_atomic(user_id: str, mutator: Any) -> tuple[dict[str, 
     return candidate, ok
 
 
-def save_sensor_state(user_id: str, device_id: str, sensor_reading: dict[str, Any]) -> dict[str, Any]:
-    now_str = _now_iso()
-
-    def _mutate(cfg: dict[str, Any]) -> dict[str, Any]:
-        for dev in cfg.get("devices", []):
-            if str(dev.get("id")) == str(device_id):
-                dev["last_sensor"] = {
-                    **sensor_reading,
-                    "updated_at": now_str,
-                }
-                dev["updated_at"] = now_str
-                break
-        return cfg
-
-    updated, _ = update_device_configs_atomic(user_id, _mutate)
-    return updated
+def save_sensor_state(
+    user_id: str,
+    device_id: str,
+    sensor_reading: dict[str, Any],
+    prev_sensor: dict[str, Any] | None = None,
+    wait_timeout: float = 1.5,
+) -> dict[str, Any]:
+    uid = str(user_id or "").strip()
+    dev_id = str(device_id or "").strip()
+    if not uid or not dev_id:
+        return {}
+    if isinstance(prev_sensor, dict) and _sensor_values_equal(prev_sensor, sensor_reading):
+        return {"skipped": True}
+    now_utc = _to_utc_iso(_now_iso())
+    try:
+        query = """
+        DECLARE $uid AS Utf8;
+        DECLARE $dev_id AS Utf8;
+        DECLARE $co2_ppm AS Double?;
+        DECLARE $co2_level AS Utf8?;
+        DECLARE $temperature AS Double?;
+        DECLARE $humidity AS Double?;
+        DECLARE $now_ts AS Utf8;
+        UPDATE device_states
+        SET co2_ppm = $co2_ppm,
+            co2_level = $co2_level,
+            temperature = $temperature,
+            humidity = $humidity,
+            updated_at = CAST($now_ts AS Timestamp)
+        WHERE user_id = $uid AND device_id = $dev_id;
+        """
+        raw_lvl = sensor_reading.get("co2_level")
+        params = {
+            "$uid": uid,
+            "$dev_id": dev_id,
+            "$co2_ppm": _opt_double(sensor_reading.get("co2_ppm")),
+            "$co2_level": str(raw_lvl) if raw_lvl is not None and raw_lvl != "" else None,
+            "$temperature": _opt_double(sensor_reading.get("temperature")),
+            "$humidity": _opt_double(sensor_reading.get("humidity")),
+            "$now_ts": now_utc,
+        }
+        _ydb_exec(query, params=params, wait_timeout=wait_timeout)
+    except Exception as exc:
+        append_log(uid, "ydb_sensor_state_write_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
+    return {}
 
 
 def save_applied_state(
@@ -578,6 +684,8 @@ def _ensure_regulation_tables(wait_timeout: float = 2.0) -> None:
         speed_green Utf8,
         speed_yellow Utf8,
         speed_red Utf8,
+        window_start Utf8,
+        window_end Utf8,
         updated_at Timestamp,
         PRIMARY KEY (user_id, device_id)
     );
@@ -597,6 +705,11 @@ def _ensure_regulation_tables(wait_timeout: float = 2.0) -> None:
     for col_name, col_type in lookahead_cols:
         _ydb_scheme_exec(
             f"ALTER TABLE co2_lookahead_state ADD COLUMN {col_name} {col_type};",
+            wait_timeout=wait_timeout,
+        )
+    for col_name, col_type in (("window_start", "Utf8"), ("window_end", "Utf8")):
+        _ydb_scheme_exec(
+            f"ALTER TABLE co2_regulation_rules ADD COLUMN {col_name} {col_type};",
             wait_timeout=wait_timeout,
         )
     _REGULATION_TABLES_READY = True
@@ -621,6 +734,8 @@ def default_regulation_rule(user_id: str, device_id: str, device_name: str = "")
         "speed_green": str(AUTO_SPEED_GREEN),
         "speed_yellow": str(AUTO_SPEED_YELLOW),
         "speed_red": str(AUTO_SPEED_RED),
+        "window_start": "",
+        "window_end": "",
     }
 
 
@@ -648,37 +763,69 @@ def save_device_regulation_rule(rule: dict[str, Any], wait_timeout: float = 2.0)
     dev_id = str(rule.get("device_id") or "").strip()
     if not uid or not dev_id:
         return False
+    win_start = normalize_hhmm(rule.get("window_start"))
+    win_end = normalize_hhmm(rule.get("window_end"))
+    now_utc = _to_utc_iso(_now_iso())
     try:
         _ensure_regulation_tables(wait_timeout=wait_timeout)
-        query = f"""
+        query = """
+        DECLARE $uid AS Utf8;
+        DECLARE $dev_id AS Utf8;
+        DECLARE $dev_name AS Utf8;
+        DECLARE $predictive_enabled AS Bool;
+        DECLARE $yellow_ppm AS Double?;
+        DECLARE $red_ppm AS Double?;
+        DECLARE $hysteresis_ppm AS Double?;
+        DECLARE $window_minutes AS Int32;
+        DECLARE $look_ahead_minutes AS Int32;
+        DECLARE $min_r2 AS Double?;
+        DECLARE $min_slope_ppm_h AS Double?;
+        DECLARE $min_hold_minutes AS Int32;
+        DECLARE $min_points AS Int32;
+        DECLARE $ignore_negative_slope AS Bool;
+        DECLARE $speed_green AS Utf8;
+        DECLARE $speed_yellow AS Utf8;
+        DECLARE $speed_red AS Utf8;
+        DECLARE $window_start AS Utf8;
+        DECLARE $window_end AS Utf8;
+        DECLARE $now_ts AS Utf8;
         UPSERT INTO co2_regulation_rules (
             user_id, device_id, device_name, predictive_enabled,
             yellow_ppm, red_ppm, hysteresis_ppm,
             window_minutes, look_ahead_minutes, min_r2, min_slope_ppm_h,
             min_hold_minutes, min_points, ignore_negative_slope,
-            speed_green, speed_yellow, speed_red, updated_at
+            speed_green, speed_yellow, speed_red, window_start, window_end, updated_at
         ) VALUES (
-            {_yql_str(uid)},
-            {_yql_str(dev_id)},
-            {_yql_str(rule.get("device_name") or dev_id)},
-            {_yql_bool(rule.get("predictive_enabled", True))},
-            {_yql_double(rule.get("yellow_ppm"))},
-            {_yql_double(rule.get("red_ppm"))},
-            {_yql_double(rule.get("hysteresis_ppm"))},
-            {_yql_int(rule.get("window_minutes"))},
-            {_yql_int(rule.get("look_ahead_minutes"))},
-            {_yql_double(rule.get("min_r2"))},
-            {_yql_double(rule.get("min_slope_ppm_h"))},
-            {_yql_int(rule.get("min_hold_minutes"))},
-            {_yql_int(rule.get("min_points"))},
-            {_yql_bool(rule.get("ignore_negative_slope", True))},
-            {_yql_str(rule.get("speed_green") or AUTO_SPEED_GREEN)},
-            {_yql_str(rule.get("speed_yellow") or AUTO_SPEED_YELLOW)},
-            {_yql_str(rule.get("speed_red") or AUTO_SPEED_RED)},
-            {_yql_ts(_now_iso())}
+            $uid, $dev_id, $dev_name, $predictive_enabled,
+            $yellow_ppm, $red_ppm, $hysteresis_ppm,
+            $window_minutes, $look_ahead_minutes, $min_r2, $min_slope_ppm_h,
+            $min_hold_minutes, $min_points, $ignore_negative_slope,
+            $speed_green, $speed_yellow, $speed_red, $window_start, $window_end, CAST($now_ts AS Timestamp)
         );
         """
-        _ydb_exec(query, wait_timeout=wait_timeout)
+        params = {
+            "$uid": uid,
+            "$dev_id": dev_id,
+            "$dev_name": str(rule.get("device_name") or dev_id),
+            "$predictive_enabled": _param_bool(rule.get("predictive_enabled"), True),
+            "$yellow_ppm": _opt_double(rule.get("yellow_ppm")),
+            "$red_ppm": _opt_double(rule.get("red_ppm")),
+            "$hysteresis_ppm": _opt_double(rule.get("hysteresis_ppm")),
+            "$window_minutes": _param_int(rule.get("window_minutes"), int(CO2_WINDOW_MINUTES)),
+            "$look_ahead_minutes": _param_int(rule.get("look_ahead_minutes"), int(CO2_LOOK_AHEAD_MINUTES)),
+            "$min_r2": _opt_double(rule.get("min_r2")),
+            "$min_slope_ppm_h": _opt_double(rule.get("min_slope_ppm_h")),
+            "$min_hold_minutes": _param_int(rule.get("min_hold_minutes"), int(CO2_MIN_HOLD_MINUTES)),
+            "$min_points": _param_int(rule.get("min_points"), int(CO2_MIN_POINTS)),
+            "$ignore_negative_slope": _param_bool(rule.get("ignore_negative_slope"), True),
+            "$speed_green": str(rule.get("speed_green") or AUTO_SPEED_GREEN),
+            "$speed_yellow": str(rule.get("speed_yellow") or AUTO_SPEED_YELLOW),
+            "$speed_red": str(rule.get("speed_red") or AUTO_SPEED_RED),
+            "$window_start": win_start,
+            "$window_end": win_end,
+            "$now_ts": now_utc,
+        }
+        _ydb_exec(query, params=params, wait_timeout=wait_timeout)
         return True
     except Exception as exc:
         append_log(uid, "ydb_regulation_rule_write_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
@@ -699,16 +846,18 @@ def load_device_regulation_rule(
         return rule
     try:
         _ensure_regulation_tables(wait_timeout=wait_timeout)
-        query = f"""
+        query = """
+        DECLARE $uid AS Utf8;
+        DECLARE $dev_id AS Utf8;
         SELECT
             device_name, predictive_enabled, yellow_ppm, red_ppm, hysteresis_ppm,
             window_minutes, look_ahead_minutes, min_r2, min_slope_ppm_h,
             min_hold_minutes, min_points, ignore_negative_slope,
-            speed_green, speed_yellow, speed_red
+            speed_green, speed_yellow, speed_red, window_start, window_end
         FROM co2_regulation_rules
-        WHERE user_id = {_yql_str(uid)} AND device_id = {_yql_str(dev_id)};
+        WHERE user_id = $uid AND device_id = $dev_id;
         """
-        res = _ydb_exec(query, wait_timeout=wait_timeout)
+        res = _ydb_exec(query, params={"$uid": uid, "$dev_id": dev_id}, wait_timeout=wait_timeout, read_only=True)
         if res and res[0].rows:
             r = res[0].rows[0]
             if r.get("predictive_enabled") is not None:
@@ -728,6 +877,8 @@ def load_device_regulation_rule(
             rule["speed_green"] = (_decode_val(r.get("speed_green")) or rule["speed_green"]).strip()
             rule["speed_yellow"] = (_decode_val(r.get("speed_yellow")) or rule["speed_yellow"]).strip()
             rule["speed_red"] = (_decode_val(r.get("speed_red")) or rule["speed_red"]).strip()
+            rule["window_start"] = normalize_hhmm(_decode_val(r.get("window_start")))
+            rule["window_end"] = normalize_hhmm(_decode_val(r.get("window_end")))
             return rule
         if ensure_row:
             if save_device_regulation_rule(rule, wait_timeout=wait_timeout):
@@ -771,15 +922,23 @@ def load_recent_co2_points(
     since_utc = since_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     points: list[tuple[datetime, float]] = []
     try:
-        query = f"""
+        query = """
+        DECLARE $uid AS Utf8;
+        DECLARE $dev_id AS Utf8;
+        DECLARE $since_ts AS Utf8;
         SELECT ts, co2_ppm
         FROM telemetry_points
-        WHERE user_id = {_yql_str(uid)}
-          AND device_id = {_yql_str(dev_id)}
-          AND ts >= Timestamp("{since_utc}")
+        WHERE user_id = $uid
+          AND device_id = $dev_id
+          AND ts >= CAST($since_ts AS Timestamp)
         ORDER BY ts ASC;
         """
-        res = _ydb_exec(query, wait_timeout=wait_timeout)
+        res = _ydb_exec(
+            query,
+            params={"$uid": uid, "$dev_id": dev_id, "$since_ts": since_utc},
+            wait_timeout=wait_timeout,
+            read_only=True,
+        )
         if res and res[0].rows:
             for r in res[0].rows:
                 raw_co2 = r.get("co2_ppm")
@@ -809,14 +968,16 @@ def load_lookahead_state(user_id: str, device_id: str, wait_timeout: float = 1.5
         return {}
     try:
         _ensure_regulation_tables(wait_timeout=wait_timeout)
-        query = f"""
+        query = """
+        DECLARE $uid AS Utf8;
+        DECLARE $dev_id AS Utf8;
         SELECT
             hold_until, window_reset_at, last_predictive_at, last_slope_ppm_h, last_r2,
             last_predicted_co2, last_eff_co2, last_target_speed, updated_at
         FROM co2_lookahead_state
-        WHERE user_id = {_yql_str(uid)} AND device_id = {_yql_str(dev_id)};
+        WHERE user_id = $uid AND device_id = $dev_id;
         """
-        res = _ydb_exec(query, wait_timeout=wait_timeout)
+        res = _ydb_exec(query, params={"$uid": uid, "$dev_id": dev_id}, wait_timeout=wait_timeout, read_only=True)
         if res and res[0].rows:
             r = res[0].rows[0]
             hold_raw = r.get("hold_until")
@@ -846,26 +1007,50 @@ def save_lookahead_state(user_id: str, device_id: str, state: dict[str, Any], wa
         return False
     try:
         _ensure_regulation_tables(wait_timeout=wait_timeout)
-        query = f"""
+        query = """
+        DECLARE $uid AS Utf8;
+        DECLARE $dev_id AS Utf8;
+        DECLARE $hold_until AS Utf8?;
+        DECLARE $window_reset_at AS Utf8?;
+        DECLARE $last_predictive_at AS Utf8?;
+        DECLARE $last_slope_ppm_h AS Double?;
+        DECLARE $last_r2 AS Double?;
+        DECLARE $last_predicted_co2 AS Double?;
+        DECLARE $last_eff_co2 AS Double?;
+        DECLARE $last_target_speed AS Utf8?;
+        DECLARE $now_ts AS Utf8;
         UPSERT INTO co2_lookahead_state (
             user_id, device_id, hold_until, window_reset_at, last_predictive_at,
             last_slope_ppm_h, last_r2, last_predicted_co2, last_eff_co2,
             last_target_speed, updated_at
         ) VALUES (
-            {_yql_str(uid)},
-            {_yql_str(dev_id)},
-            {_yql_ts(state.get("hold_until"))},
-            {_yql_ts(state.get("window_reset_at"))},
-            {_yql_ts(state.get("last_predictive_at"))},
-            {_yql_double(state.get("last_slope_ppm_h"))},
-            {_yql_double(state.get("last_r2"))},
-            {_yql_double(state.get("last_predicted_co2"))},
-            {_yql_double(state.get("last_eff_co2"))},
-            {_yql_str(state.get("last_target_speed"))},
-            {_yql_ts(_now_iso())}
+            $uid,
+            $dev_id,
+            CAST($hold_until AS Timestamp),
+            CAST($window_reset_at AS Timestamp),
+            CAST($last_predictive_at AS Timestamp),
+            $last_slope_ppm_h,
+            $last_r2,
+            $last_predicted_co2,
+            $last_eff_co2,
+            $last_target_speed,
+            CAST($now_ts AS Timestamp)
         );
         """
-        _ydb_exec(query, wait_timeout=wait_timeout)
+        params = {
+            "$uid": uid,
+            "$dev_id": dev_id,
+            "$hold_until": _to_utc_iso(state.get("hold_until")) if state.get("hold_until") else None,
+            "$window_reset_at": _to_utc_iso(state.get("window_reset_at")) if state.get("window_reset_at") else None,
+            "$last_predictive_at": _to_utc_iso(state.get("last_predictive_at")) if state.get("last_predictive_at") else None,
+            "$last_slope_ppm_h": _opt_double(state.get("last_slope_ppm_h")),
+            "$last_r2": _opt_double(state.get("last_r2")),
+            "$last_predicted_co2": _opt_double(state.get("last_predicted_co2")),
+            "$last_eff_co2": _opt_double(state.get("last_eff_co2")),
+            "$last_target_speed": str(state.get("last_target_speed")) if state.get("last_target_speed") else None,
+            "$now_ts": _to_utc_iso(_now_iso()),
+        }
+        _ydb_exec(query, params=params, wait_timeout=wait_timeout)
         return True
     except Exception as exc:
         append_log(uid, "ydb_lookahead_write_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
@@ -884,28 +1069,46 @@ def append_analytics_row(user_id: str, row: dict[str, Any]) -> None:
     exp_utc = (dt_utc + timedelta(days=max(1, TELEMETRY_TTL_DAYS))).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     try:
-        query = f"""
+        query = """
+        DECLARE $uid AS Utf8;
+        DECLARE $dev_id AS Utf8;
+        DECLARE $ts_str AS Utf8;
+        DECLARE $dev_name AS Utf8;
+        DECLARE $co2_ppm AS Double?;
+        DECLARE $temp_c AS Double?;
+        DECLARE $hum_pct AS Double?;
+        DECLARE $target_speed AS Utf8?;
+        DECLARE $applied_speed AS Utf8?;
+        DECLARE $is_on AS Bool;
+        DECLARE $mini_heater AS Bool;
+        DECLARE $defrost AS Bool;
+        DECLARE $status AS Utf8;
+        DECLARE $exp_str AS Utf8;
         UPSERT INTO telemetry_points (
             user_id, device_id, ts, device_name, co2_ppm, temperature_c, humidity_pct,
             target_speed, applied_speed, is_on, mini_heater, defrost, status, expires_at
         ) VALUES (
-            {_yql_str(uid)},
-            {_yql_str(dev_id)},
-            Timestamp("{ts_utc}"),
-            {_yql_str(row.get("device_name") or dev_id)},
-            {_yql_double(row.get("co2_ppm"))},
-            {_yql_double(row.get("temperature_c"))},
-            {_yql_double(row.get("humidity_pct"))},
-            {_yql_str(row.get("target_speed"))},
-            {_yql_str(row.get("applied_speed"))},
-            {_yql_bool(row.get("is_on", True))},
-            {_yql_bool(row.get("mini_heater", False))},
-            {_yql_bool(row.get("defrost", False))},
-            {_yql_str(row.get("status") or "ok")},
-            Timestamp("{exp_utc}")
+            $uid, $dev_id, CAST($ts_str AS Timestamp), $dev_name, $co2_ppm, $temp_c, $hum_pct,
+            $target_speed, $applied_speed, $is_on, $mini_heater, $defrost, $status, CAST($exp_str AS Timestamp)
         );
         """
-        _ydb_exec(query, wait_timeout=2.5)
+        params = {
+            "$uid": uid,
+            "$dev_id": dev_id,
+            "$ts_str": ts_utc,
+            "$dev_name": str(row.get("device_name") or dev_id),
+            "$co2_ppm": _opt_double(row.get("co2_ppm")),
+            "$temp_c": _opt_double(row.get("temperature_c")),
+            "$hum_pct": _opt_double(row.get("humidity_pct")),
+            "$target_speed": str(row.get("target_speed")) if row.get("target_speed") is not None else None,
+            "$applied_speed": str(row.get("applied_speed")) if row.get("applied_speed") is not None else None,
+            "$is_on": bool(row.get("is_on", True)),
+            "$mini_heater": bool(row.get("mini_heater", False)),
+            "$defrost": bool(row.get("defrost", False)),
+            "$status": str(row.get("status") or "ok"),
+            "$exp_str": exp_utc,
+        }
+        _ydb_exec(query, params=params, wait_timeout=2.5)
     except Exception as exc:
         append_log(uid, "ydb_telemetry_write_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
 
@@ -989,4 +1192,4 @@ def append_log(user_id: str, event_type: str, details: dict[str, Any] | None = N
             ),
             flush=True,
         )
-# BUILD_END: bld-20261206T1128Z-7f3a9c12 | src/storage.py | persist auto_co2 in device_states and log async save errors
+# BUILD_END: bld-20261208T1220Z-4a8c3e71 | src/storage.py | add window_start and window_end support in co2_regulation_rules

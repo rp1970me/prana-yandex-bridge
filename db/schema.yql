@@ -1,4 +1,4 @@
--- FILE_BUILD: bld-20261206T1128Z-7f3a9c12 | db/schema.yql
+-- FILE_BUILD: bld-20261208T1220Z-4a8c3e71 | db/schema.yql
 -- YDB DDL schema for Prana Yandex Bridge
 -- Database: /ru-central1/b1gkboi7c3gsfri54ep9/etnu729ga3o5ar7gemj5 (grpcs://ydb.serverless.yandexcloud.net:2135)
 -- Updated (UTC): 2026-12-05T12:35:00Z
@@ -69,6 +69,8 @@ CREATE TABLE co2_regulation_rules (
     speed_green Utf8,
     speed_yellow Utf8,
     speed_red Utf8,
+    window_start Utf8,
+    window_end Utf8,
     updated_at Timestamp,
     PRIMARY KEY (user_id, device_id)
 );
@@ -106,4 +108,4 @@ CREATE TABLE device_states_backup (
     updated_at Timestamp,
     PRIMARY KEY (user_id, device_id)
 );
--- BUILD_END: bld-20261206T1128Z-7f3a9c12 | db/schema.yql | add auto_co2 column to device_states and device_states_backup
+-- BUILD_END: bld-20261208T1220Z-4a8c3e71 | db/schema.yql | add window_start and window_end to co2_regulation_rules

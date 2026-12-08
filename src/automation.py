@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261206T1128Z-7f3a9c12 | src/automation.py
+# FILE_BUILD: bld-20261208T1220Z-4a8c3e71 | src/automation.py
 import math
 import time
 from datetime import datetime, timedelta, timezone
@@ -13,6 +13,7 @@ from config import (
     PRANA_EMAIL,
     PRANA_PASSWORD,
     PRESET_BUTTONS,
+    TZ,
 )
 from sensors import compute_co2_level, poll_sensor_branch, send_prana_button_with_diag
 from storage import (
@@ -22,6 +23,7 @@ from storage import (
     load_device_regulation_rule,
     load_lookahead_state,
     load_recent_co2_points,
+    normalize_hhmm,
     save_applied_state,
     save_lookahead_state,
     save_sensor_state,
@@ -253,8 +255,10 @@ def _evaluate_predictive_control(
     cur_on: bool,
     cur_speed: str,
     auto_enabled: bool,
+    rule: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    rule = load_device_regulation_rule(user_id, dev_id, device_name=dev_name, ensure_row=True)
+    if rule is None:
+        rule = load_device_regulation_rule(user_id, dev_id, device_name=dev_name, ensure_row=True)
     if cur_co2 is None or isinstance(cur_co2, bool):
         return {
             "fact_level": prev_sensor_level,
@@ -396,7 +400,18 @@ def _evaluate_predictive_control(
         "last_eff_co2": round(eff_co2, 2),
         "last_target_speed": target_speed,
     }
-    save_lookahead_state(user_id, dev_id, lh_payload)
+    lh_changed = (
+        lh_state.get("hold_until") != lh_payload.get("hold_until")
+        or lh_state.get("window_reset_at") != lh_payload.get("window_reset_at")
+        or lh_state.get("last_predictive_at") != lh_payload.get("last_predictive_at")
+        or lh_state.get("last_target_speed") != lh_payload.get("last_target_speed")
+        or lh_state.get("last_eff_co2") != lh_payload.get("last_eff_co2")
+        or lh_state.get("last_slope_ppm_h") != lh_payload.get("last_slope_ppm_h")
+        or lh_state.get("last_r2") != lh_payload.get("last_r2")
+        or lh_state.get("last_predicted_co2") != lh_payload.get("last_predicted_co2")
+    )
+    if lh_changed:
+        save_lookahead_state(user_id, dev_id, lh_payload)
 
     return {
         "fact_level": fact_level,
@@ -419,12 +434,37 @@ def _evaluate_predictive_control(
 
 
 
+def _hhmm_to_minutes(hhmm: str) -> int | None:
+    norm = normalize_hhmm(hhmm)
+    if not norm:
+        return None
+    hh, mm = norm.split(":")
+    return int(hh) * 60 + int(mm)
+
+
+def _is_in_regulation_window(rule: dict[str, Any] | None, now_local: datetime) -> bool:
+    if not isinstance(rule, dict):
+        return True
+    start_m = _hhmm_to_minutes(str(rule.get("window_start") or ""))
+    end_m = _hhmm_to_minutes(str(rule.get("window_end") or ""))
+    if start_m is None or end_m is None or start_m == end_m:
+        return True
+    cur_m = now_local.hour * 60 + now_local.minute
+    if start_m < end_m:
+        return start_m <= cur_m < end_m
+    return cur_m >= start_m or cur_m < end_m
+
+
 def run_cron_automation() -> dict[str, Any]:
     if DEBUG_MODE:
         append_log("system", "cron_branch_entered", {}, level="debug")
 
     processed = 0
     changed = 0
+    skipped_window = 0
+    skipped_points = 0
+    now_local = datetime.now(TZ)
+
     for user_id, cfg in list_all_user_configs():
         email = str(cfg.get("email") or PRANA_EMAIL).strip()
         password = str(cfg.get("password") or PRANA_PASSWORD)
@@ -438,41 +478,91 @@ def run_cron_automation() -> dict[str, Any]:
             dev_name = str(dev.get("name") or dev_id)
             source = str(dev.get("co2_source") or "none").lower()
             state = dict(dev.get("state") or {})
+            auto_enabled = bool(dev.get("auto_co2", True))
+            cur_on = bool(state.get("is_on", False))
+            cur_speed = str(state.get("speed") or "low")
+            prev_sensor = dev.get("last_sensor") if isinstance(dev.get("last_sensor"), dict) else {}
+
+            rule = load_device_regulation_rule(user_id, dev_id, device_name=dev_name, ensure_row=False)
+            if not _is_in_regulation_window(rule, now_local):
+                skipped_window += 1
+                if cur_on and email and password:
+                    off_res = apply_prana_command(
+                        user_id,
+                        email,
+                        password,
+                        dev,
+                        is_on=False,
+                    )
+                    if off_res.get("ok"):
+                        changed += 1
+                    lh_state = load_lookahead_state(user_id, dev_id)
+                    if lh_state.get("hold_until") is not None or lh_state.get("window_reset_at") is not None:
+                        save_lookahead_state(
+                            user_id,
+                            dev_id,
+                            {
+                                **lh_state,
+                                "hold_until": None,
+                                "window_reset_at": None,
+                            },
+                        )
+                    append_log(
+                        user_id,
+                        "out_of_window_forced_off",
+                        {
+                            "device_id": dev_id,
+                            "window_start": rule.get("window_start"),
+                            "window_end": rule.get("window_end"),
+                            "ok": bool(off_res.get("ok")),
+                        },
+                    )
+                processed += 1
+                continue
 
             if source == "none":
-                save_sensor_state(user_id, dev_id, {"co2_ppm": None, "co2_level": None, "temperature": None, "humidity": None})
+                save_sensor_state(
+                    user_id,
+                    dev_id,
+                    {"co2_ppm": None, "co2_level": None, "temperature": None, "humidity": None},
+                    prev_sensor=prev_sensor,
+                )
+                skipped_points += 1
                 processed += 1
-                append_analytics_row(user_id, {
-                    "device_id": dev_id,
-                    "device_name": dev_name,
-                    "target_speed": "",
-                    "applied_speed": str(state.get("speed") or ""),
-                    "is_on": bool(state.get("is_on", False)),
-                    "mini_heater": bool(state.get("mini_heater", False)),
-                    "defrost": bool(state.get("defrost", False)),
-                    "status": "ok",
-                })
                 continue
 
             reading = poll_sensor_branch(dev, email, password)
             if not reading.get("ok"):
                 append_log(user_id, "cron_sensor_poll_failed", {"device_id": dev_id, "source": source}, level="warn")
-                append_analytics_row(user_id, {
-                    "device_id": dev_id,
-                    "device_name": dev_name,
-                    "is_on": state.get("is_on", False),
-                    "mini_heater": state.get("mini_heater", False),
-                    "defrost": state.get("defrost", False),
-                    "status": "sensor_error",
-                })
                 continue
 
-            auto_enabled = bool(dev.get("auto_co2", True))
-            cur_on = bool(state.get("is_on", False))
-            cur_speed = str(state.get("speed") or "low")
-            applied_speed = cur_speed
-            prev_sensor = dev.get("last_sensor") if isinstance(dev.get("last_sensor"), dict) else {}
+            if not auto_enabled or not cur_on:
+                raw_co2 = reading.get("co2_ppm")
+                fact_level = reading.get("co2_level")
+                try:
+                    co2_num = float(raw_co2) if raw_co2 is not None and not isinstance(raw_co2, bool) else float("nan")
+                except (TypeError, ValueError):
+                    co2_num = float("nan")
+                if math.isfinite(co2_num) and co2_num > 0:
+                    fact_level = compute_co2_level(
+                        co2_num,
+                        prev_level=prev_sensor.get("co2_level"),
+                        yellow_ppm=rule["yellow_ppm"],
+                        red_ppm=rule["red_ppm"],
+                        hysteresis_ppm=rule["hysteresis_ppm"],
+                    )
+                clean_reading = {
+                    "co2_ppm": raw_co2,
+                    "co2_level": fact_level,
+                    "temperature": reading.get("temperature"),
+                    "humidity": reading.get("humidity"),
+                }
+                save_sensor_state(user_id, dev_id, clean_reading, prev_sensor=prev_sensor)
+                skipped_points += 1
+                processed += 1
+                continue
 
+            applied_speed = cur_speed
             pred_res = _evaluate_predictive_control(
                 user_id=user_id,
                 dev_id=dev_id,
@@ -482,6 +572,7 @@ def run_cron_automation() -> dict[str, Any]:
                 cur_on=cur_on,
                 cur_speed=cur_speed,
                 auto_enabled=auto_enabled,
+                rule=rule,
             )
 
             clean_reading = {
@@ -490,7 +581,7 @@ def run_cron_automation() -> dict[str, Any]:
                 "temperature": reading.get("temperature"),
                 "humidity": reading.get("humidity"),
             }
-            save_sensor_state(user_id, dev_id, clean_reading)
+            save_sensor_state(user_id, dev_id, clean_reading, prev_sensor=prev_sensor)
             processed += 1
 
             rule_cfg = pred_res.get("rule") if isinstance(pred_res.get("rule"), dict) else {}
@@ -588,5 +679,11 @@ def run_cron_automation() -> dict[str, Any]:
                 "status": "ok",
             })
 
-    return {"status": "ok", "processed": processed, "changed": changed}
-# BUILD_END: bld-20261206T1128Z-7f3a9c12 | src/automation.py | remove unused _target_speed_for_level
+    return {
+        "status": "ok",
+        "processed": processed,
+        "changed": changed,
+        "skipped_window": skipped_window,
+        "skipped_points": skipped_points,
+    }
+# BUILD_END: bld-20261208T1220Z-4a8c3e71 | src/automation.py | enforce regulation window with forced OFF and skip telemetry points when OFF or out of window

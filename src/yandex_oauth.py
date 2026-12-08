@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261205T1015Z-c61bd8c8 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261208T1220Z-4a8c3e71 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -14,7 +14,10 @@ from sensors import fetch_prana_devices, list_tuya_co2_sensors
 from storage import (
     append_log,
     load_device_configs,
+    load_device_regulation_rule,
+    normalize_hhmm,
     save_device_configs_async,
+    save_device_regulation_rule,
     save_user_credentials,
     update_device_configs_atomic,
 )
@@ -143,7 +146,9 @@ body{{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;ma
 .card{{background:#fff;border:1px solid #d0d7de;border-radius:12px;padding:20px;box-shadow:0 2px 8px rgba(0,0,0,.04)}}
 h1{{font-size:20px;margin:0 0 16px}}
 label{{display:block;font-size:13px;font-weight:600;margin:12px 0 4px}}
-input[type=text],input[type=password],input[type=email],select{{width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid #d0d7de;border-radius:8px;font-size:14px}}
+input[type=text],input[type=password],input[type=email],input[type=time],select{{width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid #d0d7de;border-radius:8px;font-size:14px}}
+.row{{display:grid;grid-template-columns:1fr 1fr;gap:8px}}
+.meta{{font-size:12px;color:#57606a;margin-top:4px}}
 .dev{{border:1px solid #e5e8ec;border-radius:10px;padding:12px;margin:12px 0;background:#fbfcfd}}
 button{{margin-top:16px;width:100%;padding:11px;border:0;border-radius:8px;background:#1f6feb;color:#fff;font-size:15px;font-weight:600;cursor:pointer}}
 button.sec{{background:#6e7781}}
@@ -416,21 +421,38 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
             return cur
 
         cfg, _ = update_device_configs_atomic(user_id, _apply_settings)
+        for idx, dev in enumerate(cfg.get("devices", [])):
+            dev_id = str(dev.get("id") or "").strip()
+            if not dev_id:
+                continue
+            dev_name = str(dev.get("name") or dev_id).strip()
+            win_start = normalize_hhmm(form.get(f"win_start_{idx}"))
+            win_end = normalize_hhmm(form.get(f"win_end_{idx}"))
+            rule = load_device_regulation_rule(user_id, dev_id, device_name=dev_name, ensure_row=True)
+            rule["device_name"] = dev_name
+            rule["window_start"] = win_start
+            rule["window_end"] = win_end
+            save_device_regulation_rule(rule, wait_timeout=2.0)
         append_log(user_id, "settings_updated", {"count": len(cfg.get("devices", []))})
         notice = '<div class="ok">Настройки сохранены.</div>'
 
     tuya_sensors = list_tuya_co2_sensors()
     blocks = []
     for idx, dev in enumerate(cfg.get("devices", [])):
+        dev_id = str(dev.get("id") or "").strip()
+        dev_name = str(dev.get("name") or dev_id)
         cur_src = str(dev.get("co2_source") or "none")
         cur_sensor = str(dev.get("sensor_id") or "")
         auto_checked = "checked" if bool(dev.get("auto_co2", True)) else ""
+        rule = load_device_regulation_rule(user_id, dev_id, device_name=dev_name, ensure_row=False)
+        win_start = str(rule.get("window_start") or "")
+        win_end = str(rule.get("window_end") or "")
         opts = ['<option value="">— Не выбран —</option>']
         for s in tuya_sensors:
             sel = "selected" if s["id"] == cur_sensor else ""
             opts.append(f'<option value="{html.escape(s["id"])}" {sel}>{html.escape(s["name"])}</option>')
         blocks.append(f"""<div class="dev">
-<strong>{html.escape(str(dev.get('name') or dev.get('id')))}</strong>
+<strong>{html.escape(dev_name)}</strong>
 <label>Источник CO₂ и климата</label>
 <select name="src_{idx}">
   <option value="none" {'selected' if cur_src == 'none' else ''}>Нет датчика</option>
@@ -439,6 +461,17 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 </select>
 <label>Внешний датчик Tuya</label>
 <select name="sensor_{idx}">{''.join(opts)}</select>
+<div class="row">
+  <div>
+    <label>Начало окна регулирования</label>
+    <input type="time" name="win_start_{idx}" value="{html.escape(win_start)}">
+  </div>
+  <div>
+    <label>Конец окна регулирования</label>
+    <input type="time" name="win_end_{idx}" value="{html.escape(win_end)}">
+  </div>
+</div>
+<div class="meta">Оставьте оба поля пустыми для круглосуточной работы (24/7).</div>
 <label><input type="checkbox" name="auto_{idx}" value="1" {auto_checked}> Автоматически регулировать скорость по CO₂</label>
 </div>""")
 
@@ -454,4 +487,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки устройств Prana", body, extra_headers)
-# BUILD_END: bld-20261205T1015Z-c61bd8c8 | src/yandex_oauth.py | share parse_request_payload for form/json decoding while preserving OAuth and settings handlers
+# BUILD_END: bld-20261208T1220Z-4a8c3e71 | src/yandex_oauth.py | add regulation window fields to /settings
