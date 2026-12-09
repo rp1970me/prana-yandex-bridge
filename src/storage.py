@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261208T1220Z-4a8c3e71 | src/storage.py
+# FILE_BUILD: bld-20261209T1025Z-d1128d70 | src/storage.py
 import json
 import math
 import threading
@@ -1088,7 +1088,7 @@ def append_analytics_row(user_id: str, row: dict[str, Any]) -> None:
             user_id, device_id, ts, device_name, co2_ppm, temperature_c, humidity_pct,
             target_speed, applied_speed, is_on, mini_heater, defrost, status, expires_at
         ) VALUES (
-            $uid, $dev_id, CAST($ts_str AS Timestamp), $dev_name, $co2_ppm, $temp_c, $hum_pct,
+            $uid, $dev_id, COALESCE(CAST($ts_str AS Timestamp), CurrentUtcTimestamp()), $dev_name, $co2_ppm, $temp_c, $hum_pct,
             $target_speed, $applied_speed, $is_on, $mini_heater, $defrost, $status, CAST($exp_str AS Timestamp)
         );
         """
@@ -1192,4 +1192,4 @@ def append_log(user_id: str, event_type: str, details: dict[str, Any] | None = N
             ),
             flush=True,
         )
-# BUILD_END: bld-20261208T1220Z-4a8c3e71 | src/storage.py | add window_start and window_end support in co2_regulation_rules
+# BUILD_END: bld-20261209T1025Z-d1128d70 | src/storage.py | fix telemetry_points ts Optional<Timestamp> cast via COALESCE
