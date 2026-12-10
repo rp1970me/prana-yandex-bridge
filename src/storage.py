@@ -1,8 +1,9 @@
-# FILE_BUILD: bld-20261209T1025Z-d1128d70 | src/storage.py
+# FILE_BUILD: bld-20261210T0848Z-7c4e9b21 | src/storage.py
 import json
 import math
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +28,9 @@ from config import (
     PRANA_PASSWORD,
     TELEMETRY_TTL_DAYS,
     TZ,
+    TZ_NAME,
     YDB_DATABASE,
+    resolve_timezone,
     YDB_ENDPOINT,
 )
 
@@ -43,6 +46,8 @@ _YDB_LOCK = threading.Lock()
 _CRED_TABLE_READY = False
 _REGULATION_TABLES_READY = False
 _DEVICE_STATES_AUTO_CO2_READY = False
+_CRED_TZ_COL_READY = False
+_USER_TZ_CACHE: dict[str, str] = {}
 
 try:
     import ydb
@@ -50,12 +55,26 @@ except ImportError:
     ydb = None
 
 
-def _now_dt() -> datetime:
-    return datetime.now(TZ)
+def get_user_tz_name(user_id: str = "") -> str:
+    uid = str(user_id or "").strip()
+    if uid and uid != "system":
+        return load_user_timezone(uid)
+    return TZ_NAME
 
 
-def _now_iso() -> str:
-    return _now_dt().isoformat(timespec="seconds")
+def get_user_tz(user_id: str = "") -> tzinfo:
+    uid = str(user_id or "").strip()
+    if uid and uid != "system":
+        return resolve_timezone(load_user_timezone(uid))
+    return TZ
+
+
+def _now_dt(user_id: str = "") -> datetime:
+    return datetime.now(get_user_tz(user_id))
+
+
+def _now_iso(user_id: str = "") -> str:
+    return _now_dt(user_id).isoformat(timespec="seconds")
 
 
 def _ensure_parent(path: Path) -> None:
@@ -162,20 +181,26 @@ def _ensure_device_states_auto_co2(wait_timeout: float = 2.0) -> None:
 
 
 def _ensure_credentials_table(wait_timeout: float = 2.0) -> None:
-    global _CRED_TABLE_READY
-    if _CRED_TABLE_READY:
-        return
-    ddl = """
-    CREATE TABLE user_credentials (
-        user_id Utf8 NOT NULL,
-        email Utf8,
-        password Utf8,
-        updated_at Timestamp,
-        PRIMARY KEY (user_id)
-    );
-    """
-    _ydb_scheme_exec(ddl, wait_timeout=wait_timeout)
-    _CRED_TABLE_READY = True
+    global _CRED_TABLE_READY, _CRED_TZ_COL_READY
+    if not _CRED_TABLE_READY:
+        ddl = """
+        CREATE TABLE user_credentials (
+            user_id Utf8 NOT NULL,
+            email Utf8,
+            password Utf8,
+            tz_name Utf8,
+            updated_at Timestamp,
+            PRIMARY KEY (user_id)
+        );
+        """
+        _ydb_scheme_exec(ddl, wait_timeout=wait_timeout)
+        _CRED_TABLE_READY = True
+    if not _CRED_TZ_COL_READY:
+        _ydb_scheme_exec(
+            "ALTER TABLE user_credentials ADD COLUMN tz_name Utf8;",
+            wait_timeout=wait_timeout,
+        )
+        _CRED_TZ_COL_READY = True
 
 
 def _to_utc_iso(val: Any) -> str:
@@ -351,6 +376,63 @@ def save_user_credentials(user_id: str, email: str, password: str, wait_timeout:
         return True
     except Exception as exc:
         append_log(uid, "ydb_credentials_write_error", {"error": str(exc)}, level="warn")
+        return False
+
+
+def load_user_timezone(user_id: str, wait_timeout: float = 1.5) -> str:
+    uid = str(user_id or "").strip()
+    if not uid or uid == "system":
+        return TZ_NAME
+    cached = _USER_TZ_CACHE.get(uid)
+    if cached:
+        return cached
+    try:
+        res = _ydb_exec(
+            "DECLARE $uid AS Utf8; SELECT tz_name FROM user_credentials WHERE user_id = $uid;",
+            params={"$uid": uid},
+            wait_timeout=wait_timeout,
+            read_only=True,
+        )
+        if res and res[0].rows:
+            tz_val = (_decode_val(res[0].rows[0].get("tz_name")) or "").strip()
+            if tz_val:
+                try:
+                    ZoneInfo(tz_val)
+                    _USER_TZ_CACHE[uid] = tz_val
+                    return tz_val
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return TZ_NAME
+
+
+def save_user_timezone(user_id: str, tz_name: str, wait_timeout: float = 2.0) -> bool:
+    uid = str(user_id or "").strip()
+    clean_tz = str(tz_name or "").strip()
+    if not uid or not clean_tz:
+        return False
+    try:
+        ZoneInfo(clean_tz)
+    except Exception:
+        return False
+    try:
+        _ensure_credentials_table(wait_timeout=wait_timeout)
+        now_utc_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        query = f"""
+        UPSERT INTO user_credentials (
+            user_id, tz_name, updated_at
+        ) VALUES (
+            {_yql_str(uid)},
+            {_yql_str(clean_tz)},
+            {_yql_ts(now_utc_iso)}
+        );
+        """
+        _ydb_exec(query, wait_timeout=wait_timeout)
+        _USER_TZ_CACHE[uid] = clean_tz
+        return True
+    except Exception as exc:
+        append_log(uid, "ydb_timezone_write_error", {"error": str(exc)}, level="warn")
         return False
 
 
@@ -1116,7 +1198,8 @@ def append_analytics_row(user_id: str, row: dict[str, Any]) -> None:
 def append_log(user_id: str, event_type: str, details: dict[str, Any] | None = None, level: str = "info") -> None:
     ev = str(event_type or "").strip()
     lvl = str(level or "info").lower()
-    now_dt = _now_dt()
+    raw_uid = str(user_id or "").strip()
+    now_dt = _now_dt(raw_uid)
     day_str = now_dt.strftime("%Y-%m-%d")
 
     if ev in TRIGGER_START_EVENTS:
@@ -1153,10 +1236,9 @@ def append_log(user_id: str, event_type: str, details: dict[str, Any] | None = N
     if lvl == "debug" and not DEBUG_MODE:
         return
 
-    raw_uid = str(user_id or "").strip()
     if not raw_uid or raw_uid.lower() == "system":
         entry = {
-            "ts": _now_iso(),
+            "ts": _now_iso(raw_uid),
             "level": lvl,
             "event": ev,
             "details": details or {},
@@ -1167,7 +1249,7 @@ def append_log(user_id: str, event_type: str, details: dict[str, Any] | None = N
     safe_user = _safe_id(raw_uid, "default")
     log_path = Path(LOGS_DIR) / f"{day_str}_{safe_user}.log"
     entry = {
-        "ts": _now_iso(),
+        "ts": _now_iso(raw_uid),
         "level": lvl,
         "user_id": raw_uid,
         "event": ev,
@@ -1192,4 +1274,4 @@ def append_log(user_id: str, event_type: str, details: dict[str, Any] | None = N
             ),
             flush=True,
         )
-# BUILD_END: bld-20261209T1025Z-d1128d70 | src/storage.py | fix telemetry_points ts Optional<Timestamp> cast via COALESCE
+# BUILD_END: bld-20261210T0848Z-7c4e9b21 | src/storage.py | add ZoneInfo user timezone storage and caching

@@ -1,7 +1,8 @@
-# FILE_BUILD: bld-20261205T1307Z-22382d0e | src/config.py
+# FILE_BUILD: bld-20261210T0848Z-7c4e9b21 | src/config.py
 import os
-from datetime import timedelta, timezone
+from datetime import timedelta, timezone, tzinfo
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 SECRET_KEY = os.environ.get(
     "SECRET_KEY",
@@ -24,7 +25,29 @@ YDB_ENDPOINT = os.environ.get("YDB_ENDPOINT", "").strip()
 YDB_DATABASE = os.environ.get("YDB_DATABASE", "").strip()
 TELEMETRY_TTL_DAYS = int(os.environ.get("TELEMETRY_TTL_DAYS", "30"))
 
-TZ = timezone(timedelta(hours=int(os.environ.get("TZ_OFFSET_HOURS", "3"))))
+TZ_NAME = os.environ.get("TZ_NAME", "Europe/Podgorica").strip() or "Europe/Podgorica"
+SUPPORTED_TIMEZONES = (
+    "Europe/Podgorica",
+    "Europe/Belgrade",
+    "Europe/Moscow",
+    "Europe/Berlin",
+    "Europe/London",
+    "UTC",
+)
+
+
+def resolve_timezone(tz_name: str = "") -> tzinfo:
+    name = str(tz_name or TZ_NAME).strip() or "Europe/Podgorica"
+    try:
+        return ZoneInfo(name)
+    except Exception:
+        try:
+            return ZoneInfo("Europe/Podgorica")
+        except Exception:
+            return timezone(timedelta(hours=int(os.environ.get("TZ_OFFSET_HOURS", "1"))))
+
+
+TZ = resolve_timezone(TZ_NAME)
 
 POWER_ON_STEP_DELAY_SEC = float(os.environ.get("POWER_ON_STEP_DELAY_SEC", "1.0"))
 TELEMETRY_COOLDOWN_SEC = float(os.environ.get("TELEMETRY_COOLDOWN_SEC", "120.0"))
@@ -67,4 +90,4 @@ PRESET_COORDS = {
 }
 
 BUTTONS_TO_SPEED = {tuple(btns): speed for speed, btns in PRESET_BUTTONS.items()}
-# BUILD_END: bld-20261205T1307Z-22382d0e | src/config.py | set CO2_PREDICTIVE_ENABLED default to false
+# BUILD_END: bld-20261210T0848Z-7c4e9b21 | src/config.py | switch TZ to ZoneInfo(Europe/Podgorica) with resolve_timezone

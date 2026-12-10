@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261208T1220Z-4a8c3e71 | src/automation.py
+# FILE_BUILD: bld-20261210T0848Z-7c4e9b21 | src/automation.py
 import math
 import time
 from datetime import datetime, timedelta, timezone
@@ -13,12 +13,12 @@ from config import (
     PRANA_EMAIL,
     PRANA_PASSWORD,
     PRESET_BUTTONS,
-    TZ,
 )
 from sensors import compute_co2_level, poll_sensor_branch, send_prana_button_with_diag
 from storage import (
     append_analytics_row,
     append_log,
+    get_user_tz,
     list_all_user_configs,
     load_device_regulation_rule,
     load_lookahead_state,
@@ -463,9 +463,9 @@ def run_cron_automation() -> dict[str, Any]:
     changed = 0
     skipped_window = 0
     skipped_points = 0
-    now_local = datetime.now(TZ)
 
     for user_id, cfg in list_all_user_configs():
+        now_local = datetime.now(get_user_tz(user_id))
         email = str(cfg.get("email") or PRANA_EMAIL).strip()
         password = str(cfg.get("password") or PRANA_PASSWORD)
 
@@ -686,4 +686,4 @@ def run_cron_automation() -> dict[str, Any]:
         "skipped_window": skipped_window,
         "skipped_points": skipped_points,
     }
-# BUILD_END: bld-20261208T1220Z-4a8c3e71 | src/automation.py | enforce regulation window with forced OFF and skip telemetry points when OFF or out of window
+# BUILD_END: bld-20261210T0848Z-7c4e9b21 | src/automation.py | compute regulation window now_local via ZoneInfo get_user_tz

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261208T1220Z-4a8c3e71 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261210T0848Z-7c4e9b21 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -7,18 +7,23 @@ import json
 import os
 import time
 import urllib.parse
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
-from config import PRANA_EMAIL, PRANA_PASSWORD, SECRET_KEY
+from config import PRANA_EMAIL, PRANA_PASSWORD, SECRET_KEY, SUPPORTED_TIMEZONES
 from sensors import fetch_prana_devices, list_tuya_co2_sensors
 from storage import (
     append_log,
+    get_user_tz,
+    get_user_tz_name,
     load_device_configs,
     load_device_regulation_rule,
     normalize_hhmm,
     save_device_configs_async,
     save_device_regulation_rule,
     save_user_credentials,
+    save_user_timezone,
     update_device_configs_atomic,
 )
 
@@ -325,6 +330,17 @@ def handle_oauth_token(event: dict[str, Any]) -> dict[str, Any]:
     return {"statusCode": 200, "headers": {"Content-Type": "application/json"}, "body": json.dumps(resp)}
 
 
+def _render_timezone_select(active_tz_name: str) -> str:
+    options_list = list(SUPPORTED_TIMEZONES)
+    if active_tz_name and active_tz_name not in options_list:
+        options_list.insert(0, active_tz_name)
+    opts_html = []
+    for tz_item in options_list:
+        sel = "selected" if tz_item == active_tz_name else ""
+        opts_html.append(f'<option value="{html.escape(tz_item)}" {sel}>{html.escape(tz_item)}</option>')
+    return "".join(opts_html)
+
+
 def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
     method = str(event.get("httpMethod") or "GET").upper()
     cookies = _cookies(event)
@@ -433,9 +449,20 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
             rule["window_start"] = win_start
             rule["window_end"] = win_end
             save_device_regulation_rule(rule, wait_timeout=2.0)
+        req_tz = str(form.get("tz_name") or "").strip()
+        if req_tz and req_tz != get_user_tz_name(user_id):
+            try:
+                ZoneInfo(req_tz)
+                if save_user_timezone(user_id, req_tz, wait_timeout=2.0):
+                    append_log(user_id, "settings_timezone_updated", {"tz_name": req_tz}, level="info")
+            except Exception:
+                pass
         append_log(user_id, "settings_updated", {"count": len(cfg.get("devices", []))})
         notice = '<div class="ok">Настройки сохранены.</div>'
 
+    active_tz_name = get_user_tz_name(user_id)
+    now_local = datetime.now(get_user_tz(user_id))
+    tz_options_html = _render_timezone_select(active_tz_name)
     tuya_sensors = list_tuya_co2_sensors()
     blocks = []
     for idx, dev in enumerate(cfg.get("devices", [])):
@@ -479,6 +506,11 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 {notice}
 <form method="post" action="/settings">
 <input type="hidden" name="action" value="save">
+<div class="dev">
+<label for="tz_name">Часовой пояс (для логов и окон времени)</label>
+<select id="tz_name" name="tz_name">{tz_options_html}</select>
+<div class="meta">Текущее время сервера в выбранном поясе: {html.escape(now_local.strftime('%Y-%m-%d %H:%M (%Z)'))}</div>
+</div>
 {''.join(blocks) if blocks else '<p>Подключённые устройства не найдены.</p>'}
 <button type="submit">Сохранить настройки</button>
 </form>
@@ -487,4 +519,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки устройств Prana", body, extra_headers)
-# BUILD_END: bld-20261208T1220Z-4a8c3e71 | src/yandex_oauth.py | add regulation window fields to /settings
+# BUILD_END: bld-20261210T0848Z-7c4e9b21 | src/yandex_oauth.py | add ZoneInfo timezone selector to /settings

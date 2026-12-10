@@ -1,0 +1,51 @@
+# FILE_BUILD: bld-20261210T0848Z-7c4e9b21 | .github/workflows/smoke-qa.yml
+name: Smoke QA Gate
+
+on:
+  workflow_dispatch:
+    inputs:
+      gateway_url:
+        description: 'API Gateway /v1.0 healthcheck URL'
+        required: false
+        default: '[suspicious link removed]'
+
+jobs:
+  smoke-qa:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Validate Python syntax
+        run: python3 -m py_compile src/*.py tests/*.py
+
+      - name: Run offline smoke tests
+        env:
+          PYTHONPATH: src
+          DEBUG: 'false'
+          TZ_NAME: 'Europe/Podgorica'
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Live API Gateway /v1.0 check
+        env:
+          GW_URL: ${{ github.event.inputs.gateway_url }}
+        run: |
+          python3 - << 'EOF'
+          import json
+          import os
+          import urllib.request
+
+          url = os.environ["GW_URL"]
+          with urllib.request.urlopen(url, timeout=15) as resp:
+              assert resp.status == 200, f"HTTP {resp.status}"
+              data = json.loads(resp.read().decode("utf-8"))
+              assert data.get("status") == "ok", data
+          print("Gateway OK:", url)
+          EOF
+# BUILD_END: bld-20261210T0848Z-7c4e9b21 | .github/workflows/smoke-qa.yml | manual workflow_dispatch QA gate with offline smoke tests and /v1.0 ping
