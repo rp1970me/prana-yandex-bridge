@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261130T1422Z-18d765b6
+# FILE_BUILD: bld-20261210T1250Z-5b9d3e21 | src/prana-api-gw.yaml
 openapi: 3.0.0
 info:
   title: Prana Smart Home Bridge
@@ -31,6 +31,15 @@ paths:
 
   /v1.0:
     get:
+      responses:
+        '200':
+          description: OK
+      x-yc-apigateway-integration:
+        type: cloud_functions
+        function_id: ${var.FUNC_ID}
+        tag: $latest
+        service_account_id: ${var.SA_ID}
+    head:
       responses:
         '200':
           description: OK
@@ -101,4 +110,4 @@ paths:
         function_id: ${var.FUNC_ID}
         tag: $latest
         service_account_id: ${var.SA_ID}
-# BUILD_END: bld-20261130T1422Z-18d765b6 | API Gateway manifest using tag $latest
+# BUILD_END: bld-20261210T1250Z-5b9d3e21 | src/prana-api-gw.yaml | add HEAD /v1.0 availability route for UYA validation

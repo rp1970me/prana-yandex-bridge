@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261205T1314Z-4d92e5b1 | .github/workflows/deploy.yml
+# FILE_BUILD: bld-20261210T1250Z-5b9d3e21 | .github/workflows/deploy.yml
 name: Deploy Prana Bridge & Sync Code
 
 on:
@@ -21,9 +21,20 @@ jobs:
       - name: Validate Python syntax
         run: python3 -m py_compile src/*.py
 
+      - name: Cache Yandex Cloud CLI
+        id: cache-yc
+        uses: actions/cache@v4
+        with:
+          path: ~/yandex-cloud
+          key: yc-cli-${{ runner.os }}-v1
+
       - name: Install Yandex Cloud CLI
+        if: steps.cache-yc.outputs.cache-hit != 'true'
         run: |
           curl -sSL https://storage.yandexcloud.net/yandexcloud-yc/install.sh | bash -s -- -a
+
+      - name: Add Yandex Cloud CLI to PATH
+        run: |
           echo "$HOME/yandex-cloud/bin" >> $GITHUB_PATH
 
       - name: Configure yc CLI credentials
@@ -103,4 +114,4 @@ jobs:
           subprocess.run(cmd, check=True)
           EOF
           rm -f versions.json
-# BUILD_END: bld-20261205T1314Z-4d92e5b1 | .github/workflows/deploy.yml | add py_compile validation before Cloud Function deploy
+# BUILD_END: bld-20261210T1250Z-5b9d3e21 | .github/workflows/deploy.yml | cache Yandex Cloud CLI via actions/cache@v4

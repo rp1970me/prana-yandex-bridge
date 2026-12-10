@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261210T0848Z-7c4e9b21 | src/storage.py
+# FILE_BUILD: bld-20261210T1250Z-5b9d3e21 | src/storage.py
 import json
 import math
 import threading
@@ -1274,4 +1274,110 @@ def append_log(user_id: str, event_type: str, details: dict[str, Any] | None = N
             ),
             flush=True,
         )
-# BUILD_END: bld-20261210T0848Z-7c4e9b21 | src/storage.py | add ZoneInfo user timezone storage and caching
+
+
+def load_co2_telemetry_bounds(
+    user_id: str,
+    device_id: str,
+    wait_timeout: float = 1.5,
+) -> tuple[datetime | None, datetime | None]:
+    uid = str(user_id or "").strip()
+    dev_id = str(device_id or "").strip()
+    if not uid or not dev_id:
+        return None, None
+    try:
+        q = """
+        DECLARE $uid AS Utf8;
+        DECLARE $dev_id AS Utf8;
+        SELECT MIN(ts) AS min_ts, MAX(ts) AS max_ts
+        FROM telemetry_points
+        WHERE user_id = $uid
+          AND device_id = $dev_id;
+        """
+        res = _ydb_exec(
+            q,
+            params={"$uid": uid, "$dev_id": dev_id},
+            wait_timeout=wait_timeout,
+            read_only=True,
+        )
+        if res and res[0].rows:
+            row = res[0].rows[0]
+            min_raw = row.get("min_ts")
+            max_raw = row.get("max_ts")
+            min_dt = (
+                datetime.fromisoformat(_to_utc_iso(min_raw).replace("Z", "+00:00"))
+                if min_raw is not None
+                else None
+            )
+            max_dt = (
+                datetime.fromisoformat(_to_utc_iso(max_raw).replace("Z", "+00:00"))
+                if max_raw is not None
+                else None
+            )
+            return min_dt, max_dt
+    except Exception as exc:
+        append_log(uid, "ydb_co2_telemetry_bounds_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
+    return None, None
+
+
+def load_co2_telemetry_range(
+    user_id: str,
+    device_id: str,
+    start_utc: datetime,
+    end_utc: datetime,
+    wait_timeout: float = 2.0,
+) -> list[dict[str, Any]]:
+    uid = str(user_id or "").strip()
+    dev_id = str(device_id or "").strip()
+    if not uid or not dev_id:
+        return []
+    start_iso = start_utc.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    end_iso = end_utc.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    out: list[dict[str, Any]] = []
+    try:
+        q = """
+        DECLARE $uid AS Utf8;
+        DECLARE $dev_id AS Utf8;
+        DECLARE $start_ts AS Utf8;
+        DECLARE $end_ts AS Utf8;
+        SELECT ts, co2_ppm, temperature_c, humidity_pct, target_speed, applied_speed, is_on, mini_heater, defrost, status
+        FROM telemetry_points
+        WHERE user_id = $uid
+          AND device_id = $dev_id
+          AND ts >= CAST($start_ts AS Timestamp)
+          AND ts <= CAST($end_ts AS Timestamp)
+        ORDER BY ts ASC;
+        """
+        res = _ydb_exec(
+            q,
+            params={"$uid": uid, "$dev_id": dev_id, "$start_ts": start_iso, "$end_ts": end_iso},
+            wait_timeout=wait_timeout,
+            read_only=True,
+        )
+        if res and res[0].rows:
+            for r in res[0].rows:
+                raw_ts = r.get("ts")
+                if raw_ts is None:
+                    continue
+                co2_val = _opt_double(r.get("co2_ppm"))
+                if co2_val is None or co2_val <= 0:
+                    continue
+                dt = datetime.fromisoformat(_to_utc_iso(raw_ts).replace("Z", "+00:00"))
+                out.append(
+                    {
+                        "ts": dt,
+                        "co2_ppm": co2_val,
+                        "temperature_c": _opt_double(r.get("temperature_c")),
+                        "humidity_pct": _opt_double(r.get("humidity_pct")),
+                        "target_speed": _decode_val(r.get("target_speed")) or "",
+                        "applied_speed": _decode_val(r.get("applied_speed")) or "",
+                        "is_on": bool(r.get("is_on", False)),
+                        "mini_heater": bool(r.get("mini_heater", False)),
+                        "defrost": bool(r.get("defrost", False)),
+                        "status": _decode_val(r.get("status")) or "",
+                    }
+                )
+    except Exception as exc:
+        append_log(uid, "ydb_co2_telemetry_range_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
+    return out
+# BUILD_END: bld-20261210T1250Z-5b9d3e21 | src/storage.py | add load_co2_telemetry_bounds and load_co2_telemetry_range for history tab

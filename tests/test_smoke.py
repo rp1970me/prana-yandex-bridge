@@ -1,12 +1,14 @@
-# FILE_BUILD: bld-20261210T0848Z-7c4e9b21 | tests/test_smoke.py
+# FILE_BUILD: bld-20261210T1250Z-5b9d3e21 | tests/test_smoke.py
+import ast
 import json
 import os
 import re
 import sys
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 SRC_DIR = ROOT_DIR / "src"
@@ -145,6 +147,79 @@ class SmokeTypesAndStorageTest(unittest.TestCase):
             self.assertEqual(rule["yellow_ppm"], config.CO2_YELLOW_PPM)
             self.assertEqual(storage.load_user_timezone("new-user"), config.TZ_NAME)
 
+    def test_all_storage_yql_queries_match_schema(self) -> None:
+        schema_txt = (ROOT_DIR / "db" / "schema.yql").read_text(encoding="utf-8")
+        schema_cols: dict[str, set[str]] = {}
+        for m in re.finditer(
+            r"CREATE\s+TABLE\s+([a-zA-Z0-9_]+)\s*\((.*?)\)\s*(?:WITH\s*\(.*?\))?\s*;",
+            schema_txt,
+            re.DOTALL | re.IGNORECASE,
+        ):
+            tname = m.group(1)
+            cols = {
+                ln.strip().split()[0].strip(",")
+                for ln in m.group(2).splitlines()
+                if ln.strip() and not ln.strip().startswith("--") and not ln.strip().upper().startswith("PRIMARY KEY")
+            }
+            schema_cols[tname] = cols
+
+        self.assertGreaterEqual(len(schema_cols), 6)
+
+        storage_txt = (SRC_DIR / "storage.py").read_text(encoding="utf-8")
+        tree = ast.parse(storage_txt)
+
+        checked_queries = 0
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+                continue
+            q = node.value
+            q_upper = q.upper()
+
+            for m in re.finditer(r"\bSELECT\s+(.*?)\s+FROM\s+([a-zA-Z0-9_]+)\b", q, re.DOTALL | re.IGNORECASE):
+                select_part, tname = m.group(1), m.group(2)
+                self.assertIn(tname, schema_cols, f"Unknown table in SELECT (line {node.lineno}): {tname}")
+                checked_queries += 1
+                if select_part.strip() == "*":
+                    continue
+                for item in select_part.split(","):
+                    expr = re.sub(r"\s+AS\s+[a-zA-Z0-9_]+\s*$", "", item.strip(), flags=re.IGNORECASE).strip()
+                    agg = re.match(r"^(?:MIN|MAX|COUNT|SUM|AVG)\s*\(\s*([a-zA-Z0-9_*]+)\s*\)$", expr, re.IGNORECASE)
+                    col = agg.group(1) if agg else expr
+                    if col == "*":
+                        continue
+                    self.assertIn(col, schema_cols[tname], f"SELECT column '{col}' missing in {tname} (line {node.lineno})")
+
+            for m in re.finditer(r"\b(?:UPSERT|INSERT)\s+INTO\s+([a-zA-Z0-9_]+)\s*\((.*?)\)", q, re.DOTALL | re.IGNORECASE):
+                tname, cols_part = m.group(1), m.group(2)
+                self.assertIn(tname, schema_cols, f"Unknown table in UPSERT/INSERT (line {node.lineno}): {tname}")
+                checked_queries += 1
+                for item in cols_part.split(","):
+                    col = item.strip()
+                    if col:
+                        self.assertIn(col, schema_cols[tname], f"UPSERT column '{col}' missing in {tname} (line {node.lineno})")
+
+            for m in re.finditer(
+                r"\bUPDATE\s+([a-zA-Z0-9_]+)\s+SET\s+(.*?)(?:\bWHERE\b|;|$)",
+                q,
+                re.DOTALL | re.IGNORECASE,
+            ):
+                tname, set_part = m.group(1), m.group(2)
+                self.assertIn(tname, schema_cols, f"Unknown table in UPDATE (line {node.lineno}): {tname}")
+                checked_queries += 1
+                for assign in set_part.split(","):
+                    if "=" not in assign:
+                        continue
+                    col = assign.split("=", 1)[0].strip()
+                    if col:
+                        self.assertIn(col, schema_cols[tname], f"UPDATE column '{col}' missing in {tname} (line {node.lineno})")
+
+            if "ALTER TABLE" in q_upper:
+                m_alt = re.search(r"ALTER\s+TABLE\s+([a-zA-Z0-9_]+)\s+ADD\s+COLUMN", q, re.IGNORECASE)
+                if m_alt:
+                    self.assertIn(m_alt.group(1), schema_cols, f"Unknown table in ALTER TABLE (line {node.lineno})")
+
+        self.assertGreaterEqual(checked_queries, 12)
+
 
 class SmokeAutomationAndTimezoneTest(unittest.TestCase):
     def test_midnight_window_and_zoneinfo_isolation(self) -> None:
@@ -246,22 +321,115 @@ class SmokeSettingsTest(unittest.TestCase):
             self.assertIn('name="tz_name"', post_res["body"])
             self.assertIn("Europe/Podgorica", post_res["body"])
 
+    def test_settings_params_and_history_tabs(self) -> None:
+        cookie = yandex_oauth.pack_token({"user_id": "u-set", "email": "u@example.com", "password": "secret"})
+        headers = {"Cookie": f"prana_settings_auth={cookie}"}
+        cfg = {
+            "email": "u@example.com",
+            "password": "secret",
+            "devices": [{
+                "id": "dev-bed",
+                "name": "BEDROOM",
+                "co2_source": "tuya",
+                "sensor_id": "s-1",
+                "auto_co2": True,
+                "state": {"is_on": True, "speed": "medium", "mini_heater": False},
+                "last_sensor": {"co2_ppm": 760.0, "co2_level": "yellow", "temperature": 19.5, "humidity": 48.0},
+            }],
+        }
+        rule = {
+            **storage.default_regulation_rule("u-set", "dev-bed", "BEDROOM"),
+            "yellow_ppm": 700.0,
+            "red_ppm": 1100.0,
+            "window_start": "22:00",
+            "window_end": "10:00",
+        }
+        lh = {
+            "hold_until": "2026-12-10T08:30:00Z",
+            "last_predictive_at": "2026-12-10T08:00:00Z",
+            "last_slope_ppm_h": 85.4,
+            "last_r2": 0.87,
+            "last_predicted_co2": 845.0,
+            "last_eff_co2": 845.0,
+            "last_target_speed": "medium",
+        }
+        min_ts = datetime(2026, 12, 9, 21, 5, tzinfo=timezone.utc)
+        max_ts = datetime(2026, 12, 10, 8, 55, tzinfo=timezone.utc)
+        pts = [
+            {"ts": datetime(2026, 12, 9, 21, 30, tzinfo=timezone.utc), "co2_ppm": 620.0, "is_on": True},
+            {"ts": datetime(2026, 12, 10, 2, 0, tzinfo=timezone.utc), "co2_ppm": 780.0, "is_on": True},
+            {"ts": datetime(2026, 12, 10, 8, 0, tzinfo=timezone.utc), "co2_ppm": 650.0, "is_on": False},
+        ]
+
+        with (
+            patch.object(yandex_oauth, "save_user_credentials", return_value=True),
+            patch.object(yandex_oauth, "load_device_configs", return_value=cfg),
+            patch.object(yandex_oauth, "load_device_regulation_rule", return_value=rule),
+            patch.object(yandex_oauth, "load_lookahead_state", return_value=lh),
+            patch.object(yandex_oauth, "load_co2_telemetry_bounds", return_value=(min_ts, max_ts)),
+            patch.object(yandex_oauth, "load_co2_telemetry_range", return_value=pts),
+            patch.object(yandex_oauth, "get_user_tz_name", return_value="Europe/Podgorica"),
+            patch.object(yandex_oauth, "get_user_tz", return_value=ZoneInfo("Europe/Podgorica")),
+            patch.object(yandex_oauth, "fetch_prana_devices", side_effect=AssertionError("Should not call Prana")),
+            patch.object(yandex_oauth, "list_tuya_co2_sensors", side_effect=AssertionError("Should not call Tuya")),
+        ):
+            res_p = yandex_oauth.handle_settings({
+                "httpMethod": "GET",
+                "headers": headers,
+                "queryStringParameters": {"tab": "params"},
+            })
+            self.assertEqual(res_p["statusCode"], 200)
+            self.assertIn("BEDROOM", res_p["body"])
+            self.assertIn("last_slope_ppm_h", res_p["body"])
+            self.assertIn("+85.4 ppm/ч", res_p["body"])
+            self.assertIn("845 ppm", res_p["body"])
+
+            res_h = yandex_oauth.handle_settings({
+                "httpMethod": "GET",
+                "headers": headers,
+                "queryStringParameters": {"tab": "history"},
+            })
+            self.assertEqual(res_h["statusCode"], 200)
+            body_h = res_h["body"]
+            self.assertIn('name="device_id"', body_h)
+            self.assertIn('type="date"', body_h)
+            self.assertIn('value="2026-12-10"', body_h)
+            self.assertIn("<svg ", body_h)
+            self.assertIn("<polyline ", body_h)
+            self.assertIn("620 / 780 ppm", body_h)
+            self.assertIn("В зелёной зоне", body_h)
+            self.assertIn("Работа ON", body_h)
+
 
 class SmokeBuildHygieneTest(unittest.TestCase):
     def test_file_build_tags_paired(self) -> None:
-        for py_file in sorted(SRC_DIR.glob("*.py")):
-            lines = py_file.read_text(encoding="utf-8").splitlines()
-            self.assertGreaterEqual(len(lines), 2, f"{py_file.name} too short")
-            m_start = re.match(r"^# FILE_BUILD:\s*(bld-\d{8}T\d{4}Z-[0-9a-f]+)\s*\|\s*(.+)$", lines[0])
-            m_end = re.match(r"^# BUILD_END:\s*(bld-\d{8}T\d{4}Z-[0-9a-f]+)\s*\|\s*(.+)$", lines[-1])
-            self.assertIsNotNone(m_start, f"Missing FILE_BUILD in {py_file.name}")
-            self.assertIsNotNone(m_end, f"Missing BUILD_END in {py_file.name}")
-            self.assertEqual(m_start.group(1), m_end.group(1), f"Mismatched build tag in {py_file.name}")
+        checked = 0
+        for folder in ("src", "tests", "db"):
+            p_dir = ROOT_DIR / folder
+            if not p_dir.exists():
+                continue
+            for fp in p_dir.iterdir():
+                if fp.suffix in (".py", ".yaml", ".yql"):
+                    lines = fp.read_text(encoding="utf-8").splitlines()
+                    if not lines:
+                        continue
+                    m_start = re.search(r"(?:#|--)\s*FILE_BUILD:\s*(bld-\d{8}T\d{4}Z-[0-9a-f]+)", lines[0])
+                    m_end = re.search(r"(?:#|--)\s*BUILD_END:\s*(bld-\d{8}T\d{4}Z-[0-9a-f]+)", lines[-1])
+                    self.assertIsNotNone(m_start, f"Missing FILE_BUILD in {fp}")
+                    self.assertIsNotNone(m_end, f"Missing BUILD_END in {fp}")
+                    self.assertEqual(m_start.group(1), m_end.group(1), f"Mismatched build tag in {fp}")
+                    checked += 1
+        ps1_lines = (ROOT_DIR / "dump-state.ps1").read_text(encoding="utf-8").splitlines()
+        self.assertIn("FILE_BUILD:", ps1_lines[0])
+        self.assertIn("BUILD_END:", ps1_lines[-1])
+        self.assertGreaterEqual(checked, 9)
 
-    def test_debug_mode_off_and_no_secret_logging(self) -> None:
+    def test_debug_mode_off_and_ps1_tz_default(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
+        ps1 = (ROOT_DIR / "dump-state.ps1").read_text(encoding="utf-8")
+        self.assertIn("[int]$TzOffsetHours = 1,", ps1)
 
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261210T0848Z-7c4e9b21 | tests/test_smoke.py | offline QA smoke suite for contracts, ZoneInfo, YDB and /settings
+# BUILD_END: bld-20261210T1250Z-5b9d3e21 | tests/test_smoke.py | add YQL schema validation, /settings params/history tests, and extended build hygiene checks

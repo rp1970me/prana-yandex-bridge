@@ -1,10 +1,10 @@
-# FILE_BUILD: bld-20261207T0754Z-9c4e1b2d | dump-state.ps1
+# FILE_BUILD: bld-20261210T1250Z-5b9d3e21 | dump-state.ps1
 [CmdletBinding()]
 param(
     [string]$Day = (Get-Date).ToString("yyyy-MM-dd"),
     [string]$DeviceName = "BEDROOM",
     [string]$UserId = "",
-    [int]$TzOffsetHours = 3,
+    [int]$TzOffsetHours = 1,
     [string]$OutDir = "",
     [string]$Bucket = "prana-co2-config-logs",
     [string]$Endpoint = "grpcs://ydb.serverless.yandexcloud.net:2135",
@@ -207,6 +207,4 @@ else {
 }
 
 Write-Host "Done. Output directory: $OutDir" -ForegroundColor Cyan
-# BUILD_END: bld-20261207T0754Z-9c4e1b2d | dump-state.ps1 | preserve empty arrays in Invoke-YdbQueryLines, skip future windows, and query by PK
-
-
+# BUILD_END: bld-20261210T1250Z-5b9d3e21 | dump-state.ps1 | default TzOffsetHours to 1 (CET/Europe/Podgorica)
