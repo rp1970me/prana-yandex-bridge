@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261206T1128Z-7f3a9c12 | src/yandex_ui_api.py
+# FILE_BUILD: bld-20261211T0740Z-9c3d7f24 | src/yandex_ui_api.py
 import math
 from typing import Any
 
@@ -343,6 +343,7 @@ def handle_action(
             is_on=is_on_req,
             speed=speed_req,
             mini_heater=heater_req,
+            manual=True,
         )
         ok = bool(res.get("ok"))
         action_res = {"status": "DONE"} if ok else {"status": "ERROR", "error_code": "DEVICE_UNREACHABLE"}
@@ -364,4 +365,4 @@ def handle_action(
 def handle_unlink(user_id: str, request_id: str) -> dict[str, Any]:
     append_log(user_id, "yandex_account_unlinked", {})
     return {"request_id": request_id}
-# BUILD_END: bld-20261206T1128Z-7f3a9c12 | src/yandex_ui_api.py | preserve existing YDB device_states on handle_discovery
+# BUILD_END: bld-20261211T0740Z-9c3d7f24 | src/yandex_ui_api.py | pass manual=True to apply_prana_command on UYA actions

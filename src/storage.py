@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261210T1250Z-5b9d3e21 | src/storage.py
+# FILE_BUILD: bld-20261211T0740Z-9c3d7f24 | src/storage.py
 import json
 import math
 import threading
@@ -175,6 +175,10 @@ def _ensure_device_states_auto_co2(wait_timeout: float = 2.0) -> None:
         return
     _ydb_scheme_exec(
         "ALTER TABLE device_states ADD COLUMN auto_co2 Bool;",
+        wait_timeout=wait_timeout,
+    )
+    _ydb_scheme_exec(
+        "ALTER TABLE device_states ADD COLUMN vacation_mode Bool;",
         wait_timeout=wait_timeout,
     )
     _DEVICE_STATES_AUTO_CO2_READY = True
@@ -487,6 +491,7 @@ def _rows_to_devices_dict(
         sensor_id = _decode_val(r.get("sensor_id"))
         raw_auto = r.get("auto_co2")
         auto_co2 = True if raw_auto is None else bool(raw_auto)
+        vacation_mode = bool(r.get("vacation_mode", False))
         mini_heater = bool(r.get("mini_heater", False))
         is_on = bool(r.get("is_on", False))
         speed = _decode_val(r.get("speed"))
@@ -505,6 +510,7 @@ def _rows_to_devices_dict(
                 "co2_source": co2_source,
                 "sensor_id": sensor_id,
                 "auto_co2": auto_co2,
+                "vacation_mode": vacation_mode,
                 "mini_heater": mini_heater,
                 "last_command_at": _to_utc_iso(last_cmd_raw) if last_cmd_raw is not None else None,
                 "updated_at": updated_iso,
@@ -540,7 +546,7 @@ def list_all_user_configs() -> list[tuple[str, dict[str, Any]]]:
             """
             SELECT
                 user_id, device_id, device_name, co2_source, sensor_id,
-                auto_co2, mini_heater, is_on, speed, co2_ppm, co2_level,
+                auto_co2, vacation_mode, mini_heater, is_on, speed, co2_ppm, co2_level,
                 temperature, humidity, last_command_at, updated_at
             FROM device_states;
             """,
@@ -574,7 +580,7 @@ def load_device_configs(user_id: str, wait_timeout: float = 1.5) -> dict[str, An
         DECLARE $uid AS Utf8;
         SELECT
             user_id, device_id, device_name, co2_source, sensor_id,
-            auto_co2, mini_heater, is_on, speed, co2_ppm, co2_level,
+            auto_co2, vacation_mode, mini_heater, is_on, speed, co2_ppm, co2_level,
             temperature, humidity, last_command_at, updated_at
         FROM device_states
         WHERE user_id = $uid;
@@ -619,7 +625,7 @@ def save_device_configs(user_id: str, data: dict[str, Any], wait_timeout: float 
             query = f"""
             UPSERT INTO device_states (
                 user_id, device_id, device_name, co2_source, sensor_id,
-                auto_co2, mini_heater, is_on, speed, co2_ppm, co2_level,
+                auto_co2, vacation_mode, mini_heater, is_on, speed, co2_ppm, co2_level,
                 temperature, humidity, last_command_at, updated_at
             ) VALUES (
                 {_yql_str(uid)},
@@ -628,6 +634,7 @@ def save_device_configs(user_id: str, data: dict[str, Any], wait_timeout: float 
                 {_yql_str(dev.get("co2_source") or "none")},
                 {_yql_str(dev.get("sensor_id"))},
                 {_yql_bool(dev.get("auto_co2", True))},
+                {_yql_bool(dev.get("vacation_mode", False))},
                 {_yql_bool(state.get("mini_heater") if "mini_heater" in state else dev.get("mini_heater", False))},
                 {_yql_bool(state.get("is_on", False))},
                 {_yql_str(state.get("speed"))},
@@ -734,6 +741,8 @@ def save_applied_state(
                 dev["updated_at"] = now_str
                 if "mini_heater" in patch:
                     dev["mini_heater"] = bool(patch["mini_heater"])
+                if "vacation_mode" in patch:
+                    dev["vacation_mode"] = bool(patch["vacation_mode"])
                 if mark_command:
                     dev["last_command_at"] = now_str
                 break
@@ -1380,4 +1389,4 @@ def load_co2_telemetry_range(
     except Exception as exc:
         append_log(uid, "ydb_co2_telemetry_range_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
     return out
-# BUILD_END: bld-20261210T1250Z-5b9d3e21 | src/storage.py | add load_co2_telemetry_bounds and load_co2_telemetry_range for history tab
+# BUILD_END: bld-20261211T0740Z-9c3d7f24 | src/storage.py | persist vacation_mode in device_states

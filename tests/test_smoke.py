@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261210T1250Z-5b9d3e21 | tests/test_smoke.py
+# FILE_BUILD: bld-20261211T0740Z-9c3d7f24 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -392,8 +392,10 @@ class SmokeSettingsTest(unittest.TestCase):
             self.assertEqual(res_h["statusCode"], 200)
             body_h = res_h["body"]
             self.assertIn('name="device_id"', body_h)
-            self.assertIn('type="date"', body_h)
-            self.assertIn('value="2026-12-10"', body_h)
+            self.assertIn('name="interval"', body_h)
+            self.assertIn("09.12 22:00 - 10.12 10:00", body_h)
+            self.assertIn("21:00", body_h)
+            self.assertIn("11:00", body_h)
             self.assertIn("<svg ", body_h)
             self.assertIn("<polyline ", body_h)
             self.assertIn("620 / 780 ppm", body_h)
@@ -430,6 +432,157 @@ class SmokeBuildHygieneTest(unittest.TestCase):
         self.assertIn("[int]$TzOffsetHours = 1,", ps1)
 
 
+
+    def test_manual_command_05s_delays_auto_on_and_hold(self) -> None:
+        dev_off = {
+            "id": "prana-1",
+            "name": "Living",
+            "state": {"is_on": False, "speed": "medium", "mini_heater": True, "defrost": False},
+        }
+        sent_buttons = []
+        sleep_calls = []
+        saved_lh = []
+
+        def fake_btn(email, password, dev_id, btn):
+            sent_buttons.append(btn)
+            return True, {"button": btn, "status": 200}
+
+        with (
+            patch.object(automation, "send_prana_button_with_diag", side_effect=fake_btn),
+            patch.object(automation.time, "sleep", side_effect=lambda sec: sleep_calls.append(sec)),
+            patch.object(automation, "save_applied_state"),
+            patch.object(automation, "load_device_regulation_rule", return_value={"min_hold_minutes": 30}),
+            patch.object(automation, "load_lookahead_state", return_value={}),
+            patch.object(automation, "save_lookahead_state", side_effect=lambda u, d, s: saved_lh.append(dict(s))),
+            patch.object(automation, "append_log"),
+        ):
+            # is_on=None with mini_heater=True when DB says OFF -> must turn ON and send button 5, using 0.5s delays
+            res = automation.apply_prana_command(
+                "u-1", "a@b.c", "pw", dev_off, is_on=None, speed="medium", mini_heater=True, manual=True
+            )
+            self.assertTrue(res["ok"])
+            self.assertTrue(res["state"]["is_on"])
+            self.assertEqual(sent_buttons, [45, 36, 5])
+            self.assertTrue(all(abs(s - 0.5) < 1e-6 for s in sleep_calls))
+            self.assertEqual(len(sleep_calls), 2)
+            self.assertEqual(len(saved_lh), 1)
+            self.assertEqual(saved_lh[0]["last_target_speed"], "manual:medium")
+
+        # Verify _evaluate_predictive_control respects manual_hold_blocked
+        now_utc = datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)
+        rule = {
+            "predictive_enabled": False,
+            "yellow_ppm": 700.0,
+            "red_ppm": 1100.0,
+            "hysteresis_ppm": 50.0,
+            "speed_green": "quiet",
+            "speed_yellow": "low",
+            "speed_red": "medium",
+            "min_hold_minutes": 30,
+        }
+        lh_manual = {
+            "hold_until": (now_utc + timedelta(minutes=20)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "last_target_speed": "manual:quiet",
+        }
+        class _FakePredDT(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now_utc if tz else now_utc.replace(tzinfo=None)
+        with patch.object(automation, "datetime", _FakePredDT), patch.object(automation, "load_lookahead_state", return_value=lh_manual), patch.object(automation, "save_lookahead_state"):
+            pred = automation._evaluate_predictive_control(
+                user_id="u-1",
+                dev_id="prana-1",
+                dev_name="Living",
+                cur_co2=1200.0,
+                prev_sensor_level="red",
+                cur_on=True,
+                cur_speed="quiet",
+                auto_enabled=True,
+                rule=rule,
+            )
+            self.assertEqual(pred["target_speed"], "quiet")
+            self.assertTrue(pred["hold_blocked"])
+            self.assertEqual(pred["reason"], "manual_hold_blocked")
+
+    def test_cron_passive_outside_window_and_vacation(self) -> None:
+        cfg_passive = {
+            "email": "a@b.c",
+            "password": "pw",
+            "devices": [{
+                "id": "p-1",
+                "name": "Living",
+                "co2_source": "internal",
+                "auto_co2": True,
+                "vacation_mode": False,
+                "state": {"is_on": True, "speed": "low", "mini_heater": False, "defrost": False},
+            }],
+        }
+        rule = {"window_start": "08:00", "window_end": "22:00", "min_hold_minutes": 30}
+
+        class _FakeDT(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                # 07:30 local -> outside window and outside [22:00; 22:30) close grace -> passive
+                return datetime(2026, 12, 10, 7, 30, tzinfo=tz)
+
+        with (
+            patch.object(automation, "datetime", _FakeDT),
+            patch.object(automation, "list_all_user_configs", return_value=[("u-1", cfg_passive)]),
+            patch.object(automation, "get_user_tz", return_value=ZoneInfo("Europe/Podgorica")),
+            patch.object(automation, "load_device_regulation_rule", return_value=rule),
+            patch.object(automation, "load_lookahead_state", return_value={}),
+            patch.object(automation, "save_lookahead_state"),
+            patch.object(automation, "apply_prana_command", side_effect=AssertionError("Must be passive at 07:30")),
+            patch.object(automation, "append_log"),
+        ):
+            res = automation.run_cron_automation()
+            self.assertEqual(res["skipped_window"], 1)
+
+        # At 22:10 local -> inside [22:00; 22:30) close grace -> one-time OFF
+        class _FakeCloseDT(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 12, 10, 22, 10, tzinfo=tz)
+
+        cmds = []
+        with (
+            patch.object(automation, "datetime", _FakeCloseDT),
+            patch.object(automation, "list_all_user_configs", return_value=[("u-1", cfg_passive)]),
+            patch.object(automation, "get_user_tz", return_value=ZoneInfo("Europe/Podgorica")),
+            patch.object(automation, "load_device_regulation_rule", return_value=rule),
+            patch.object(automation, "load_lookahead_state", return_value={}),
+            patch.object(automation, "save_lookahead_state"),
+            patch.object(automation, "apply_prana_command", side_effect=lambda *a, **kw: cmds.append(kw) or {"ok": True}),
+            patch.object(automation, "append_log"),
+        ):
+            res2 = automation.run_cron_automation()
+            self.assertEqual(res2["changed"], 1)
+            self.assertEqual(cmds[0]["is_on"], False)
+
+    def test_pwa_manifest_control_tab_and_empty_guard(self) -> None:
+        m_res = yandex_oauth.handle_settings({"httpMethod": "GET", "queryStringParameters": {"manifest": "1"}})
+        self.assertEqual(m_res["statusCode"], 200)
+        self.assertEqual(json.loads(m_res["body"])["start_url"], "/settings?tab=control")
+
+        cookie_token = yandex_oauth.pack_token({"user_id": "prana-empty", "email": "u@e.c", "password": "p", "ts": 1700000000})
+        headers = {"Cookie": f"prana_settings_auth={cookie_token}"}
+        with (
+            patch.object(yandex_oauth, "save_user_credentials"),
+            patch.object(yandex_oauth, "load_device_configs", return_value={"devices": []}),
+            patch.object(yandex_oauth, "get_user_tz_name", return_value="Europe/Podgorica"),
+            patch.object(yandex_oauth, "get_user_tz", return_value=ZoneInfo("Europe/Podgorica")),
+            patch.object(yandex_oauth, "load_device_regulation_rule", side_effect=AssertionError("Should not query rule")),
+            patch.object(yandex_oauth, "load_co2_telemetry_bounds", side_effect=AssertionError("Should not query bounds")),
+        ):
+            for tab in ("control", "params", "history"):
+                res = yandex_oauth.handle_settings({
+                    "httpMethod": "GET",
+                    "headers": headers,
+                    "queryStringParameters": {"tab": tab},
+                })
+                self.assertEqual(res["statusCode"], 200)
+                self.assertIn("Устройства ещё не привязаны", res["body"])
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261210T1250Z-5b9d3e21 | tests/test_smoke.py | add YQL schema validation, /settings params/history tests, and extended build hygiene checks
+# BUILD_END: bld-20261211T0740Z-9c3d7f24 | tests/test_smoke.py | test 0.5s button delays, manual hold, passive outside window, PWA control tab, and interval selector

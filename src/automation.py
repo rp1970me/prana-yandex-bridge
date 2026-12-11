@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261210T0848Z-7c4e9b21 | src/automation.py
+# FILE_BUILD: bld-20261211T0740Z-9c3d7f24 | src/automation.py
 import math
 import time
 from datetime import datetime, timedelta, timezone
@@ -61,6 +61,7 @@ def apply_prana_command(
     speed: str | None = None,
     mini_heater: bool | None = None,
     defrost: bool | None = None,
+    manual: bool = False,
 ) -> dict[str, Any]:
     dev_id = str(device_cfg.get("id") or "")
     eff_email = str(email or PRANA_EMAIL).strip()
@@ -71,7 +72,12 @@ def apply_prana_command(
     cur_heater = bool(state.get("mini_heater", False))
     cur_defrost = bool(state.get("defrost", False))
 
-    target_on = cur_on if is_on is None else bool(is_on)
+    if is_on is not None:
+        target_on = bool(is_on)
+    elif (speed is not None and str(speed).strip()) or (mini_heater is True):
+        target_on = True
+    else:
+        target_on = cur_on
     if speed is not None and str(speed).strip():
         target_speed = str(speed).strip()
     elif saved_speed:
@@ -86,7 +92,7 @@ def apply_prana_command(
         append_log(user_id, "prana_credentials_missing", {"device_id": dev_id}, level="warn")
         return {"ok": False, "state": state}
 
-    between_groups_delay = min(0.35, max(0.0, float(POWER_ON_STEP_DELAY_SEC)))
+    between_groups_delay = min(0.5, max(0.0, float(POWER_ON_STEP_DELAY_SEC)))
     ok = True
     steps: list[dict[str, Any]] = []
 
@@ -103,13 +109,13 @@ def apply_prana_command(
             ok = btn_ok and ok
         target_heater = False
     else:
-        if not cur_on or target_speed != saved_speed:
+        if manual or not cur_on or target_speed != saved_speed:
             target_btns = list(PRESET_BUTTONS.get(target_speed, PRESET_BUTTONS["quiet"]))
-            batch_ok, batch_steps = _send_buttons_batch(eff_email, eff_password, dev_id, target_btns, step_delay=0.05)
+            batch_ok, batch_steps = _send_buttons_batch(eff_email, eff_password, dev_id, target_btns, step_delay=0.5)
             steps.extend(batch_steps)
             ok = batch_ok and ok
 
-        if ok and target_heater != cur_heater:
+        if ok and ((manual and mini_heater is not None) or target_heater != cur_heater):
             if between_groups_delay > 0:
                 time.sleep(between_groups_delay)
             btn_ok, diag = send_prana_button_with_diag(eff_email, eff_password, dev_id, 5)
@@ -143,6 +149,29 @@ def apply_prana_command(
     }
     if ok:
         save_applied_state(user_id, dev_id, patch, mark_command=True)
+        if manual and target_on and (speed is not None or is_on is True):
+            try:
+                rule = load_device_regulation_rule(
+                    user_id,
+                    dev_id,
+                    device_name=str(device_cfg.get("name") or dev_id),
+                    ensure_row=False,
+                )
+                hold_mins = max(1, int(rule.get("min_hold_minutes") or 30))
+                lh_cur = load_lookahead_state(user_id, dev_id)
+                now_utc = datetime.now(timezone.utc)
+                save_lookahead_state(
+                    user_id,
+                    dev_id,
+                    {
+                        **lh_cur,
+                        "hold_until": (now_utc + timedelta(minutes=hold_mins)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "window_reset_at": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "last_target_speed": f"manual:{target_speed}",
+                    },
+                )
+            except Exception:
+                pass
         if DEBUG_MODE:
             append_log(
                 user_id,
@@ -375,10 +404,16 @@ def _evaluate_predictive_control(
     new_hold_until = hold_until_dt
     hold_blocked = False
 
+    is_manual_hold = str(lh_state.get("last_target_speed") or "").startswith("manual:")
     if cur_on and target_speed:
         cur_rank = _SPEED_RANK.get(cur_speed, 1)
         tgt_rank = _SPEED_RANK.get(target_speed, 1)
-        if tgt_rank > cur_rank:
+        if is_manual_hold and hold_until_dt is not None and now_utc < hold_until_dt:
+            if tgt_rank != cur_rank:
+                target_speed = cur_speed
+                hold_blocked = True
+                reason = "manual_hold_blocked"
+        elif tgt_rank > cur_rank:
             hold_mins = max(0, int(rule.get("min_hold_minutes", 0)))
             if hold_mins > 0:
                 candidate_hold = now_utc + timedelta(minutes=hold_mins)
@@ -442,6 +477,15 @@ def _hhmm_to_minutes(hhmm: str) -> int | None:
     return int(hh) * 60 + int(mm)
 
 
+def _in_window_close_grace(now_local: datetime, window_end: str, grace_minutes: int) -> bool:
+    end_m = _hhmm_to_minutes(str(window_end or ""))
+    if end_m is None or int(grace_minutes) <= 0:
+        return False
+    cur_m = now_local.hour * 60 + now_local.minute
+    elapsed = (cur_m - end_m) % 1440
+    return 0 <= elapsed < int(grace_minutes)
+
+
 def _is_in_regulation_window(rule: dict[str, Any] | None, now_local: datetime) -> bool:
     if not isinstance(rule, dict):
         return True
@@ -483,9 +527,7 @@ def run_cron_automation() -> dict[str, Any]:
             cur_speed = str(state.get("speed") or "low")
             prev_sensor = dev.get("last_sensor") if isinstance(dev.get("last_sensor"), dict) else {}
 
-            rule = load_device_regulation_rule(user_id, dev_id, device_name=dev_name, ensure_row=False)
-            if not _is_in_regulation_window(rule, now_local):
-                skipped_window += 1
+            if bool(dev.get("vacation_mode", False)):
                 if cur_on and email and password:
                     off_res = apply_prana_command(
                         user_id,
@@ -496,17 +538,31 @@ def run_cron_automation() -> dict[str, Any]:
                     )
                     if off_res.get("ok"):
                         changed += 1
-                    lh_state = load_lookahead_state(user_id, dev_id)
-                    if lh_state.get("hold_until") is not None or lh_state.get("window_reset_at") is not None:
-                        save_lookahead_state(
-                            user_id,
-                            dev_id,
-                            {
-                                **lh_state,
-                                "hold_until": None,
-                                "window_reset_at": None,
-                            },
-                        )
+                    append_log(
+                        user_id,
+                        "vacation_forced_off",
+                        {"device_id": dev_id, "ok": bool(off_res.get("ok"))},
+                    )
+                processed += 1
+                continue
+
+            rule = load_device_regulation_rule(user_id, dev_id, device_name=dev_name, ensure_row=False)
+            if not _is_in_regulation_window(rule, now_local):
+                skipped_window += 1
+                min_hold_min = max(1, int(rule.get("min_hold_minutes") or 30))
+                lh_state = load_lookahead_state(user_id, dev_id)
+                already_closed = str(lh_state.get("last_target_speed") or "") == "__OUT_OF_WINDOW__"
+                in_close_grace = _in_window_close_grace(now_local, str(rule.get("window_end") or ""), min_hold_min)
+                if auto_enabled and cur_on and (not already_closed) and in_close_grace and email and password:
+                    off_res = apply_prana_command(
+                        user_id,
+                        email,
+                        password,
+                        dev,
+                        is_on=False,
+                    )
+                    if off_res.get("ok"):
+                        changed += 1
                     append_log(
                         user_id,
                         "out_of_window_forced_off",
@@ -514,7 +570,19 @@ def run_cron_automation() -> dict[str, Any]:
                             "device_id": dev_id,
                             "window_start": rule.get("window_start"),
                             "window_end": rule.get("window_end"),
+                            "min_hold_minutes": min_hold_min,
                             "ok": bool(off_res.get("ok")),
+                        },
+                    )
+                if lh_state.get("hold_until") is not None or lh_state.get("window_reset_at") is not None or not already_closed:
+                    save_lookahead_state(
+                        user_id,
+                        dev_id,
+                        {
+                            **lh_state,
+                            "hold_until": None,
+                            "window_reset_at": None,
+                            "last_target_speed": "__OUT_OF_WINDOW__",
                         },
                     )
                 processed += 1
@@ -686,4 +754,4 @@ def run_cron_automation() -> dict[str, Any]:
         "skipped_window": skipped_window,
         "skipped_points": skipped_points,
     }
-# BUILD_END: bld-20261210T0848Z-7c4e9b21 | src/automation.py | compute regulation window now_local via ZoneInfo get_user_tz
+# BUILD_END: bld-20261211T0740Z-9c3d7f24 | src/automation.py | 0.5s button delays, manual hold, vacation mode, and passive outside window with min_hold_minutes close grace
