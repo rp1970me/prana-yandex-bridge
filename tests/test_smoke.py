@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261211T0740Z-9c3d7f24 | tests/test_smoke.py
+# FILE_BUILD: bld-20261211T0859Z-2c8d4a10 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -456,14 +456,14 @@ class SmokeBuildHygieneTest(unittest.TestCase):
             patch.object(automation, "save_lookahead_state", side_effect=lambda u, d, s: saved_lh.append(dict(s))),
             patch.object(automation, "append_log"),
         ):
-            # is_on=None with mini_heater=True when DB says OFF -> must turn ON and send button 5, using 0.5s delays
+            # is_on=None with mini_heater=True when DB says OFF -> must turn ON and send button 5, using 0.2s delays
             res = automation.apply_prana_command(
                 "u-1", "a@b.c", "pw", dev_off, is_on=None, speed="medium", mini_heater=True, manual=True
             )
             self.assertTrue(res["ok"])
             self.assertTrue(res["state"]["is_on"])
             self.assertEqual(sent_buttons, [45, 36, 5])
-            self.assertTrue(all(abs(s - 0.5) < 1e-6 for s in sleep_calls))
+            self.assertTrue(all(abs(s - 0.2) < 1e-6 for s in sleep_calls))
             self.assertEqual(len(sleep_calls), 2)
             self.assertEqual(len(saved_lh), 1)
             self.assertEqual(saved_lh[0]["last_target_speed"], "manual:medium")
@@ -585,4 +585,4 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261211T0740Z-9c3d7f24 | tests/test_smoke.py | test 0.5s button delays, manual hold, passive outside window, PWA control tab, and interval selector
+# BUILD_END: bld-20261211T0859Z-2c8d4a10 | tests/test_smoke.py | verify 0.2s button delays, manual hold, passive outside window, PWA control tab, and interval selector

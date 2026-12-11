@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261211T0740Z-9c3d7f24 | src/automation.py
+# FILE_BUILD: bld-20261211T0859Z-2c8d4a10 | src/automation.py
 import math
 import time
 from datetime import datetime, timedelta, timezone
@@ -92,7 +92,7 @@ def apply_prana_command(
         append_log(user_id, "prana_credentials_missing", {"device_id": dev_id}, level="warn")
         return {"ok": False, "state": state}
 
-    between_groups_delay = min(0.5, max(0.0, float(POWER_ON_STEP_DELAY_SEC)))
+    between_groups_delay = min(0.2, max(0.0, float(POWER_ON_STEP_DELAY_SEC)))
     ok = True
     steps: list[dict[str, Any]] = []
 
@@ -111,7 +111,7 @@ def apply_prana_command(
     else:
         if manual or not cur_on or target_speed != saved_speed:
             target_btns = list(PRESET_BUTTONS.get(target_speed, PRESET_BUTTONS["quiet"]))
-            batch_ok, batch_steps = _send_buttons_batch(eff_email, eff_password, dev_id, target_btns, step_delay=0.5)
+            batch_ok, batch_steps = _send_buttons_batch(eff_email, eff_password, dev_id, target_btns, step_delay=0.2)
             steps.extend(batch_steps)
             ok = batch_ok and ok
 
@@ -754,4 +754,4 @@ def run_cron_automation() -> dict[str, Any]:
         "skipped_window": skipped_window,
         "skipped_points": skipped_points,
     }
-# BUILD_END: bld-20261211T0740Z-9c3d7f24 | src/automation.py | 0.5s button delays, manual hold, vacation mode, and passive outside window with min_hold_minutes close grace
+# BUILD_END: bld-20261211T0859Z-2c8d4a10 | src/automation.py | restore 0.2s button delays to avoid UYA action timeout
