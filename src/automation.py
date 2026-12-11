@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261211T0859Z-2c8d4a10 | src/automation.py
+# FILE_BUILD: bld-20261211T0950Z-8a1e6f30 | src/automation.py
 import math
 import time
 from datetime import datetime, timedelta, timezone
@@ -90,7 +90,7 @@ def apply_prana_command(
 
     if not eff_email or not eff_password:
         append_log(user_id, "prana_credentials_missing", {"device_id": dev_id}, level="warn")
-        return {"ok": False, "state": state}
+        return {"ok": False, "state": state, "error": "prana_credentials_missing"}
 
     between_groups_delay = min(0.2, max(0.0, float(POWER_ON_STEP_DELAY_SEC)))
     ok = True
@@ -198,7 +198,7 @@ def apply_prana_command(
             },
             level="error",
         )
-    return {"ok": ok, "state": patch}
+    return {"ok": ok, "state": patch, "steps": steps}
 
 
 _SPEED_RANK = {
@@ -754,4 +754,4 @@ def run_cron_automation() -> dict[str, Any]:
         "skipped_window": skipped_window,
         "skipped_points": skipped_points,
     }
-# BUILD_END: bld-20261211T0859Z-2c8d4a10 | src/automation.py | restore 0.2s button delays to avoid UYA action timeout
+# BUILD_END: bld-20261211T0950Z-8a1e6f30 | src/automation.py | include steps and error diagnostics in apply_prana_command result

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261211T0859Z-2c8d4a10 | tests/test_smoke.py
+# FILE_BUILD: bld-20261211T0950Z-8a1e6f30 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -583,6 +583,89 @@ class SmokeBuildHygieneTest(unittest.TestCase):
                 self.assertEqual(res["statusCode"], 200)
                 self.assertIn("Устройства ещё не привязаны", res["body"])
 
+    def test_control_tab_state_highlights_and_dirty_guard(self) -> None:
+        cookie_token = yandex_oauth.pack_token({"user_id": "prana-u", "email": "u@e.c", "password": "p", "ts": 1700000000})
+        headers = {"Cookie": f"prana_settings_auth={cookie_token}"}
+        cfg = {
+            "devices": [{
+                "id": "p-1",
+                "name": "Спальня",
+                "auto_co2": False,
+                "vacation_mode": True,
+                "state": {"is_on": True, "speed": "high", "mini_heater": True},
+                "last_sensor": {"co2_ppm": 650, "temperature": 19.0},
+            }]
+        }
+        rule = {"window_start": "21:00", "window_end": "10:00", "yellow_ppm": 700, "red_ppm": 1100, "hysteresis_ppm": 50}
+        with (
+            patch.object(yandex_oauth, "save_user_credentials"),
+            patch.object(yandex_oauth, "load_device_configs", return_value=cfg),
+            patch.object(yandex_oauth, "get_user_tz_name", return_value="Europe/Podgorica"),
+            patch.object(yandex_oauth, "get_user_tz", return_value=ZoneInfo("Europe/Podgorica")),
+            patch.object(yandex_oauth, "load_device_regulation_rule", return_value=rule),
+            patch.object(yandex_oauth, "load_lookahead_state", return_value={}),
+        ):
+            res = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "control"}})
+            self.assertEqual(res["statusCode"], 200)
+            body = res["body"]
+            self.assertIn('<button type="submit" name="power_cmd" value="on" class="btn-neutral is-active">Включить</button>', body)
+            self.assertIn('<button type="submit" name="power_cmd" value="off" class="btn-neutral">Выключить</button>', body)
+            self.assertIn('<option value="high" selected>', body)
+            self.assertIn('<option value="heat" selected>', body)
+            self.assertIn('data-dirty-guard="1"', body)
+            self.assertIn('<button type="submit" disabled>Применить скорость и подогрев</button>', body)
+            self.assertIn('<button type="submit" name="mode_cmd" value="resume" class="btn-neutral is-active">Пауза авто (Pause)</button>', body)
+            self.assertIn('<button type="submit" name="mode_cmd" value="vac_off" class="btn-neutral is-active">Отпуск (Vacation)</button>', body)
+            self.assertIn('<button type="submit">Сохранить параметры контура</button>', body)
+
+    def test_top_toast_notifications_and_error_diagnostics(self) -> None:
+        cookie_token = yandex_oauth.pack_token({"user_id": "prana-u1", "email": "u@e.c", "password": "p", "ts": 1700000000})
+        headers = {"Cookie": f"prana_settings_auth={cookie_token}"}
+        cfg = {
+            "user_id": "prana-u1",
+            "email": "u@e.c",
+            "password": "p",
+            "devices": [{"id": "d-1", "name": "Спальня", "auto_co2": True, "vacation_mode": False, "state": {"is_on": True, "speed": "low", "mini_heater": False}, "last_sensor": {}}],
+        }
+        err_res = {"ok": False, "state": {}, "steps": [{"button": 36, "ok": False, "status": 502, "error": "bad gateway"}]}
+        ok_res = {"ok": True, "state": {"is_on": True, "speed": "medium"}, "steps": [{"button": 45, "ok": True, "status": 200}]}
+
+        with (
+            patch.object(yandex_oauth, "save_user_credentials"),
+            patch.object(yandex_oauth, "load_device_configs", return_value=cfg),
+            patch.object(yandex_oauth, "get_user_tz_name", return_value="Europe/Podgorica"),
+            patch.object(yandex_oauth, "get_user_tz", return_value=ZoneInfo("Europe/Podgorica")),
+            patch.object(yandex_oauth, "load_device_regulation_rule", return_value={"yellow_ppm": 700, "red_ppm": 1100, "hysteresis_ppm": 50}),
+            patch.object(yandex_oauth, "load_lookahead_state", return_value={}),
+            patch.object(yandex_oauth, "apply_prana_command", return_value=err_res),
+        ):
+            r_err = yandex_oauth.handle_settings({
+                "httpMethod": "POST",
+                "headers": headers,
+                "body": "action=control_cmd&device_id=d-1&speed_cmd=medium",
+            })
+            self.assertEqual(r_err["statusCode"], 200)
+            self.assertIn('class="toast err" data-toast-kind="err"', r_err["body"])
+            self.assertIn("кнопка 36, HTTP 502, bad gateway", r_err["body"])
+            self.assertIn("setTimeout(dismiss,3500)", r_err["body"])
+
+        with (
+            patch.object(yandex_oauth, "save_user_credentials"),
+            patch.object(yandex_oauth, "load_device_configs", return_value=cfg),
+            patch.object(yandex_oauth, "get_user_tz_name", return_value="Europe/Podgorica"),
+            patch.object(yandex_oauth, "get_user_tz", return_value=ZoneInfo("Europe/Podgorica")),
+            patch.object(yandex_oauth, "load_device_regulation_rule", return_value={"yellow_ppm": 700, "red_ppm": 1100, "hysteresis_ppm": 50}),
+            patch.object(yandex_oauth, "load_lookahead_state", return_value={}),
+            patch.object(yandex_oauth, "apply_prana_command", return_value=ok_res),
+        ):
+            r_ok = yandex_oauth.handle_settings({
+                "httpMethod": "POST",
+                "headers": headers,
+                "body": "action=control_cmd&device_id=d-1&speed_cmd=medium",
+            })
+            self.assertIn('class="toast ok" data-toast-kind="ok"', r_ok["body"])
+            self.assertIn("Команда выполнена.", r_ok["body"])
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261211T0859Z-2c8d4a10 | tests/test_smoke.py | verify 0.2s button delays, manual hold, passive outside window, PWA control tab, and interval selector
+# BUILD_END: bld-20261211T0950Z-8a1e6f30 | tests/test_smoke.py | test fixed top toast notifications and error diagnostics

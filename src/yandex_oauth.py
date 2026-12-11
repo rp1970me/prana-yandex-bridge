@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261211T0935Z-3f8a1c62 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261211T0950Z-8a1e6f30 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -206,11 +206,24 @@ button:disabled{{opacity:0.48;cursor:not-allowed}}
 .badge{{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:#eef1f4;color:#24292f}}
 .badge.on{{background:#dafbe1;color:#1a7f37}}
 .badge.vac{{background:#fff8c5;color:#9a6700}}
+.toast-wrap{{position:fixed;top:12px;left:50%;transform:translateX(-50%);width:calc(100% - 24px);max-width:560px;z-index:9999;pointer-events:none}}
+.toast{{pointer-events:auto;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:11px 14px;border-radius:10px;font-size:13px;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,.16);border:1px solid transparent;transition:opacity .3s ease,transform .3s ease}}
+.toast.ok{{background:#dafbe1;color:#116329;border-color:#4ac26b}}
+.toast.err{{background:#ffebe9;color:#a40e26;border-color:#ff8182}}
+.toast.hide{{opacity:0;transform:translateY(-8px);pointer-events:none}}
+.toast-close{{margin:0;padding:0 4px;width:auto;background:transparent;color:inherit;font-size:16px;line-height:1;font-weight:700;cursor:pointer;border:0;flex-shrink:0}}
 </style>
 </head>
 <body><div class="card">{body_html}</div>
 <script>
 if('serviceWorker' in navigator){{navigator.serviceWorker.register('/settings?sw=1',{{scope:'/settings'}}).catch(function(){{}});}}
+document.querySelectorAll('.toast').forEach(function(t){{
+  var closeBtn=t.querySelector('.toast-close');
+  function dismiss(){{t.classList.add('hide');setTimeout(function(){{if(t.parentNode)t.parentNode.style.display='none';}},320);}}
+  if(closeBtn)closeBtn.addEventListener('click',function(e){{e.stopPropagation();dismiss();}});
+  t.addEventListener('click',dismiss);
+  if(t.getAttribute('data-toast-kind')==='ok'){{setTimeout(dismiss,3500);}}
+}});
 document.querySelectorAll('form[data-dirty-guard="1"]').forEach(function(form){{
   var btn=form.querySelector('button[type="submit"]');
   if(!btn)return;
@@ -1038,6 +1051,41 @@ def _render_history_tab(
     return filter_html + sub_html + chart_html + stats_html
 
 
+def _toast_html(kind: str, msg: str) -> str:
+    k = "err" if kind == "err" else "ok"
+    return (
+        '<div class="toast-wrap" role="status" aria-live="polite">'
+        f'<div class="toast {k}" data-toast-kind="{k}">'
+        f'<span>{html.escape(msg)}</span>'
+        '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
+        '</div></div>'
+    )
+
+
+def _format_prana_cmd_error(res: dict[str, Any] | None) -> str:
+    if not isinstance(res, dict):
+        return "нет ответа от обработчика"
+    if res.get("error") == "prana_credentials_missing":
+        return "не заданы логин/пароль Prana"
+    if res.get("error"):
+        return str(res.get("error"))
+    steps = res.get("steps")
+    if isinstance(steps, list) and steps:
+        bad = [s for s in steps if isinstance(s, dict) and not s.get("ok", True)]
+        target = bad[-1] if bad else (steps[-1] if isinstance(steps[-1], dict) else {})
+        parts: list[str] = []
+        if target.get("button") is not None:
+            parts.append(f"кнопка {target.get('button')}")
+        if target.get("status") is not None:
+            parts.append(f"HTTP {target.get('status')}")
+        err_txt = str(target.get("error") or target.get("msg") or "").strip()
+        if err_txt:
+            parts.append(err_txt)
+        if parts:
+            return ", ".join(parts)
+    return "облако Prana отклонило запрос или не ответило"
+
+
 def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
     q_params = _query_params(event)
     if q_params.get("manifest") == "1":
@@ -1171,41 +1219,55 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
                 cur["password"] = cookie_pass
             return cur
 
-        cfg, _ = update_device_configs_atomic(user_id, _apply_settings)
+        cfg, ok_cfg = update_device_configs_atomic(user_id, _apply_settings)
         req_tz = str(form.get("tz_name") or "").strip()
+        tz_err = ""
         if req_tz and req_tz != get_user_tz_name(user_id):
             try:
                 ZoneInfo(req_tz)
                 if save_user_timezone(user_id, req_tz, wait_timeout=2.0):
                     append_log(user_id, "settings_timezone_updated", {"tz_name": req_tz}, level="info")
+                else:
+                    tz_err = " не удалось сохранить часовой пояс в YDB"
             except Exception:
-                pass
+                tz_err = f" некорректный часовой пояс ({req_tz})"
         append_log(user_id, "settings_updated", {"count": len(cfg.get("devices", []))})
-        notice = '<div class="ok">Привязки сохранены.</div>'
+        if not ok_cfg:
+            notice = _toast_html("err", "Ошибка записи привязок в YDB.")
+        elif tz_err:
+            notice = _toast_html("err", f"Привязки сохранены, но возникла ошибка:{tz_err}.")
+        else:
+            notice = _toast_html("ok", "Привязки сохранены.")
     elif method == "POST" and post_action in ("control_cmd", "control_modes", "control_params"):
         post_tab = "control"
         devs_now = cfg.get("devices", [])
         target_dev = next((d for d in devs_now if str(d.get("id") or "").strip() == req_dev_id), None)
         if not target_dev:
-            notice = '<div class="err">Устройство не привязано или не найдено.</div>'
+            notice = _toast_html("err", "Устройство не привязано или не найдено.")
         elif post_action == "control_cmd":
             power_cmd = str(form.get("power_cmd") or "").strip().lower()
             is_on_req = (power_cmd == "on") if power_cmd in ("on", "off") else None
             speed_req = str(form.get("speed_cmd") or "").strip() or None
             prog_raw = str(form.get("program_cmd") or "").strip().lower()
             heater_req = (prog_raw == "heat") if prog_raw in ("normal", "heat") else None
-            res = apply_prana_command(
-                user_id,
-                eff_email,
-                eff_pass,
-                target_dev,
-                is_on=is_on_req,
-                speed=speed_req,
-                mini_heater=heater_req,
-                manual=True,
-            )
-            cfg = load_device_configs(user_id, wait_timeout=2.0)
-            notice = '<div class="ok">Команда выполнена.</div>' if res.get("ok") else '<div class="err">Ошибка отправки команды в Prana.</div>'
+            if is_on_req is None and speed_req is None and heater_req is None:
+                notice = _toast_html("err", "Не выбрана команда для отправки.")
+            else:
+                res = apply_prana_command(
+                    user_id,
+                    eff_email,
+                    eff_pass,
+                    target_dev,
+                    is_on=is_on_req,
+                    speed=speed_req,
+                    mini_heater=heater_req,
+                    manual=True,
+                )
+                cfg = load_device_configs(user_id, wait_timeout=2.0)
+                if res.get("ok"):
+                    notice = _toast_html("ok", "Команда выполнена.")
+                else:
+                    notice = _toast_html("err", f"Ошибка отправки команды в Prana: {_format_prana_cmd_error(res)}.")
         elif post_action == "control_modes":
             mode_cmd = str(form.get("mode_cmd") or "").strip().lower()
             if mode_cmd in ("pause", "resume"):
@@ -1214,15 +1276,26 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
                         if str(d.get("id") or "").strip() == req_dev_id:
                             d["auto_co2"] = (mode_cmd == "resume")
                     return cur
-                cfg, _ = update_device_configs_atomic(user_id, _toggle_auto)
-                notice = '<div class="ok">Автоматика поставлена на паузу.</div>' if mode_cmd == "pause" else '<div class="ok">Автоматика возобновлена.</div>'
+                cfg, ok_auto = update_device_configs_atomic(user_id, _toggle_auto)
+                if not ok_auto:
+                    notice = _toast_html("err", "Ошибка: не удалось сохранить режим автоматики в YDB.")
+                else:
+                    notice = _toast_html("ok", "Автоматика поставлена на паузу." if mode_cmd == "pause" else "Автоматика возобновлена.")
             elif mode_cmd in ("vac_on", "vac_off"):
                 vac_val = mode_cmd == "vac_on"
+                off_err = ""
                 if vac_val and bool((target_dev.get("state") or {}).get("is_on", False)):
-                    apply_prana_command(user_id, eff_email, eff_pass, target_dev, is_on=False, manual=True)
+                    off_res = apply_prana_command(user_id, eff_email, eff_pass, target_dev, is_on=False, manual=True)
+                    if not off_res.get("ok"):
+                        off_err = _format_prana_cmd_error(off_res)
                 save_applied_state(user_id, req_dev_id, {"vacation_mode": vac_val}, mark_command=False)
                 cfg = load_device_configs(user_id, wait_timeout=2.0)
-                notice = '<div class="ok">Режим «Отпуск» включён.</div>' if vac_val else '<div class="ok">Режим «Отпуск» выключен.</div>'
+                if off_err:
+                    notice = _toast_html("err", f"Режим «Отпуск» включён, но не удалось выключить Prana: {off_err}.")
+                else:
+                    notice = _toast_html("ok", "Режим «Отпуск» включён." if vac_val else "Режим «Отпуск» выключен.")
+            else:
+                notice = _toast_html("err", f"Неизвестная команда режима: {mode_cmd or '—'}.")
         elif post_action == "control_params":
             dev_name = str(target_dev.get("name") or req_dev_id).strip()
             rule = load_device_regulation_rule(user_id, req_dev_id, device_name=dev_name, ensure_row=True)
@@ -1233,26 +1306,41 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
             rule["device_name"] = dev_name
             rule["window_start"] = win_s
             rule["window_end"] = win_e
-            try:
-                yp = float(form.get("yellow_ppm") or rule.get("yellow_ppm") or 700)
-                if math.isfinite(yp) and 400 <= yp <= 2000:
-                    rule["yellow_ppm"] = round(yp)
-            except (TypeError, ValueError):
-                pass
-            try:
-                rp = float(form.get("red_ppm") or rule.get("red_ppm") or 1100)
-                if math.isfinite(rp) and rp > float(rule.get("yellow_ppm") or 700):
-                    rule["red_ppm"] = min(3000.0, round(rp))
-            except (TypeError, ValueError):
-                pass
-            try:
-                hp = float(form.get("hysteresis_ppm") or rule.get("hysteresis_ppm") or 50)
-                if math.isfinite(hp) and 10 <= hp <= 300:
-                    rule["hysteresis_ppm"] = round(hp)
-            except (TypeError, ValueError):
-                pass
-            save_device_regulation_rule(rule, wait_timeout=2.0)
-            notice = '<div class="ok">Параметры контура сохранены.</div>'
+            val_errs: list[str] = []
+            if "yellow_ppm" in form:
+                try:
+                    yp = float(form.get("yellow_ppm") or 0)
+                    if math.isfinite(yp) and 400 <= yp <= 2000:
+                        rule["yellow_ppm"] = round(yp)
+                    else:
+                        val_errs.append("Жёлтый порог должен быть 400–2000 ppm")
+                except (TypeError, ValueError):
+                    val_errs.append("некорректный Жёлтый порог")
+            if "red_ppm" in form:
+                try:
+                    rp = float(form.get("red_ppm") or 0)
+                    y_cur = float(rule.get("yellow_ppm") or 700)
+                    if math.isfinite(rp) and rp > y_cur and rp <= 3000:
+                        rule["red_ppm"] = round(rp)
+                    else:
+                        val_errs.append(f"Красный порог должен быть от {int(y_cur) + 1} до 3000 ppm")
+                except (TypeError, ValueError):
+                    val_errs.append("некорректный Красный порог")
+            if "hysteresis_ppm" in form:
+                try:
+                    hp = float(form.get("hysteresis_ppm") or 0)
+                    if math.isfinite(hp) and 10 <= hp <= 300:
+                        rule["hysteresis_ppm"] = round(hp)
+                    else:
+                        val_errs.append("гистерезис должен быть 10–300 ppm")
+                except (TypeError, ValueError):
+                    val_errs.append("некорректный гистерезис")
+            if val_errs:
+                notice = _toast_html("err", f"Параметры не сохранены: {'; '.join(val_errs)}.")
+            elif not save_device_regulation_rule(rule, wait_timeout=2.0):
+                notice = _toast_html("err", "Ошибка: не удалось сохранить параметры контура в YDB.")
+            else:
+                notice = _toast_html("ok", "Параметры контура сохранены.")
 
     raw_tab = post_tab or str(q_params.get("tab") or "").strip().lower()
     active_tab = raw_tab if raw_tab in ("control", "params", "history", "settings") else "settings"
@@ -1347,4 +1435,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки устройств Prana", body, extra_headers)
-# BUILD_END: bld-20261211T0935Z-3f8a1c62 | src/yandex_oauth.py | neutral state-highlighted control buttons and dirty-guard apply button in control tab
+# BUILD_END: bld-20261211T0950Z-8a1e6f30 | src/yandex_oauth.py | fixed top toast notifications with error diagnostics
