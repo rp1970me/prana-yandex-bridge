@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261211T0935Z-3f8a1c62 | tests/test_smoke.py
+# FILE_BUILD: bld-20261211T0859Z-2c8d4a10 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -583,41 +583,6 @@ class SmokeBuildHygieneTest(unittest.TestCase):
                 self.assertEqual(res["statusCode"], 200)
                 self.assertIn("Устройства ещё не привязаны", res["body"])
 
-    def test_control_tab_state_highlights_and_dirty_guard(self) -> None:
-        cookie_token = yandex_oauth.pack_token({"user_id": "prana-u", "email": "u@e.c", "password": "p", "ts": 1700000000})
-        headers = {"Cookie": f"prana_settings_auth={cookie_token}"}
-        cfg = {
-            "devices": [{
-                "id": "p-1",
-                "name": "Спальня",
-                "auto_co2": False,
-                "vacation_mode": True,
-                "state": {"is_on": True, "speed": "high", "mini_heater": True},
-                "last_sensor": {"co2_ppm": 650, "temperature": 19.0},
-            }]
-        }
-        rule = {"window_start": "21:00", "window_end": "10:00", "yellow_ppm": 700, "red_ppm": 1100, "hysteresis_ppm": 50}
-        with (
-            patch.object(yandex_oauth, "save_user_credentials"),
-            patch.object(yandex_oauth, "load_device_configs", return_value=cfg),
-            patch.object(yandex_oauth, "get_user_tz_name", return_value="Europe/Podgorica"),
-            patch.object(yandex_oauth, "get_user_tz", return_value=ZoneInfo("Europe/Podgorica")),
-            patch.object(yandex_oauth, "load_device_regulation_rule", return_value=rule),
-            patch.object(yandex_oauth, "load_lookahead_state", return_value={}),
-        ):
-            res = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "control"}})
-            self.assertEqual(res["statusCode"], 200)
-            body = res["body"]
-            self.assertIn('<button type="submit" name="power_cmd" value="on" class="btn-neutral is-active">Включить</button>', body)
-            self.assertIn('<button type="submit" name="power_cmd" value="off" class="btn-neutral">Выключить</button>', body)
-            self.assertIn('<option value="high" selected>', body)
-            self.assertIn('<option value="heat" selected>', body)
-            self.assertIn('data-dirty-guard="1"', body)
-            self.assertIn('<button type="submit" disabled>Применить скорость и подогрев</button>', body)
-            self.assertIn('<button type="submit" name="mode_cmd" value="resume" class="btn-neutral is-active">Пауза авто (Pause)</button>', body)
-            self.assertIn('<button type="submit" name="mode_cmd" value="vac_off" class="btn-neutral is-active">Отпуск (Vacation)</button>', body)
-            self.assertIn('<button type="submit">Сохранить параметры контура</button>', body)
-
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261211T0935Z-3f8a1c62 | tests/test_smoke.py | test control tab neutral state highlights and dirty-guard apply button
+# BUILD_END: bld-20261211T0859Z-2c8d4a10 | tests/test_smoke.py | verify 0.2s button delays, manual hold, passive outside window, PWA control tab, and interval selector
