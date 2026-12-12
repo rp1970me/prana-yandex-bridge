@@ -1,51 +1,15 @@
-# --- Секреты, токены и конфигурации (КРИТИЧНО) ---
-.env
-.env.*
-!.env.example
-config.json
-config.yaml
-config.yml
-secrets.json
-secrets.yaml
-credentials.json
-token.json
-tokens/
-*.key
-*.pem
-*.crt
-*.p12
-.environment.txt
-.environment.local.txt
-.environment.txt
-src/.environment.txt
-*.zip
-
-# --- Локальные базы данных и кэш сессий ---
-*.db
-*.sqlite
-*.sqlite3
-data/
-storage/
-
-# --- Node.js ---
-node_modules/
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-.npm
-
-# --- Python ---
+# FILE_BUILD: bld-20261212T1125Z-4f7c2a91 | .gitignore
 __pycache__/
 *.py[cod]
 *$py.class
-venv/
-.venv/
-env/
 .pytest_cache/
-
-# --- IDE и ОС (Windows 11) ---
-.vscode/
-.idea/
-Thumbs.db
-Desktop.ini
+.venv/
+venv/
+.env
+sa-key.json
+versions.json
+build_src/
+deploy-package.zip
+dumps/
 *.log
+# BUILD_END: bld-20261212T1125Z-4f7c2a91 | .gitignore | ignore dumps/ and build_src/ artifacts
