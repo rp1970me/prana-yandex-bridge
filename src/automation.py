@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261211T0950Z-8a1e6f30 | src/automation.py
+# FILE_BUILD: bld-20261212T1005Z-9c4e2b17 | src/automation.py
 import math
 import time
 from datetime import datetime, timedelta, timezone
@@ -710,9 +710,11 @@ def run_cron_automation() -> dict[str, Any]:
                 if res.get("ok"):
                     changed += 1
                     applied_speed = target_speed
-                    reset_ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                     lh_payload = dict(pred_res.get("lh_payload") or {})
-                    lh_payload["window_reset_at"] = reset_ts
+                    reset_ts = lh_payload.get("window_reset_at")
+                    if not reset_ts or str(pred_res.get("reason") or "") != "insufficient_points":
+                        reset_ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        lh_payload["window_reset_at"] = reset_ts
                     save_lookahead_state(user_id, dev_id, lh_payload)
                     append_log(
                         user_id,
@@ -754,4 +756,4 @@ def run_cron_automation() -> dict[str, Any]:
         "skipped_window": skipped_window,
         "skipped_points": skipped_points,
     }
-# BUILD_END: bld-20261211T0950Z-8a1e6f30 | src/automation.py | include steps and error diagnostics in apply_prana_command result
+# BUILD_END: bld-20261212T1005Z-9c4e2b17 | src/automation.py | preserve window_reset_at when re-applying speed in insufficient_points

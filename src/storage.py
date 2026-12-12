@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261211T0740Z-9c3d7f24 | src/storage.py
+# FILE_BUILD: bld-20261212T1005Z-9c4e2b17 | src/storage.py
 import json
 import math
 import threading
@@ -728,28 +728,59 @@ def save_applied_state(
     device_id: str,
     patch: dict[str, Any],
     mark_command: bool = False,
+    wait_timeout: float = 2.0,
 ) -> dict[str, Any]:
-    now_str = _now_iso()
+    uid = str(user_id or "").strip()
+    dev_id = str(device_id or "").strip()
+    if not uid or not dev_id or not isinstance(patch, dict):
+        return {"ok": False}
 
-    def _mutate(cfg: dict[str, Any]) -> dict[str, Any]:
-        for dev in cfg.get("devices", []):
-            if str(dev.get("id")) == str(device_id):
-                state = dev.get("state") if isinstance(dev.get("state"), dict) else {}
-                state.update(patch)
-                state["updated_at"] = now_str
-                dev["state"] = state
-                dev["updated_at"] = now_str
-                if "mini_heater" in patch:
-                    dev["mini_heater"] = bool(patch["mini_heater"])
-                if "vacation_mode" in patch:
-                    dev["vacation_mode"] = bool(patch["vacation_mode"])
-                if mark_command:
-                    dev["last_command_at"] = now_str
-                break
-        return cfg
+    now_utc = _to_utc_iso(_now_iso())
+    is_on_val = bool(patch["is_on"]) if "is_on" in patch and patch["is_on"] is not None else None
+    raw_speed = patch.get("speed") if "speed" in patch else None
+    speed_val = str(raw_speed).strip() if raw_speed is not None and str(raw_speed).strip() else None
+    heater_val = bool(patch["mini_heater"]) if "mini_heater" in patch and patch["mini_heater"] is not None else None
+    vac_val = bool(patch["vacation_mode"]) if "vacation_mode" in patch and patch["vacation_mode"] is not None else None
+    last_cmd_val = now_utc if mark_command else None
 
-    updated, _ = update_device_configs_atomic(user_id, _mutate)
-    return updated
+    try:
+        _ensure_device_states_auto_co2(wait_timeout=wait_timeout)
+        query = """
+        DECLARE $uid AS Utf8;
+        DECLARE $dev_id AS Utf8;
+        DECLARE $is_on AS Bool?;
+        DECLARE $speed AS Utf8?;
+        DECLARE $mini_heater AS Bool?;
+        DECLARE $vacation_mode AS Bool?;
+        DECLARE $last_command_at AS Utf8?;
+        DECLARE $now_ts AS Utf8;
+        UPDATE device_states
+        SET is_on = COALESCE($is_on, is_on),
+            speed = COALESCE($speed, speed),
+            mini_heater = COALESCE($mini_heater, mini_heater),
+            vacation_mode = COALESCE($vacation_mode, vacation_mode),
+            last_command_at = COALESCE(CAST($last_command_at AS Timestamp?), last_command_at),
+            updated_at = CAST($now_ts AS Timestamp)
+        WHERE user_id = $uid AND device_id = $dev_id;
+        """
+        params = {
+            "$uid": uid,
+            "$dev_id": dev_id,
+            "$is_on": is_on_val,
+            "$speed": speed_val,
+            "$mini_heater": heater_val,
+            "$vacation_mode": vac_val,
+            "$last_command_at": last_cmd_val,
+            "$now_ts": now_utc,
+        }
+        res = _ydb_exec(query, params=params, wait_timeout=wait_timeout)
+        if res is None:
+            append_log(uid, "ydb_applied_state_write_none", {"device_id": dev_id}, level="warn")
+            return {"ok": False}
+        return {"ok": True}
+    except Exception as exc:
+        append_log(uid, "ydb_applied_state_write_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
+        return {"ok": False}
 
 
 def _ensure_regulation_tables(wait_timeout: float = 2.0) -> None:
@@ -1389,4 +1420,4 @@ def load_co2_telemetry_range(
     except Exception as exc:
         append_log(uid, "ydb_co2_telemetry_range_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
     return out
-# BUILD_END: bld-20261211T0740Z-9c3d7f24 | src/storage.py | persist vacation_mode in device_states
+# BUILD_END: bld-20261212T1005Z-9c4e2b17 | src/storage.py | use atomic point UPDATE in save_applied_state

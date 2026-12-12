@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261211T0950Z-8a1e6f30 | tests/test_smoke.py
+# FILE_BUILD: bld-20261212T1005Z-9c4e2b17 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -666,6 +666,91 @@ class SmokeBuildHygieneTest(unittest.TestCase):
             self.assertIn('class="toast ok" data-toast-kind="ok"', r_ok["body"])
             self.assertIn("Команда выполнена.", r_ok["body"])
 
+
+class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
+    def test_settings_endpoint_availability(self) -> None:
+        # 1. API Gateway spec defines GET and POST /settings
+        gw_txt = (SRC_DIR / "prana-api-gw.yaml").read_text(encoding="utf-8")
+        self.assertIn("/settings:", gw_txt)
+
+        # 2. Unauthenticated GET /settings via index.handler returns 200 login form
+        res_login = index.handler({"httpMethod": "GET", "path": "/settings"})
+        self.assertEqual(res_login["statusCode"], 200)
+        self.assertIn("text/html", res_login["headers"]["Content-Type"])
+        self.assertIn("Вход в настройки Prana", res_login["body"])
+
+        # 3. Manifest via index.handler returns 200 application/manifest+json
+        res_manifest = index.handler({
+            "httpMethod": "GET",
+            "path": "/settings",
+            "queryStringParameters": {"manifest": "1"},
+        })
+        self.assertEqual(res_manifest["statusCode"], 200)
+        self.assertIn("application/manifest+json", res_manifest["headers"]["Content-Type"])
+
+        # 4. Authenticated GET /settings via index.handler returns 200 settings page
+        cookie_token = yandex_oauth.pack_token({"user_id": "prana-avail", "email": "u@e.c", "password": "p", "ts": 1700000000})
+        with (
+            patch.object(yandex_oauth, "save_user_credentials"),
+            patch.object(yandex_oauth, "load_device_configs", return_value={"devices": []}),
+            patch.object(yandex_oauth, "get_user_tz_name", return_value="Europe/Podgorica"),
+            patch.object(yandex_oauth, "get_user_tz", return_value=ZoneInfo("Europe/Podgorica")),
+        ):
+            res_auth = index.handler({
+                "httpMethod": "GET",
+                "path": "/settings",
+                "headers": {"Cookie": f"prana_settings_auth={cookie_token}"},
+            })
+            self.assertEqual(res_auth["statusCode"], 200)
+            self.assertIn("Настройки", res_auth["body"])
+
+    def test_history_svg_speed_mode_markers(self) -> None:
+        tz = ZoneInfo("Europe/Podgorica")
+        t0 = datetime(2026, 12, 12, 1, 0, tzinfo=tz)
+        pts = [
+            {"ts": t0, "co2_ppm": 620.0, "is_on": True, "applied_speed": "low"},
+            {"ts": t0 + timedelta(hours=1), "co2_ppm": 760.0, "is_on": True, "applied_speed": "medium"},
+            {"ts": t0 + timedelta(hours=2), "co2_ppm": 1120.0, "is_on": True, "applied_speed": "high"},
+            {"ts": t0 + timedelta(hours=3), "co2_ppm": 980.0, "is_on": False, "applied_speed": "high"},
+        ]
+        svg_html, stats = yandex_oauth._render_co2_history_svg(
+            pts,
+            t0 - timedelta(minutes=30),
+            t0 + timedelta(hours=4),
+            tz,
+            750.0,
+            1100.0,
+        )
+        self.assertIn("#38bdf8", svg_html)
+        self.assertIn("#f59e0b", svg_html)
+        self.assertIn("#ef4444", svg_html)
+        self.assertIn(">M<", svg_html)
+        self.assertIn(">H<", svg_html)
+        self.assertIn(">OFF<", svg_html)
+        self.assertEqual(stats["count"], "4")
+
+    def test_save_applied_state_uses_point_update(self) -> None:
+        exec_calls: list[tuple[str, dict]] = []
+
+        def fake_exec(q, params=None, **kw):
+            exec_calls.append((q, dict(params or {})))
+            return [type("R", (), {"rows": []})()]
+
+        with (
+            patch.object(storage, "_ensure_device_states_auto_co2"),
+            patch.object(storage, "_ydb_exec", side_effect=fake_exec),
+            patch.object(storage, "update_device_configs_atomic", side_effect=AssertionError("Must not call full UPSERT")),
+        ):
+            res = storage.save_applied_state("u-1", "d-1", {"is_on": True, "speed": "high"}, mark_command=True)
+            self.assertTrue(res["ok"])
+            self.assertEqual(len(exec_calls), 1)
+            q_txt, q_params = exec_calls[0]
+            self.assertIn("UPDATE device_states", q_txt)
+            self.assertEqual(q_params["$speed"], "high")
+            self.assertEqual(q_params["$is_on"], True)
+            self.assertIsNotNone(q_params["$last_command_at"])
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261211T0950Z-8a1e6f30 | tests/test_smoke.py | test fixed top toast notifications and error diagnostics
+# BUILD_END: bld-20261212T1005Z-9c4e2b17 | tests/test_smoke.py | add /settings availability smoke test, mode markers SVG test, and point UPDATE test

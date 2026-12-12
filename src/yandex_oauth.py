@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261211T0950Z-8a1e6f30 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261212T1005Z-9c4e2b17 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -809,7 +809,7 @@ def _render_co2_history_svg(
     ph = h - mt - mb
 
     co2_vals: list[float] = []
-    local_pts: list[tuple[datetime, float, bool]] = []
+    local_pts: list[tuple[datetime, float, bool, str]] = []
     for pt in points:
         raw_c = pt.get("co2_ppm")
         if raw_c is None or isinstance(raw_c, bool) or not math.isfinite(float(raw_c)) or float(raw_c) <= 0:
@@ -817,8 +817,9 @@ def _render_co2_history_svg(
         c_val = float(raw_c)
         dt_loc = pt["ts"].astimezone(active_tz)
         is_on = bool(pt.get("is_on", False))
+        spd_raw = str(pt.get("applied_speed") or pt.get("target_speed") or "").strip().lower()
         co2_vals.append(c_val)
-        local_pts.append((dt_loc, c_val, is_on))
+        local_pts.append((dt_loc, c_val, is_on, spd_raw))
 
     y_min = max(300.0, math.floor((min(co2_vals + [400.0]) - 50.0) / 100.0) * 100.0)
     y_max = math.ceil((max(co2_vals + [red_ppm + 100.0]) + 50.0) / 100.0) * 100.0
@@ -836,12 +837,22 @@ def _render_co2_history_svg(
         ratio = (val - y_min) / (y_max - y_min)
         return mt + (1.0 - ratio) * ph
 
+    def _speed_style(spd: str) -> tuple[str, str, str]:
+        if spd in ("high", "turbo"):
+            return "#fee2e2", "#ef4444", "T" if spd == "turbo" else "H"
+        if spd == "medium":
+            return "#fef3c7", "#f59e0b", "M"
+        if spd == "quiet":
+            return "#e0f2fe", "#0ea5e9", "Q"
+        return "#dbeafe", "#38bdf8", "L"
+
     svg_parts: list[str] = [
         f'<svg viewBox="0 0 {int(w)} {int(h)}" width="100%" style="display:block;height:auto" role="img" aria-label="График CO2">',
         f'<rect x="{ml}" y="{mt}" width="{pw}" height="{ph}" fill="#fafbfc" stroke="#e1e4e8" stroke-width="1"/>',
     ]
 
-    for idx, (dt_loc, _, is_on) in enumerate(local_pts):
+    band_h = 6.0
+    for idx, (dt_loc, _, is_on, spd) in enumerate(local_pts):
         if not is_on:
             continue
         x1 = sx(dt_loc)
@@ -851,8 +862,12 @@ def _render_co2_history_svg(
             dt_next = min(end_local, dt_loc + timedelta(minutes=10))
         x2 = sx(dt_next)
         if x2 > x1:
+            bg_fill, bar_fill, _ = _speed_style(spd)
             svg_parts.append(
-                f'<rect x="{x1:.1f}" y="{mt:.1f}" width="{x2 - x1:.1f}" height="{ph:.1f}" fill="#dbeafe" opacity="0.75"/>'
+                f'<rect x="{x1:.1f}" y="{mt:.1f}" width="{x2 - x1:.1f}" height="{ph:.1f}" fill="{bg_fill}" opacity="0.65"/>'
+            )
+            svg_parts.append(
+                f'<rect x="{x1:.1f}" y="{mt:.1f}" width="{x2 - x1:.1f}" height="{band_h:.1f}" fill="{bar_fill}" opacity="0.9"/>'
             )
 
     y_yel = sy(yellow_ppm)
@@ -901,11 +916,30 @@ def _render_co2_history_svg(
     )
 
     if local_pts:
-        poly_coords = " ".join(f"{sx(dt_loc):.1f},{sy(c_val):.1f}" for dt_loc, c_val, _ in local_pts)
+        last_marker_x = -999.0
+        prev_mode_key: tuple[bool, str] | None = None
+        for dt_loc, _, is_on, spd in local_pts:
+            cur_mode_key = (is_on, spd if is_on else "off")
+            if prev_mode_key is not None and cur_mode_key != prev_mode_key:
+                mx = sx(dt_loc)
+                _, bar_fill, lbl = _speed_style(spd)
+                m_color = bar_fill if is_on else "#64748b"
+                m_lbl = lbl if is_on else "OFF"
+                svg_parts.append(
+                    f'<line x1="{mx:.1f}" y1="{mt + band_h:.1f}" x2="{mx:.1f}" y2="{mt + ph:.1f}" stroke="{m_color}" stroke-width="0.9" stroke-dasharray="2,2" opacity="0.75"/>'
+                )
+                if mx - last_marker_x >= 16.0 and mx <= (ml + pw - 10.0):
+                    svg_parts.append(
+                        f'<text x="{mx + 2:.1f}" y="{mt + band_h + 9:.1f}" font-size="8.5" font-weight="600" fill="{m_color}">{m_lbl}</text>'
+                    )
+                    last_marker_x = mx
+            prev_mode_key = cur_mode_key
+
+        poly_coords = " ".join(f"{sx(dt_loc):.1f},{sy(c_val):.1f}" for dt_loc, c_val, _, _ in local_pts)
         svg_parts.append(
             f'<polyline fill="none" stroke="#1d4ed8" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="{poly_coords}"/>'
         )
-        for dt_loc, c_val, _ in local_pts:
+        for dt_loc, c_val, _, _ in local_pts:
             svg_parts.append(
                 f'<circle cx="{sx(dt_loc):.1f}" cy="{sy(c_val):.1f}" r="2.2" fill="#1d4ed8"/>'
             )
@@ -913,7 +947,7 @@ def _render_co2_history_svg(
     svg_parts.append("</svg>")
 
     if win_start_local is not None and win_end_local is not None:
-        stat_pts = [(dt_loc, c_val, is_on) for dt_loc, c_val, is_on in local_pts if win_start_local <= dt_loc <= win_end_local]
+        stat_pts = [(dt_loc, c_val, is_on, spd) for dt_loc, c_val, is_on, spd in local_pts if win_start_local <= dt_loc <= win_end_local]
         if not stat_pts:
             stat_pts = local_pts
     else:
@@ -921,9 +955,9 @@ def _render_co2_history_svg(
 
     n_pts = len(stat_pts)
     if n_pts > 0:
-        stat_c = [c for _, c, _ in stat_pts]
-        in_green = sum(1 for _, c_val, _ in stat_pts if c_val < yellow_ppm)
-        on_cnt = sum(1 for _, _, is_on in stat_pts if is_on)
+        stat_c = [c for _, c, _, _ in stat_pts]
+        in_green = sum(1 for _, c_val, _, _ in stat_pts if c_val < yellow_ppm)
+        on_cnt = sum(1 for _, _, is_on, _ in stat_pts if is_on)
         stats = {
             "minmax": f"{int(round(min(stat_c)))} / {int(round(max(stat_c)))} ppm",
             "green_pct": f"{round(100.0 * in_green / n_pts)}%",
@@ -1036,7 +1070,9 @@ def _render_history_tab(
             '<span><i class="leg-sw" style="background:#1d4ed8"></i>CO₂ (ppm)</span>'
             '<span><i class="leg-sw" style="background:#ca8a04"></i>Жёлтый</span>'
             '<span><i class="leg-sw" style="background:#dc2626"></i>Красный</span>'
-            '<span><i class="leg-sw" style="background:#dbeafe;border:1px solid #93c5fd"></i>Работа ON</span>'
+            '<span><i class="leg-sw" style="background:#38bdf8"></i>low</span>'
+            '<span><i class="leg-sw" style="background:#f59e0b"></i>medium</span>'
+            '<span><i class="leg-sw" style="background:#ef4444"></i>high</span>'
             '</div></div>'
         )
 
@@ -1435,4 +1471,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки устройств Prana", body, extra_headers)
-# BUILD_END: bld-20261211T0950Z-8a1e6f30 | src/yandex_oauth.py | fixed top toast notifications with error diagnostics
+# BUILD_END: bld-20261212T1005Z-9c4e2b17 | src/yandex_oauth.py | render recuperator speed mode bands and transition markers in history SVG
