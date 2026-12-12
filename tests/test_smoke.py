@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261212T1005Z-9c4e2b17 | tests/test_smoke.py
+# FILE_BUILD: bld-20261212T1105Z-6a4d9f12 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -751,6 +751,30 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
             self.assertIsNotNone(q_params["$last_command_at"])
 
 
+
+    def test_pwa_ico_icon_and_install_ui(self) -> None:
+        import base64
+        m_res = yandex_oauth.handle_settings({"httpMethod": "GET", "queryStringParameters": {"manifest": "1"}})
+        self.assertEqual(m_res["statusCode"], 200)
+        manifest = json.loads(m_res["body"])
+        self.assertEqual(manifest["icons"][0]["src"], "/settings?icon=ico")
+        self.assertEqual(manifest["icons"][0]["type"], "image/x-icon")
+
+        for icon_param in ("ico", "192"):
+            i_res = yandex_oauth.handle_settings({"httpMethod": "GET", "queryStringParameters": {"icon": icon_param}})
+            self.assertEqual(i_res["statusCode"], 200)
+            self.assertEqual(i_res["headers"]["Content-Type"], "image/x-icon")
+            self.assertTrue(i_res.get("isBase64Encoded"))
+            raw = base64.b64decode(i_res["body"])
+            self.assertTrue(raw.startswith(b"\x00\x00\x01\x00"))
+
+        page_res = yandex_oauth.handle_settings({"httpMethod": "GET", "queryStringParameters": {}})
+        self.assertEqual(page_res["statusCode"], 200)
+        self.assertIn('id="pwaInstallBtn"', page_res["body"])
+        self.assertIn("beforeinstallprompt", page_res["body"])
+        self.assertIn('id="pwaIosHint"', page_res["body"])
+        self.assertIn('/settings?icon=ico', page_res["body"])
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261212T1005Z-9c4e2b17 | tests/test_smoke.py | add /settings availability smoke test, mode markers SVG test, and point UPDATE test
+# BUILD_END: bld-20261212T1105Z-6a4d9f12 | tests/test_smoke.py | test .ico PWA icon serving, manifest, and install UI in /settings
