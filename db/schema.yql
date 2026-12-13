@@ -1,4 +1,4 @@
--- FILE_BUILD: bld-20261211T0740Z-9c3d7f24 | db/schema.yql
+-- FILE_BUILD: bld-20261213T1010Z-8a3c9e14 | db/schema.yql
 -- YDB DDL schema for Prana Yandex Bridge
 -- Database: /ru-central1/b1gkboi7c3gsfri54ep9/etnu729ga3o5ar7gemj5 (grpcs://ydb.serverless.yandexcloud.net:2135)
 -- Updated (UTC): 2026-12-10T08:48:00Z
@@ -88,6 +88,8 @@ CREATE TABLE co2_lookahead_state (
     last_predicted_co2 Double,
     last_eff_co2 Double,
     last_target_speed Utf8,
+    window_override_mode Utf8,
+    window_override_until Timestamp,
     updated_at Timestamp,
     PRIMARY KEY (user_id, device_id)
 );
@@ -111,4 +113,4 @@ CREATE TABLE device_states_backup (
     updated_at Timestamp,
     PRIMARY KEY (user_id, device_id)
 );
--- BUILD_END: bld-20261211T0740Z-9c3d7f24 | db/schema.yql | add vacation_mode Bool column to device_states
+-- BUILD_END: bld-20261213T1010Z-8a3c9e14 | db/schema.yql | add window_override_mode and window_override_until to co2_lookahead_state

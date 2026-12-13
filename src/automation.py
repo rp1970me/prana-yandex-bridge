@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261212T1005Z-9c4e2b17 | src/automation.py
+# FILE_BUILD: bld-20261213T1010Z-8a3c9e14 | src/automation.py
 import math
 import time
 from datetime import datetime, timedelta, timezone
@@ -22,6 +22,7 @@ from storage import (
     list_all_user_configs,
     load_device_regulation_rule,
     load_lookahead_state,
+    resolve_effective_window,
     load_recent_co2_points,
     normalize_hhmm,
     save_applied_state,
@@ -547,10 +548,25 @@ def run_cron_automation() -> dict[str, Any]:
                 continue
 
             rule = load_device_regulation_rule(user_id, dev_id, device_name=dev_name, ensure_row=False)
-            if not _is_in_regulation_window(rule, now_local):
+            lh_state = load_lookahead_state(user_id, dev_id)
+            win_info = resolve_effective_window(
+                now_local,
+                str(rule.get("window_start") or ""),
+                str(rule.get("window_end") or ""),
+                lh_state,
+                now_utc=datetime.now(timezone.utc),
+            )
+            if win_info.get("override_expired"):
+                lh_state = {
+                    **lh_state,
+                    "window_override_mode": None,
+                    "window_override_until": None,
+                }
+                save_lookahead_state(user_id, dev_id, lh_state)
+
+            if not win_info.get("in_window"):
                 skipped_window += 1
                 min_hold_min = max(1, int(rule.get("min_hold_minutes") or 30))
-                lh_state = load_lookahead_state(user_id, dev_id)
                 already_closed = str(lh_state.get("last_target_speed") or "") == "__OUT_OF_WINDOW__"
                 in_close_grace = _in_window_close_grace(now_local, str(rule.get("window_end") or ""), min_hold_min)
                 if auto_enabled and cur_on and (not already_closed) and in_close_grace and email and password:
@@ -756,4 +772,4 @@ def run_cron_automation() -> dict[str, Any]:
         "skipped_window": skipped_window,
         "skipped_points": skipped_points,
     }
-# BUILD_END: bld-20261212T1005Z-9c4e2b17 | src/automation.py | preserve window_reset_at when re-applying speed in insufficient_points
+# BUILD_END: bld-20261213T1010Z-8a3c9e14 | src/automation.py | use resolve_effective_window for early cycle start/stop

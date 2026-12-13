@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261212T1105Z-6a4d9f12 | tests/test_smoke.py
+# FILE_BUILD: bld-20261213T1010Z-8a3c9e14 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -757,16 +757,22 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
         m_res = yandex_oauth.handle_settings({"httpMethod": "GET", "queryStringParameters": {"manifest": "1"}})
         self.assertEqual(m_res["statusCode"], 200)
         manifest = json.loads(m_res["body"])
-        self.assertEqual(manifest["icons"][0]["src"], "/settings?icon=ico")
-        self.assertEqual(manifest["icons"][0]["type"], "image/x-icon")
+        self.assertEqual(manifest["icons"][0]["src"], "/settings?icon=192")
+        self.assertEqual(manifest["icons"][0]["type"], "image/png")
+        self.assertEqual(manifest["icons"][1]["src"], "/settings?icon=512")
+        self.assertEqual(manifest["icons"][1]["type"], "image/png")
 
-        for icon_param in ("ico", "192"):
+        ico_res = yandex_oauth.handle_settings({"httpMethod": "GET", "queryStringParameters": {"icon": "ico"}})
+        self.assertEqual(ico_res["statusCode"], 200)
+        self.assertEqual(ico_res["headers"]["Content-Type"], "image/x-icon")
+        self.assertTrue(base64.b64decode(ico_res["body"]).startswith(b"\x00\x00\x01\x00"))
+
+        for icon_param in ("192", "512"):
             i_res = yandex_oauth.handle_settings({"httpMethod": "GET", "queryStringParameters": {"icon": icon_param}})
             self.assertEqual(i_res["statusCode"], 200)
-            self.assertEqual(i_res["headers"]["Content-Type"], "image/x-icon")
+            self.assertEqual(i_res["headers"]["Content-Type"], "image/png")
             self.assertTrue(i_res.get("isBase64Encoded"))
-            raw = base64.b64decode(i_res["body"])
-            self.assertTrue(raw.startswith(b"\x00\x00\x01\x00"))
+            self.assertTrue(base64.b64decode(i_res["body"]).startswith(b"\x89PNG"))
 
         page_res = yandex_oauth.handle_settings({"httpMethod": "GET", "queryStringParameters": {}})
         self.assertEqual(page_res["statusCode"], 200)
@@ -775,6 +781,36 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
         self.assertIn('id="pwaIosHint"', page_res["body"])
         self.assertIn('/settings?icon=ico', page_res["body"])
 
+    def test_prana_window_override_lifecycle(self) -> None:
+        tz = timezone(timedelta(hours=1))
+        now_local = datetime(2026, 12, 13, 20, 15, tzinfo=tz)
+        end_utc = storage.compute_next_window_boundary_utc(now_local, "22:00", "10:00", "end")
+        self.assertIsNotNone(end_utc)
+        self.assertEqual(end_utc.astimezone(tz).hour, 10)
+        info_in = storage.resolve_effective_window(
+            now_local,
+            "22:00",
+            "10:00",
+            {"window_override_mode": "force_in", "window_override_until": end_utc.strftime("%Y-%m-%dT%H:%M:%SZ")},
+            now_utc=now_local.astimezone(timezone.utc),
+        )
+        self.assertTrue(info_in["in_window"])
+        self.assertTrue(info_in["override_active"])
+
+        morning_local = datetime(2026, 12, 13, 8, 30, tzinfo=tz)
+        start_utc = storage.compute_next_window_boundary_utc(morning_local, "22:00", "10:00", "start")
+        self.assertIsNotNone(start_utc)
+        self.assertEqual(start_utc.astimezone(tz).hour, 22)
+        info_out = storage.resolve_effective_window(
+            morning_local,
+            "22:00",
+            "10:00",
+            {"window_override_mode": "force_out", "window_override_until": start_utc.strftime("%Y-%m-%dT%H:%M:%SZ")},
+            now_utc=morning_local.astimezone(timezone.utc),
+        )
+        self.assertFalse(info_out["in_window"])
+        self.assertTrue(info_out["override_active"])
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261212T1105Z-6a4d9f12 | tests/test_smoke.py | test .ico PWA icon serving, manifest, and install UI in /settings
+# BUILD_END: bld-20261213T1010Z-8a3c9e14 | tests/test_smoke.py | add smoke tests for window override and PNG PWA icons

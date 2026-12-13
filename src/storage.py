@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261212T1005Z-9c4e2b17 | src/storage.py
+# FILE_BUILD: bld-20261213T1010Z-8a3c9e14 | src/storage.py
 import json
 import math
 import threading
@@ -823,6 +823,8 @@ def _ensure_regulation_tables(wait_timeout: float = 2.0) -> None:
         ("last_predicted_co2", "Double"),
         ("last_eff_co2", "Double"),
         ("last_target_speed", "Utf8"),
+        ("window_override_mode", "Utf8"),
+        ("window_override_until", "Timestamp"),
     )
     for col_name, col_type in lookahead_cols:
         _ydb_scheme_exec(
@@ -1083,6 +1085,88 @@ def load_recent_co2_points(
     return points
 
 
+def _parse_hhmm_minutes(hhmm: str) -> tuple[int, int] | None:
+    norm = normalize_hhmm(hhmm)
+    if not norm:
+        return None
+    hh, mm = norm.split(":", 1)
+    return int(hh), int(mm)
+
+
+def compute_next_window_boundary_utc(
+    now_local: datetime,
+    window_start: str,
+    window_end: str,
+    target_boundary: str,
+) -> datetime | None:
+    start_hm = _parse_hhmm_minutes(window_start)
+    end_hm = _parse_hhmm_minutes(window_end)
+    if start_hm is None or end_hm is None or start_hm == end_hm:
+        return None
+    hm = end_hm if target_boundary == "end" else start_hm
+    cand = now_local.replace(hour=hm[0], minute=hm[1], second=0, microsecond=0)
+    if cand <= now_local:
+        cand = cand + timedelta(days=1)
+    return cand.astimezone(timezone.utc)
+
+
+def resolve_effective_window(
+    now_local: datetime,
+    window_start: str,
+    window_end: str,
+    lh_state: dict[str, Any] | None = None,
+    now_utc: datetime | None = None,
+) -> dict[str, Any]:
+    start_hm = _parse_hhmm_minutes(window_start)
+    end_hm = _parse_hhmm_minutes(window_end)
+    has_window = start_hm is not None and end_hm is not None and start_hm != end_hm
+    if not has_window:
+        base_in = True
+    else:
+        start_m = start_hm[0] * 60 + start_hm[1]
+        end_m = end_hm[0] * 60 + end_hm[1]
+        cur_m = now_local.hour * 60 + now_local.minute
+        if start_m < end_m:
+            base_in = start_m <= cur_m < end_m
+        else:
+            base_in = cur_m >= start_m or cur_m < end_m
+
+    st = lh_state if isinstance(lh_state, dict) else {}
+    mode = str(st.get("window_override_mode") or "").strip().lower()
+    until_raw = st.get("window_override_until")
+    until_dt = None
+    if until_raw:
+        try:
+            until_dt = datetime.fromisoformat(str(until_raw).replace("Z", "+00:00"))
+            if until_dt.tzinfo is None:
+                until_dt = until_dt.replace(tzinfo=timezone.utc)
+        except Exception:
+            until_dt = None
+    cur_utc = now_utc if now_utc is not None else now_local.astimezone(timezone.utc)
+
+    override_active = False
+    override_expired = False
+    eff_in = base_in
+    if has_window and mode in ("force_in", "force_out") and until_dt is not None:
+        if cur_utc < until_dt:
+            override_active = True
+            eff_in = (mode == "force_in")
+        else:
+            override_expired = True
+    elif (not has_window) and (mode or until_raw):
+        override_expired = True
+
+    return {
+        "in_window": eff_in,
+        "base_in_window": base_in,
+        "has_window": has_window,
+        "override_mode": mode if override_active else "",
+        "override_until": _to_utc_iso(until_dt) if (override_active and until_dt is not None) else None,
+        "override_active": override_active,
+        "override_expired": override_expired,
+    }
+
+
 def load_lookahead_state(user_id: str, device_id: str, wait_timeout: float = 1.5) -> dict[str, Any]:
     uid = str(user_id or "").strip()
     dev_id = str(device_id or "").strip()
@@ -1095,7 +1179,8 @@ def load_lookahead_state(user_id: str, device_id: str, wait_timeout: float = 1.5
         DECLARE $dev_id AS Utf8;
         SELECT
             hold_until, window_reset_at, last_predictive_at, last_slope_ppm_h, last_r2,
-            last_predicted_co2, last_eff_co2, last_target_speed, updated_at
+            last_predicted_co2, last_eff_co2, last_target_speed,
+            window_override_mode, window_override_until, updated_at
         FROM co2_lookahead_state
         WHERE user_id = $uid AND device_id = $dev_id;
         """
@@ -1115,6 +1200,8 @@ def load_lookahead_state(user_id: str, device_id: str, wait_timeout: float = 1.5
                 "last_predicted_co2": r.get("last_predicted_co2"),
                 "last_eff_co2": r.get("last_eff_co2"),
                 "last_target_speed": _decode_val(r.get("last_target_speed")),
+                "window_override_mode": _decode_val(r.get("window_override_mode")),
+                "window_override_until": _to_utc_iso(r.get("window_override_until")) if r.get("window_override_until") is not None else None,
                 "updated_at": _to_utc_iso(upd_raw) if upd_raw is not None else None,
             }
     except Exception as exc:
@@ -1140,11 +1227,13 @@ def save_lookahead_state(user_id: str, device_id: str, state: dict[str, Any], wa
         DECLARE $last_predicted_co2 AS Double?;
         DECLARE $last_eff_co2 AS Double?;
         DECLARE $last_target_speed AS Utf8?;
+        DECLARE $window_override_mode AS Utf8?;
+        DECLARE $window_override_until AS Utf8?;
         DECLARE $now_ts AS Utf8;
         UPSERT INTO co2_lookahead_state (
             user_id, device_id, hold_until, window_reset_at, last_predictive_at,
             last_slope_ppm_h, last_r2, last_predicted_co2, last_eff_co2,
-            last_target_speed, updated_at
+            last_target_speed, window_override_mode, window_override_until, updated_at
         ) VALUES (
             $uid,
             $dev_id,
@@ -1156,9 +1245,13 @@ def save_lookahead_state(user_id: str, device_id: str, state: dict[str, Any], wa
             $last_predicted_co2,
             $last_eff_co2,
             $last_target_speed,
+            $window_override_mode,
+            CAST($window_override_until AS Timestamp),
             CAST($now_ts AS Timestamp)
         );
         """
+        ov_mode = str(state.get("window_override_mode") or "").strip().lower() or None
+        ov_until = _to_utc_iso(state.get("window_override_until")) if state.get("window_override_until") else None
         params = {
             "$uid": uid,
             "$dev_id": dev_id,
@@ -1170,6 +1263,8 @@ def save_lookahead_state(user_id: str, device_id: str, state: dict[str, Any], wa
             "$last_predicted_co2": _opt_double(state.get("last_predicted_co2")),
             "$last_eff_co2": _opt_double(state.get("last_eff_co2")),
             "$last_target_speed": str(state.get("last_target_speed")) if state.get("last_target_speed") else None,
+            "$window_override_mode": ov_mode,
+            "$window_override_until": ov_until,
             "$now_ts": _to_utc_iso(_now_iso()),
         }
         _ydb_exec(query, params=params, wait_timeout=wait_timeout)
@@ -1420,4 +1515,4 @@ def load_co2_telemetry_range(
     except Exception as exc:
         append_log(uid, "ydb_co2_telemetry_range_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
     return out
-# BUILD_END: bld-20261212T1005Z-9c4e2b17 | src/storage.py | use atomic point UPDATE in save_applied_state
+# BUILD_END: bld-20261213T1010Z-8a3c9e14 | src/storage.py | add window_override columns and resolve_effective_window helpers
