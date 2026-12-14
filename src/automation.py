@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T1005Z-f4b2d901 | src/automation.py
+# FILE_BUILD: bld-20261214T1115Z-c8d9e104 | src/automation.py
 import math
 import time
 from datetime import datetime, timedelta, timezone
@@ -113,6 +113,101 @@ def _save_manual_hold_state(
         )
 
 
+def _execute_prana_button_sequence(
+    eff_email: str,
+    eff_password: str,
+    dev_id: str,
+    target_on: bool,
+    target_speed: str,
+    target_heater: bool,
+    target_defrost: bool,
+    cur_heater: bool,
+    cur_defrost: bool,
+    cur_on: bool,
+    saved_speed: str,
+    mini_heater: bool | None,
+    manual: bool,
+) -> tuple[bool, list[dict[str, Any]], bool]:
+    between_groups_delay = min(0.2, max(0.0, float(POWER_ON_STEP_DELAY_SEC)))
+    ok = True
+    steps: list[dict[str, Any]] = []
+
+    if not target_on:
+        if cur_heater:
+            btn_ok, diag = send_prana_button_with_diag(eff_email, eff_password, dev_id, 5)
+            steps.append(diag)
+            ok = btn_ok and ok
+            if ok and between_groups_delay > 0:
+                time.sleep(between_groups_delay)
+        if ok:
+            btn_ok, diag = send_prana_button_with_diag(eff_email, eff_password, dev_id, 10)
+            steps.append(diag)
+            ok = btn_ok and ok
+        return ok, steps, False
+
+    if manual or not cur_on or target_speed != saved_speed:
+        target_btns = list(PRESET_BUTTONS.get(target_speed, PRESET_BUTTONS["quiet"]))
+        batch_ok, batch_steps = _send_buttons_batch(eff_email, eff_password, dev_id, target_btns, step_delay=0.2)
+        steps.extend(batch_steps)
+        ok = batch_ok and ok
+    if ok and ((manual and mini_heater is not None) or target_heater != cur_heater):
+        if between_groups_delay > 0:
+            time.sleep(between_groups_delay)
+        btn_ok, diag = send_prana_button_with_diag(eff_email, eff_password, dev_id, 5)
+        steps.append(diag)
+        ok = btn_ok and ok
+    if ok and target_defrost != cur_defrost:
+        if between_groups_delay > 0:
+            time.sleep(between_groups_delay)
+        btn_ok, diag = send_prana_button_with_diag(eff_email, eff_password, dev_id, 22)
+        steps.append(diag)
+        ok = btn_ok and ok
+    return ok, steps, target_heater
+
+
+def _finalize_prana_command(
+    user_id: str,
+    dev_id: str,
+    device_cfg: dict[str, Any],
+    ok: bool,
+    manual: bool,
+    target_on: bool,
+    target_speed: str,
+    patch: dict[str, Any],
+    cur_state: dict[str, Any],
+    req_params: dict[str, Any],
+    steps: list[dict[str, Any]],
+) -> None:
+    if ok:
+        save_applied_state(user_id, dev_id, patch, mark_command=True)
+        if manual and target_on and (req_params.get("speed") is not None or req_params.get("is_on") is True):
+            _save_manual_hold_state(user_id, dev_id, str(device_cfg.get("name") or dev_id), target_speed)
+        if DEBUG_MODE:
+            append_log(user_id, "prana_command_trace", {"device_id": dev_id, "cur": cur_state, "req": req_params, "target": patch, "steps": steps}, level="debug")
+        return
+
+    offline_step = next(
+        (s for s in reversed(steps) if isinstance(s, dict) and (s.get("offline_or_timeout") or s.get("status") == 0)),
+        None,
+    )
+    if offline_step is not None:
+        resp_obj = offline_step.get("resp")
+        err_detail = offline_step.get("error") or (resp_obj.get("error") if isinstance(resp_obj, dict) else None)
+        append_log(
+            user_id,
+            "prana_device_offline",
+            {
+                "device_id": dev_id,
+                "device_name": str(device_cfg.get("name") or dev_id),
+                "button": offline_step.get("button"),
+                "status": offline_step.get("status"),
+                "error": err_detail,
+            },
+            level="warn",
+        )
+    append_log(user_id, "prana_command_failed", {"device_id": dev_id, "cur": cur_state, "req": req_params, "patch": patch, "steps": steps}, level="error")
+
+
 def apply_prana_command(
     user_id: str,
     email: str,
@@ -142,71 +237,18 @@ def apply_prana_command(
         append_log(user_id, "prana_credentials_missing", {"device_id": dev_id}, level="warn")
         return {"ok": False, "state": state, "error": "prana_credentials_missing"}
 
-    between_groups_delay = min(0.2, max(0.0, float(POWER_ON_STEP_DELAY_SEC)))
-    ok = True
-    steps: list[dict[str, Any]] = []
-
-    if not target_on:
-        if cur_heater:
-            btn_ok, diag = send_prana_button_with_diag(eff_email, eff_password, dev_id, 5)
-            steps.append(diag)
-            ok = btn_ok and ok
-            if ok and between_groups_delay > 0:
-                time.sleep(between_groups_delay)
-        if ok:
-            btn_ok, diag = send_prana_button_with_diag(eff_email, eff_password, dev_id, 10)
-            steps.append(diag)
-            ok = btn_ok and ok
-        target_heater = False
-    else:
-        if manual or not cur_on or target_speed != saved_speed:
-            target_btns = list(PRESET_BUTTONS.get(target_speed, PRESET_BUTTONS["quiet"]))
-            batch_ok, batch_steps = _send_buttons_batch(eff_email, eff_password, dev_id, target_btns, step_delay=0.2)
-            steps.extend(batch_steps)
-            ok = batch_ok and ok
-        if ok and ((manual and mini_heater is not None) or target_heater != cur_heater):
-            if between_groups_delay > 0:
-                time.sleep(between_groups_delay)
-            btn_ok, diag = send_prana_button_with_diag(eff_email, eff_password, dev_id, 5)
-            steps.append(diag)
-            ok = btn_ok and ok
-        if ok and target_defrost != cur_defrost:
-            if between_groups_delay > 0:
-                time.sleep(between_groups_delay)
-            btn_ok, diag = send_prana_button_with_diag(eff_email, eff_password, dev_id, 22)
-            steps.append(diag)
-            ok = btn_ok and ok
-
+    ok, steps, target_heater = _execute_prana_button_sequence(
+        eff_email, eff_password, dev_id, target_on, target_speed,
+        target_heater, target_defrost, cur_heater, cur_defrost,
+        cur_on, saved_speed, mini_heater, manual,
+    )
     patch = {"is_on": target_on, "speed": target_speed, "mini_heater": target_heater, "defrost": target_defrost}
     cur_state = {"is_on": cur_on, "speed": saved_speed or None, "mini_heater": cur_heater, "defrost": cur_defrost}
     req_params = {"is_on": is_on, "speed": speed, "mini_heater": mini_heater, "defrost": defrost}
-    if ok:
-        save_applied_state(user_id, dev_id, patch, mark_command=True)
-        if manual and target_on and (speed is not None or is_on is True):
-            _save_manual_hold_state(user_id, dev_id, str(device_cfg.get("name") or dev_id), target_speed)
-        if DEBUG_MODE:
-            append_log(user_id, "prana_command_trace", {"device_id": dev_id, "cur": cur_state, "req": req_params, "target": patch, "steps": steps}, level="debug")
-    else:
-        offline_step = next(
-            (s for s in reversed(steps) if isinstance(s, dict) and (s.get("offline_or_timeout") or s.get("status") == 0)),
-            None,
-        )
-        if offline_step is not None:
-            resp_obj = offline_step.get("resp")
-            err_detail = offline_step.get("error") or (resp_obj.get("error") if isinstance(resp_obj, dict) else None)
-            append_log(
-                user_id,
-                "prana_device_offline",
-                {
-                    "device_id": dev_id,
-                    "device_name": str(device_cfg.get("name") or dev_id),
-                    "button": offline_step.get("button"),
-                    "status": offline_step.get("status"),
-                    "error": err_detail,
-                },
-                level="warn",
-            )
-        append_log(user_id, "prana_command_failed", {"device_id": dev_id, "cur": cur_state, "req": req_params, "patch": patch, "steps": steps}, level="error")
+    _finalize_prana_command(
+        user_id, dev_id, device_cfg, ok, manual, target_on, target_speed,
+        patch, cur_state, req_params, steps,
+    )
     return {"ok": ok, "state": patch, "steps": steps}
 
 
@@ -595,6 +637,79 @@ def _handle_passive_or_auto_on_device(
     return 0, 1
 
 
+def _log_predictive_eval_debug(
+    user_id: str,
+    dev_id: str,
+    cur_on: bool,
+    cur_speed: str,
+    clean_reading: dict[str, Any],
+    pred_res: dict[str, Any],
+) -> None:
+    if not DEBUG_MODE:
+        return
+    append_log(user_id, "cron_sensor_polled", {"device_id": dev_id, **clean_reading}, level="debug")
+    if not (cur_on and clean_reading.get("co2_ppm") is not None):
+        return
+    rule_cfg = pred_res.get("rule") if isinstance(pred_res.get("rule"), dict) else {}
+    append_log(
+        user_id,
+        "predictive_control_eval",
+        {
+            "device_id": dev_id, "reason": pred_res.get("reason"), "co2_ppm": clean_reading.get("co2_ppm"),
+            "fact_level": pred_res.get("fact_level"),
+            "eff_co2": round(pred_res["eff_co2"], 2) if pred_res.get("eff_co2") is not None else None,
+            "eff_level": pred_res.get("eff_level"),
+            "predicted_co2": round(pred_res["predicted_co2"], 2) if pred_res.get("predicted_co2") is not None else None,
+            "slope_ppm_h": round(pred_res["slope_ppm_h"], 2) if pred_res.get("slope_ppm_h") is not None else None,
+            "r2": round(pred_res["r2"], 4) if pred_res.get("r2") is not None else None,
+            "n_points": pred_res.get("n_points"), "cur_speed": cur_speed, "target_speed": pred_res.get("target_speed"),
+            "hold_blocked": pred_res.get("hold_blocked"), "hold_until": pred_res.get("hold_until"),
+            "window_reset_at": pred_res.get("window_reset_at"), "window_minutes": rule_cfg.get("window_minutes"),
+            "look_ahead_minutes": rule_cfg.get("look_ahead_minutes"), "red_ppm": rule_cfg.get("red_ppm"),
+        },
+        level="debug",
+    )
+
+
+def _apply_cron_speed_change(
+    user_id: str,
+    email: str,
+    password: str,
+    dev: dict[str, Any],
+    dev_id: str,
+    cur_speed: str,
+    clean_reading: dict[str, Any],
+    pred_res: dict[str, Any],
+) -> tuple[int, str]:
+    target_speed = pred_res.get("target_speed")
+    if not (target_speed and target_speed != cur_speed and email and password):
+        return 0, cur_speed
+    res = apply_prana_command(user_id, email, password, dev, is_on=True, speed=target_speed)
+    if not res.get("ok"):
+        return 0, cur_speed
+    lh_payload = dict(pred_res.get("lh_payload") or {})
+    reset_ts = lh_payload.get("window_reset_at")
+    if not reset_ts or str(pred_res.get("reason") or "") != "insufficient_points":
+        reset_ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        lh_payload["window_reset_at"] = reset_ts
+    save_lookahead_state(user_id, dev_id, lh_payload)
+    append_log(
+        user_id,
+        "automation_decision_applied",
+        {
+            "device_id": dev_id, "reason": pred_res.get("reason"), "co2_ppm": clean_reading.get("co2_ppm"),
+            "eff_co2": round(pred_res["eff_co2"], 2) if pred_res.get("eff_co2") is not None else None,
+            "predicted_co2": round(pred_res["predicted_co2"], 2) if pred_res.get("predicted_co2") is not None else None,
+            "slope_ppm_h": round(pred_res["slope_ppm_h"], 2) if pred_res.get("slope_ppm_h") is not None else None,
+            "r2": round(pred_res["r2"], 4) if pred_res.get("r2") is not None else None,
+            "co2_level": pred_res.get("eff_level") or clean_reading.get("co2_level"),
+            "from_speed": cur_speed, "to_speed": target_speed,
+            "window_reset_at": reset_ts, "hold_until": pred_res.get("hold_until"),
+        },
+    )
+    return 1, str(target_speed)
+
+
 def _process_cron_device(
     user_id: str,
     email: str,
@@ -651,7 +766,6 @@ def _process_cron_device(
         )
         return 1, ch, 0, sk_p
 
-    applied_speed = cur_speed
     pred_res = _evaluate_predictive_control(
         user_id=user_id, dev_id=dev_id, dev_name=dev_name,
         cur_co2=reading.get("co2_ppm"), prev_sensor_level=prev_sensor.get("co2_level"),
@@ -664,29 +778,7 @@ def _process_cron_device(
         "humidity": reading.get("humidity"),
     }
     save_sensor_state(user_id, dev_id, clean_reading, prev_sensor=prev_sensor)
-
-    rule_cfg = pred_res.get("rule") if isinstance(pred_res.get("rule"), dict) else {}
-    if DEBUG_MODE:
-        append_log(user_id, "cron_sensor_polled", {"device_id": dev_id, **clean_reading}, level="debug")
-        if cur_on and clean_reading.get("co2_ppm") is not None:
-            append_log(
-                user_id,
-                "predictive_control_eval",
-                {
-                    "device_id": dev_id, "reason": pred_res.get("reason"), "co2_ppm": clean_reading.get("co2_ppm"),
-                    "fact_level": pred_res.get("fact_level"),
-                    "eff_co2": round(pred_res["eff_co2"], 2) if pred_res.get("eff_co2") is not None else None,
-                    "eff_level": pred_res.get("eff_level"),
-                    "predicted_co2": round(pred_res["predicted_co2"], 2) if pred_res.get("predicted_co2") is not None else None,
-                    "slope_ppm_h": round(pred_res["slope_ppm_h"], 2) if pred_res.get("slope_ppm_h") is not None else None,
-                    "r2": round(pred_res["r2"], 4) if pred_res.get("r2") is not None else None,
-                    "n_points": pred_res.get("n_points"), "cur_speed": cur_speed, "target_speed": pred_res.get("target_speed"),
-                    "hold_blocked": pred_res.get("hold_blocked"), "hold_until": pred_res.get("hold_until"),
-                    "window_reset_at": pred_res.get("window_reset_at"), "window_minutes": rule_cfg.get("window_minutes"),
-                    "look_ahead_minutes": rule_cfg.get("look_ahead_minutes"), "red_ppm": rule_cfg.get("red_ppm"),
-                },
-                level="debug",
-            )
+    _log_predictive_eval_debug(user_id, dev_id, cur_on, cur_speed, clean_reading, pred_res)
 
     if pred_res.get("hold_blocked"):
         append_log(
@@ -700,40 +792,15 @@ def _process_cron_device(
             },
         )
 
-    changed_delta = 0
-    target_speed = pred_res.get("target_speed")
-    if target_speed and target_speed != cur_speed and email and password:
-        res = apply_prana_command(user_id, email, password, dev, is_on=True, speed=target_speed)
-        if res.get("ok"):
-            changed_delta = 1
-            applied_speed = target_speed
-            lh_payload = dict(pred_res.get("lh_payload") or {})
-            reset_ts = lh_payload.get("window_reset_at")
-            if not reset_ts or str(pred_res.get("reason") or "") != "insufficient_points":
-                reset_ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                lh_payload["window_reset_at"] = reset_ts
-            save_lookahead_state(user_id, dev_id, lh_payload)
-            append_log(
-                user_id,
-                "automation_decision_applied",
-                {
-                    "device_id": dev_id, "reason": pred_res.get("reason"), "co2_ppm": clean_reading.get("co2_ppm"),
-                    "eff_co2": round(pred_res["eff_co2"], 2) if pred_res.get("eff_co2") is not None else None,
-                    "predicted_co2": round(pred_res["predicted_co2"], 2) if pred_res.get("predicted_co2") is not None else None,
-                    "slope_ppm_h": round(pred_res["slope_ppm_h"], 2) if pred_res.get("slope_ppm_h") is not None else None,
-                    "r2": round(pred_res["r2"], 4) if pred_res.get("r2") is not None else None,
-                    "co2_level": pred_res.get("eff_level") or clean_reading.get("co2_level"),
-                    "from_speed": cur_speed, "to_speed": target_speed,
-                    "window_reset_at": reset_ts, "hold_until": pred_res.get("hold_until"),
-                },
-            )
-
+    changed_delta, applied_speed = _apply_cron_speed_change(
+        user_id, email, password, dev, dev_id, cur_speed, clean_reading, pred_res
+    )
     append_analytics_row(user_id, {
         "device_id": dev_id, "device_name": dev_name,
         "co2_ppm": clean_reading.get("co2_ppm") if clean_reading.get("co2_ppm") is not None else "",
         "temperature_c": clean_reading.get("temperature") if clean_reading.get("temperature") is not None else "",
         "humidity_pct": clean_reading.get("humidity") if clean_reading.get("humidity") is not None else "",
-        "target_speed": target_speed or "", "applied_speed": applied_speed, "is_on": cur_on,
+        "target_speed": pred_res.get("target_speed") or "", "applied_speed": applied_speed, "is_on": cur_on,
         "mini_heater": bool(state.get("mini_heater", False)), "defrost": bool(state.get("defrost", False)), "status": "ok",
     })
     return 1, changed_delta, 0, 0
@@ -769,4 +836,4 @@ def run_cron_automation() -> dict[str, Any]:
         "skipped_window": skipped_window,
         "skipped_points": skipped_points,
     }
-# BUILD_END: bld-20261214T1005Z-f4b2d901 | src/automation.py | log prana_device_offline warn event on HTTP 0/timeout
+# BUILD_END: bld-20261214T1115Z-c8d9e104 | src/automation.py | decompose apply_prana_command and _process_cron_device

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T1045Z-e4a7c201 | tests/test_smoke.py
+# FILE_BUILD: bld-20261214T1115Z-c8d9e104 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -25,6 +25,7 @@ import automation  # noqa: E402
 import config  # noqa: E402
 import index  # noqa: E402
 import sensors  # noqa: E402
+import settings_ui  # noqa: E402
 import storage  # noqa: E402
 import yandex_oauth  # noqa: E402
 import yandex_ui_api  # noqa: E402
@@ -713,7 +714,7 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
             {"ts": t0 + timedelta(hours=2), "co2_ppm": 1120.0, "is_on": True, "applied_speed": "high"},
             {"ts": t0 + timedelta(hours=3), "co2_ppm": 980.0, "is_on": False, "applied_speed": "high"},
         ]
-        svg_html, stats = yandex_oauth._render_co2_history_svg(
+        svg_html, stats = settings_ui._render_co2_history_svg(
             pts,
             t0 - timedelta(minutes=30),
             t0 + timedelta(hours=4),
@@ -1225,6 +1226,19 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
             # Second read must hit in-memory 300s cache
             self.assertEqual(calls["n"], 1)
 
+    def test_sanitize_for_log_masks_secrets(self) -> None:
+        raw = {
+            "password": "my-secret-password",
+            "nested": {"tuya_secret": "abc123", "token": "jwt-xyz", "ok_field": 42},
+            "items": [{"authorization": "Bearer 12345"}],
+        }
+        cleaned = storage.sanitize_for_log(raw)
+        self.assertEqual(cleaned["password"], "***")
+        self.assertEqual(cleaned["nested"]["tuya_secret"], "***")
+        self.assertEqual(cleaned["nested"]["token"], "***")
+        self.assertEqual(cleaned["nested"]["ok_field"], 42)
+        self.assertEqual(cleaned["items"][0]["authorization"], "***")
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261214T1045Z-e4a7c201 | tests/test_smoke.py | update YDB schema tests for prana_* and add base_secrets cache test
+# BUILD_END: bld-20261214T1115Z-c8d9e104 | tests/test_smoke.py | add sanitize_for_log secret masking test

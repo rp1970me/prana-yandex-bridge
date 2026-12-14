@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T1045Z-e4a7c201 | src/settings_ui.py
+# FILE_BUILD: bld-20261214T1115Z-c8d9e104 | src/settings_ui.py
 import html
 import json
 import math
@@ -257,6 +257,23 @@ def _render_no_devices_notice() -> str:
     )
 
 
+def _format_override_badge(win_info: dict[str, Any], user_tz: Any) -> str:
+    ov_mode = str(win_info.get("override_mode") or "")
+    ov_until_iso = win_info.get("override_until")
+    if not (win_info.get("override_active") and ov_until_iso):
+        return ""
+    try:
+        ov_local = datetime.fromisoformat(str(ov_until_iso).replace("Z", "+00:00")).astimezone(user_tz)
+        ov_hhmm = ov_local.strftime("%H:%M")
+    except Exception:
+        ov_hhmm = str(ov_until_iso)
+    if ov_mode == "force_in":
+        return f' <span class="badge on">Досрочный старт до {html.escape(ov_hhmm)}</span>'
+    if ov_mode == "force_out":
+        return f' <span class="badge vac">Досрочный стоп до {html.escape(ov_hhmm)}</span>'
+    return ""
+
+
 def _render_control_tab(
     devices: list[dict[str, Any]],
     rules_by_id: dict[str, dict[str, Any]],
@@ -291,19 +308,7 @@ def _render_control_tab(
     win_info = resolve_effective_window(now_local, win_start, win_end, lh_state, now_utc=now_utc)
     eff_in_window = bool(win_info.get("in_window"))
     has_window = bool(win_info.get("has_window"))
-    ov_mode = str(win_info.get("override_mode") or "")
-    ov_until_iso = win_info.get("override_until")
-    ov_badge = ""
-    if win_info.get("override_active") and ov_until_iso:
-        try:
-            ov_local = datetime.fromisoformat(str(ov_until_iso).replace("Z", "+00:00")).astimezone(user_tz)
-            ov_hhmm = ov_local.strftime("%H:%M")
-        except Exception:
-            ov_hhmm = str(ov_until_iso)
-        if ov_mode == "force_in":
-            ov_badge = f' <span class="badge on">Досрочный старт до {html.escape(ov_hhmm)}</span>'
-        elif ov_mode == "force_out":
-            ov_badge = f' <span class="badge vac">Досрочный стоп до {html.escape(ov_hhmm)}</span>'
+    ov_badge = _format_override_badge(win_info, user_tz)
 
     on_badge = '<span class="badge on">ВКЛ</span>' if is_on else '<span class="badge">ВЫКЛ</span>'
     auto_badge = '<span class="badge on">Авто CO₂: ВКЛ</span>' if auto_co2 else '<span class="badge vac">Пауза</span>'
@@ -941,4 +946,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261214T1045Z-e4a7c201 | src/settings_ui.py | update params table labels to prana_*
+# BUILD_END: bld-20261214T1115Z-c8d9e104 | src/settings_ui.py | extract _format_override_badge from _render_control_tab

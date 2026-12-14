@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T1045Z-e4a7c201 | src/storage.py
+# FILE_BUILD: bld-20261214T1115Z-c8d9e104 | src/storage.py
 import json
 import math
 import threading
@@ -40,6 +40,35 @@ from config import (
     resolve_timezone,
     YDB_ENDPOINT,
 )
+
+_SENSITIVE_KEYS = {
+    "authorization",
+    "access_token",
+    "refresh_token",
+    "token",
+    "password",
+    "secret",
+    "client_secret",
+    "tuya_secret",
+    "token_secret_key",
+    "oauth_password_hash",
+}
+
+
+def sanitize_for_log(obj: Any) -> Any:
+    if isinstance(obj, dict):
+        out: dict[str, Any] = {}
+        for k, v in obj.items():
+            ks = str(k)
+            if ks.lower() in _SENSITIVE_KEYS:
+                out[ks] = "***"
+            else:
+                out[ks] = sanitize_for_log(v)
+        return out
+    if isinstance(obj, list):
+        return [sanitize_for_log(x) for x in obj]
+    return obj
+
 
 TRIGGER_START_EVENTS = {
     "cron_branch_entered",
@@ -340,8 +369,8 @@ def _to_utc_iso(val: Any = None) -> str:
         except Exception:
             try:
                 return _to_utc_iso(float(s))
-            except Exception:
-                pass
+            except (ValueError, TypeError, OverflowError):
+                return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -1502,6 +1531,7 @@ def append_analytics_row(user_id: str, row: dict[str, Any]) -> None:
 
 def append_log(user_id: str, event_type: str, details: dict[str, Any] | None = None, level: str = "info") -> None:
     ev = str(event_type or "").strip()
+    safe_details = sanitize_for_log(details or {})
     lvl = str(level or "info").lower()
     raw_uid = str(user_id or "").strip()
     now_dt = _now_dt(raw_uid)
@@ -1515,7 +1545,7 @@ def append_log(user_id: str, event_type: str, details: dict[str, Any] | None = N
             "ts": _now_iso(),
             "level": "debug",
             "event": ev,
-            "details": details or {},
+            "details": safe_details,
         }
         line = json.dumps(entry, ensure_ascii=False) + "\n"
         try:
@@ -1546,7 +1576,7 @@ def append_log(user_id: str, event_type: str, details: dict[str, Any] | None = N
             "ts": _now_iso(raw_uid),
             "level": lvl,
             "event": ev,
-            "details": details or {},
+            "details": safe_details,
         }
         print(json.dumps(entry, ensure_ascii=False), flush=True)
         return
@@ -1558,7 +1588,7 @@ def append_log(user_id: str, event_type: str, details: dict[str, Any] | None = N
         "level": lvl,
         "user_id": raw_uid,
         "event": ev,
-        "details": details or {},
+        "details": safe_details,
     }
     line = json.dumps(entry, ensure_ascii=False) + "\n"
     try:
@@ -1928,4 +1958,4 @@ def is_prana_rule_matching_profile(
             except (TypeError, ValueError):
                 return False
     return True
-# BUILD_END: bld-20261214T1045Z-e4a7c201 | src/storage.py | migrate tables to prana_* and store secrets/credentials in base_secrets
+# BUILD_END: bld-20261214T1115Z-c8d9e104 | src/storage.py | add sanitize_for_log masking in append_log and remove silent pass

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T1045Z-e4a7c201 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261214T1115Z-c8d9e104 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -18,7 +18,6 @@ from config import PRANA_EMAIL, PRANA_PASSWORD, SECRET_KEY
 from sensors import fetch_prana_devices, list_tuya_co2_sensors
 from settings_ui import (
     _html_page,
-    _render_co2_history_svg,
     _render_control_tab,
     _render_device_params_tables,
     _render_history_tab,
@@ -804,6 +803,49 @@ def _render_active_settings_tab(
 </form>"""
 
 
+def _bootstrap_login_devices(
+    user_id: str,
+    cfg: dict[str, Any],
+    login_devices: list[dict[str, Any]],
+    cookie_email: str,
+    cookie_pass: str,
+) -> dict[str, Any]:
+    if cfg.get("devices") or not login_devices:
+        return cfg
+    cfg["devices"] = [
+        {
+            "id": d["id"],
+            "name": d["name"],
+            "co2_source": "none",
+            "sensor_id": "",
+            "auto_co2": True,
+            "vacation_mode": False,
+            "state": {"is_on": False, "speed": "low", "mini_heater": False, "defrost": False},
+            "last_sensor": {"co2_ppm": None, "co2_level": None, "temperature": None, "humidity": None},
+        }
+        for d in login_devices
+    ]
+    cfg["email"] = cookie_email
+    cfg["password"] = cookie_pass
+    save_device_configs_async(user_id, cfg)
+    return cfg
+
+
+def _render_settings_tabs_bar(active_tab: str, dev_suffix: str) -> str:
+    tabs = (
+        ("control", "Управление", dev_suffix),
+        ("params", "Параметры", dev_suffix),
+        ("profiles", "Профили", dev_suffix),
+        ("history", "История", dev_suffix),
+        ("settings", "Настройки", ""),
+    )
+    links = [
+        f'<a class="tab {"active" if active_tab == tid else ""}" href="/settings?tab={tid}{sfx}">{lbl}</a>'
+        for tid, lbl, sfx in tabs
+    ]
+    return '<div class="tabs">' + "".join(links) + "</div>"
+
+
 def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
     q_params = _query_params(event)
     asset_res = _serve_pwa_asset(q_params)
@@ -811,9 +853,8 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
         return asset_res
 
     method = str(event.get("httpMethod") or "GET").upper()
-    cookies = _cookies(event)
     form = _parse_form_or_json(event) if method == "POST" else {}
-    auth_cookie, extra_headers, login_devices, auth_res = _authenticate_settings_request(method, form, cookies)
+    auth_cookie, extra_headers, login_devices, auth_res = _authenticate_settings_request(method, form, _cookies(event))
     if auth_res is not None or not auth_cookie:
         return auth_res or _html_page("Вход в настройки Prana", "")
 
@@ -823,32 +864,15 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
     if cookie_email and cookie_pass:
         save_user_credentials(user_id, cookie_email, cookie_pass, wait_timeout=1.5)
 
-    cfg = load_device_configs(user_id, wait_timeout=2.5)
-    if not cfg.get("devices") and login_devices:
-        cfg["devices"] = [
-            {
-                "id": d["id"],
-                "name": d["name"],
-                "co2_source": "none",
-                "sensor_id": "",
-                "auto_co2": True,
-                "vacation_mode": False,
-                "state": {"is_on": False, "speed": "low", "mini_heater": False, "defrost": False},
-                "last_sensor": {"co2_ppm": None, "co2_level": None, "temperature": None, "humidity": None},
-            }
-            for d in login_devices
-        ]
-        cfg["email"] = cookie_email
-        cfg["password"] = cookie_pass
-        save_device_configs_async(user_id, cfg)
-
+    cfg = _bootstrap_login_devices(
+        user_id, load_device_configs(user_id, wait_timeout=2.5), login_devices, cookie_email, cookie_pass
+    )
     post_action = str(form.get("action") or "").strip() if method == "POST" else ""
     req_dev_id = str(q_params.get("device_id") or form.get("device_id") or "").strip()
     eff_email = str(cfg.get("email") or cookie_email or PRANA_EMAIL).strip()
     eff_pass = str(cfg.get("password") or cookie_pass or PRANA_PASSWORD)
 
-    notice = ""
-    post_tab = ""
+    notice, post_tab = "", ""
     if method == "POST":
         cfg, post_tab, notice = _dispatch_settings_post(
             user_id, post_action, req_dev_id, form, cfg, cookie_email, cookie_pass, eff_email, eff_pass
@@ -856,30 +880,18 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 
     raw_tab = post_tab or str(q_params.get("tab") or "").strip().lower()
     active_tab = raw_tab if raw_tab in ("control", "params", "profiles", "history", "settings") else "settings"
-    active_tz_name = get_user_tz_name(user_id)
     active_tz_raw = get_user_tz(user_id)
     active_tz = active_tz_raw if isinstance(active_tz_raw, ZoneInfo) else ZoneInfo("UTC")
-    now_local = datetime.now(active_tz_raw)
-    local_time_str = now_local.strftime("%Y-%m-%d %H:%M:%S %Z (UTC%z)")
-    devices_list = cfg.get("devices", [])
+    local_time_str = datetime.now(active_tz_raw).strftime("%Y-%m-%d %H:%M:%S %Z (UTC%z)")
     dev_suffix = f"&device_id={urllib.parse.quote(req_dev_id)}" if req_dev_id else ""
 
-    tabs_html = (
-        '<div class="tabs">'
-        f'<a class="tab {"active" if active_tab == "control" else ""}" href="/settings?tab=control{dev_suffix}">Управление</a>'
-        f'<a class="tab {"active" if active_tab == "params" else ""}" href="/settings?tab=params{dev_suffix}">Параметры</a>'
-        f'<a class="tab {"active" if active_tab == "profiles" else ""}" href="/settings?tab=profiles{dev_suffix}">Профили</a>'
-        f'<a class="tab {"active" if active_tab == "history" else ""}" href="/settings?tab=history{dev_suffix}">История</a>'
-        f'<a class="tab {"active" if active_tab == "settings" else ""}" href="/settings">Настройки</a>'
-        '</div>'
-    )
     main_html = _render_active_settings_tab(
-        active_tab, user_id, devices_list, req_dev_id, q_params, active_tz_name, active_tz, local_time_str
+        active_tab, user_id, cfg.get("devices", []), req_dev_id, q_params, get_user_tz_name(user_id), active_tz, local_time_str
     )
     body = f"""<h1>Настройки устройств Prana</h1>
 <p class="meta">Пользователь: <code>{html.escape(user_id)}</code></p>
 <p class="meta">Локальное время: <code>{html.escape(local_time_str)}</code></p>
-{tabs_html}
+{_render_settings_tabs_bar(active_tab, dev_suffix)}
 {notice}
 {main_html}
 <form method="post" action="/settings">
@@ -887,4 +899,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки устройств Prana", body, extra_headers)
-# BUILD_END: bld-20261214T1045Z-e4a7c201 | src/yandex_oauth.py | read token_secret_key from base_secrets via get_secret
+# BUILD_END: bld-20261214T1115Z-c8d9e104 | src/yandex_oauth.py | decompose handle_settings and drop unused import
