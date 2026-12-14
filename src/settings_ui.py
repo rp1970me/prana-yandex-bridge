@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T1005Z-f4b2d901 | src/settings_ui.py
+# FILE_BUILD: bld-20261214T1045Z-e4a7c201 | src/settings_ui.py
 import html
 import json
 import math
@@ -528,7 +528,7 @@ def _render_device_params_tables(
     temp_hum = f"{_fmt_num(ls.get('temperature'), ' °C', digits=1)} / {_fmt_num(ls.get('humidity'), '%', digits=0)}"
 
     rows: list[tuple[str, str, str, bool]] = [
-        ("Профиль устройства (device_states)", "", "", True),
+        ("Профиль устройства (prana_device_states)", "", "", True),
         ("co2_source / sensor_id", f"{dev.get('co2_source') or 'none'} / {dev.get('sensor_id') or '—'}", "Источник CO₂ и ID внешнего датчика", False),
         ("auto_co2", _fmt_bool(dev.get("auto_co2", True)), "Включено ли автоматическое регулирование скорости по CO₂", False),
         ("vacation_mode", _fmt_bool(dev.get("vacation_mode", False)), "Режим «Отпуск» (блокировка автоматики)", False),
@@ -536,7 +536,7 @@ def _render_device_params_tables(
         ("mini_heater", _fmt_bool(st.get("mini_heater", False)), "Состояние мини-догрева", False),
         ("co2_ppm (level)", co2_str, "Последнее измерение CO₂ и уровень", False),
         ("temperature / humidity", temp_hum, "Последние показания температуры и влажности", False),
-        ("Пороги и скорости (co2_regulation_rules)", "", "", True),
+        ("Пороги и скорости (prana_co2_regulation_rules)", "", "", True),
         ("profile_id", str(rule.get("profile_id") or "—"), "Идентификатор привязанного профиля комнаты", False),
         ("yellow_ppm / red_ppm", f"{_fmt_num(rule.get('yellow_ppm', 700), digits=0)} / {_fmt_num(rule.get('red_ppm', 1100), digits=0)} ppm", "Пороги перехода в жёлтую и красную зоны", False),
         ("hysteresis_ppm", _fmt_num(rule.get("hysteresis_ppm", 50), " ppm", digits=0), "Гистерезис при снижении CO₂", False),
@@ -544,12 +544,12 @@ def _render_device_params_tables(
         ("window_start / window_end", win_str, "Разрешённое окно работы (пустые поля = 24/7)", False),
         ("Предиктивное управление (OLS)", "", "", True),
         ("predictive_enabled", _fmt_bool(rule.get("predictive_enabled", True)), "Упреждающее повышение скорости по тренду dCO₂/dt", False),
-        ("window_minutes", _fmt_num(rule.get("window_minutes", 45), " мин", digits=0), "Окно истории из telemetry_points для расчёта тренда", False),
+        ("window_minutes", _fmt_num(rule.get("window_minutes", 45), " мин", digits=0), "Окно истории из prana_telemetry_points для расчёта тренда", False),
         ("look_ahead_minutes", _fmt_num(rule.get("look_ahead_minutes", 30), " мин", digits=0), "Горизонт прогноза CO₂ вперёд", False),
         ("min_r2 / min_slope_ppm_h", f"{_fmt_num(rule.get('min_r2', 0.65), digits=2)} / {_fmt_num(rule.get('min_slope_ppm_h', 60), ' ppm/ч', digits=0)}", "Мин. достоверность R² и мин. наклон тренда", False),
         ("min_hold_minutes", _fmt_num(rule.get("min_hold_minutes", 30), " мин", digits=0), "Минимальное удержание повышенной скорости (и запас закрытия окна)", False),
         ("min_points / ignore_neg", f"{_fmt_num(rule.get('min_points', 6), digits=0)} / {_fmt_bool(rule.get('ignore_negative_slope', True))}", "Мин. точек в окне и игнорирование падения CO₂", False),
-        ("Состояние предиктора (co2_lookahead_state)", "", "", True),
+        ("Состояние предиктора (prana_co2_lookahead_state)", "", "", True),
         ("hold_until", _fmt_local_ts(lh.get("hold_until"), active_tz), "Время окончания активного удержания (hold)", False),
         ("last_slope_ppm_h", _fmt_num(lh.get("last_slope_ppm_h"), " ppm/ч", signed=True, digits=1), "Последняя оценённая скорость изменения CO₂", False),
         ("last_predicted_co2", _fmt_num(lh.get("last_predicted_co2"), " ppm", digits=0), "Последний прогноз CO₂ на горизонте", False),
@@ -941,4 +941,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261214T1005Z-f4b2d901 | src/settings_ui.py | show local telemetry timestamp (DD.MM HH:MM) in control tab status card
+# BUILD_END: bld-20261214T1045Z-e4a7c201 | src/settings_ui.py | update params table labels to prana_*

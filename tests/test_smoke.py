@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T1005Z-f4b2d901 | tests/test_smoke.py
+# FILE_BUILD: bld-20261214T1045Z-e4a7c201 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -162,7 +162,7 @@ class SmokeTypesAndStorageTest(unittest.TestCase):
             }
             schema_cols[tname] = cols
 
-        self.assertGreaterEqual(len(schema_cols), 6)
+        self.assertGreaterEqual(len(schema_cols), 5)
 
         storage_txt = (SRC_DIR / "storage.py").read_text(encoding="utf-8")
         tree = ast.parse(storage_txt)
@@ -745,7 +745,7 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
             self.assertTrue(res["ok"])
             self.assertEqual(len(exec_calls), 1)
             q_txt, q_params = exec_calls[0]
-            self.assertIn("UPDATE device_states", q_txt)
+            self.assertIn("UPDATE prana_device_states", q_txt)
             self.assertEqual(q_params["$speed"], "high")
             self.assertEqual(q_params["$is_on"], True)
             self.assertIsNotNone(q_params["$last_command_at"])
@@ -970,6 +970,7 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
         self.assertIn('model settings.txt', sync_txt)
 
         warns = []
+        storage._USER_TZ_CACHE.clear()
         with patch.object(storage, "_ydb_exec", side_effect=RuntimeError("ydb down")), \
              patch.object(storage, "append_log", side_effect=lambda u, ev, d=None, level="info": warns.append((ev, level))):
             self.assertEqual(storage.load_user_timezone("u-err"), config.TZ_NAME)
@@ -1174,6 +1175,56 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
         self.assertEqual(res_ctrl["statusCode"], 200)
         self.assertIn("Телеметрия: <code>14.12 09:45</code>", res_ctrl["body"])
 
+
+    def test_base_secrets_cache_and_prana_migration_schema(self) -> None:
+        schema_txt = (ROOT_DIR / "db" / "schema.yql").read_text(encoding="utf-8")
+        for tbl in (
+            "base_secrets",
+            "prana_device_states",
+            "prana_telemetry_points",
+            "prana_co2_regulation_rules",
+            "prana_co2_lookahead_state",
+            "prana_room_profiles",
+        ):
+            self.assertIn(f"CREATE TABLE {tbl}", schema_txt)
+        self.assertNotIn("user_credentials", schema_txt)
+        self.assertNotIn("device_states_backup", schema_txt)
+
+        sync_txt = (ROOT_DIR / ".github" / "workflows" / "sync-notebook-snapshot.yml").read_text(encoding="utf-8")
+        self.assertIn("prana_release_snapshot.md", sync_txt)
+        self.assertIn("prana-release-snapshot", sync_txt)
+
+        dump_txt = (ROOT_DIR / "dump-state.ps1").read_text(encoding="utf-8")
+        self.assertIn("FROM prana_device_states", dump_txt)
+        self.assertIn("FROM prana_telemetry_points", dump_txt)
+        self.assertIn("ydb_prana_telemetry_points_", dump_txt)
+
+        # Verify base_secrets caching and get_secret in sensors/oauth
+        storage._SECRETS_CACHE.clear()
+        storage._SECRETS_INIT_DONE = False
+        storage._SECRETS_CACHE_TS = 0.0
+        fake_rows = [
+            {"scope": "tuya", "secret_key": "client_id", "secret_value": "cid-ydb"},
+            {"scope": "tuya", "secret_key": "client_secret", "secret_value": "sec-ydb"},
+            {"scope": "tuya", "secret_key": "api_base", "secret_value": "https://openapi.tuyaeu.com"},
+            {"scope": "prana", "secret_key": "api_base", "secret_value": "https://iot.sensesaytech.com"},
+            {"scope": "prana", "secret_key": "token_secret_key", "secret_value": "ydb-token-key"},
+            {"scope": "prana", "secret_key": "tz_name", "secret_value": "Europe/Podgorica"},
+        ]
+        calls = {"n": 0}
+
+        def fake_exec(q, params=None, wait_timeout=1.5, read_only=False):
+            calls["n"] += 1
+            return [type("R", (), {"rows": fake_rows})()]
+
+        with patch.object(storage, "_ydb_exec", side_effect=fake_exec), patch.object(storage, "append_log"):
+            self.assertEqual(storage.get_secret("tuya", "client_id"), "cid-ydb")
+            self.assertEqual(storage.get_secret("prana", "token_secret_key"), "ydb-token-key")
+            self.assertEqual(sensors._tuya_creds(), ("https://openapi.tuyaeu.com", "cid-ydb", "sec-ydb"))
+            self.assertEqual(yandex_oauth._token_key(), b"ydb-token-key")
+            # Second read must hit in-memory 300s cache
+            self.assertEqual(calls["n"], 1)
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261214T1005Z-f4b2d901 | tests/test_smoke.py | add offline diagnostic and control telemetry timestamp smoke test
+# BUILD_END: bld-20261214T1045Z-e4a7c201 | tests/test_smoke.py | update YDB schema tests for prana_* and add base_secrets cache test

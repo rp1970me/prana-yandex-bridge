@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261210T1250Z-5b9d3e21 | dump-state.ps1
+# FILE_BUILD: bld-20261214T1045Z-e4a7c201 | dump-state.ps1
 [CmdletBinding()]
 param(
     [string]$Day = (Get-Date).ToString("yyyy-MM-dd"),
@@ -62,7 +62,7 @@ else {
     }
 }
 
-# 2. Снапшот данных из YDB (device_states, co2_regulation_rules, co2_lookahead_state и telemetry_points за текущие сутки)
+# 2. Снапшот данных из YDB (prana_device_states, prana_co2_regulation_rules, prana_co2_lookahead_state и prana_telemetry_points за текущие сутки)
 $env:YDB_TOKEN = (& yc iam create-token).Trim()
 if ($LASTEXITCODE -ne 0 -or -not $env:YDB_TOKEN) {
     throw "Failed to create YDB IAM token via yc iam create-token."
@@ -106,18 +106,18 @@ function Export-YdbQuery {
 }
 
 $deviceStateLines = Export-YdbQuery `
-    -Query "SELECT * FROM device_states ORDER BY user_id, device_id;" `
-    -OutFile (Join-Path $OutDir "ydb_device_states_${Day}.txt")
+    -Query "SELECT * FROM prana_device_states ORDER BY user_id, device_id;" `
+    -OutFile (Join-Path $OutDir "ydb_prana_device_states_${Day}.txt")
 
 Export-YdbQuery `
-    -Query "SELECT * FROM co2_regulation_rules ORDER BY user_id, device_id;" `
-    -OutFile (Join-Path $OutDir "ydb_co2_regulation_rules_${Day}.txt") | Out-Null
+    -Query "SELECT * FROM prana_co2_regulation_rules ORDER BY user_id, device_id;" `
+    -OutFile (Join-Path $OutDir "ydb_prana_co2_regulation_rules_${Day}.txt") | Out-Null
 
 Export-YdbQuery `
-    -Query "SELECT * FROM co2_lookahead_state ORDER BY user_id, device_id;" `
-    -OutFile (Join-Path $OutDir "ydb_co2_lookahead_${Day}.txt") | Out-Null
+    -Query "SELECT * FROM prana_co2_lookahead_state ORDER BY user_id, device_id;" `
+    -OutFile (Join-Path $OutDir "ydb_prana_co2_lookahead_${Day}.txt") | Out-Null
 
-# Определяем (user_id, device_id) из device_states для быстрого запроса telemetry_points по PRIMARY KEY
+# Определяем (user_id, device_id) из prana_device_states для быстрого запроса prana_telemetry_points по PRIMARY KEY
 $pkTargets = [System.Collections.Generic.List[hashtable]]::new()
 foreach ($line in $deviceStateLines) {
     try {
@@ -136,8 +136,8 @@ foreach ($line in $deviceStateLines) {
     }
 }
 
-# Выгрузка telemetry_points двумя 12-часовыми окнами (обход лимита 1000 строк ydb CLI)
-$telemetryFile = Join-Path $OutDir "ydb_telemetry_points_${Day}.txt"
+# Выгрузка prana_telemetry_points двумя 12-часовыми окнами (обход лимита 1000 строк ydb CLI)
+$telemetryFile = Join-Path $OutDir "ydb_prana_telemetry_points_${Day}.txt"
 $telemetryLines = [System.Collections.Generic.List[string]]::new()
 $windows = @(
     @{ Start = $startLocal.ToUniversalTime(); End = $midLocal.ToUniversalTime() },
@@ -159,7 +159,7 @@ if ($pkTargets.Count -gt 0) {
                 continue
             }
             $hasNonFutureWindow = $true
-            $q = "SELECT * FROM telemetry_points WHERE user_id = '$safeUid' AND device_id = '$safeDid' AND ts >= Timestamp('$winStartStr') AND ts < Timestamp('$winEndStr') ORDER BY ts;"
+            $q = "SELECT * FROM prana_telemetry_points WHERE user_id = '$safeUid' AND device_id = '$safeDid' AND ts >= Timestamp('$winStartStr') AND ts < Timestamp('$winEndStr') ORDER BY ts;"
             $part = Invoke-YdbQueryLines -Query $q -Label "$telemetryFile ($($tgt.DeviceId) $winStartStr..$winEndStr)"
             if ($null -eq $part) { continue }
             $telemetryAnySuccess = $true
@@ -187,7 +187,7 @@ else {
             continue
         }
         $hasNonFutureWindow = $true
-        $q = "SELECT * FROM telemetry_points WHERE ts >= Timestamp('$winStartStr') AND ts < Timestamp('$winEndStr')$fallbackFilter ORDER BY device_id, ts;"
+        $q = "SELECT * FROM prana_telemetry_points WHERE ts >= Timestamp('$winStartStr') AND ts < Timestamp('$winEndStr')$fallbackFilter ORDER BY device_id, ts;"
         $part = Invoke-YdbQueryLines -Query $q -Label "$telemetryFile ($winStartStr..$winEndStr)"
         if ($null -eq $part) { continue }
         $telemetryAnySuccess = $true
@@ -203,8 +203,8 @@ if ($telemetryAnySuccess -or -not $hasNonFutureWindow) {
     Write-Host "Saved YDB: $telemetryFile ($($telemetryLines.Count) rows)" -ForegroundColor Green
 }
 else {
-    Write-Warning "All telemetry_points queries failed; file not written: $telemetryFile"
+    Write-Warning "All prana_telemetry_points queries failed; file not written: $telemetryFile"
 }
 
 Write-Host "Done. Output directory: $OutDir" -ForegroundColor Cyan
-# BUILD_END: bld-20261210T1250Z-5b9d3e21 | dump-state.ps1 | default TzOffsetHours to 1 (CET/Europe/Podgorica)
+# BUILD_END: bld-20261214T1045Z-e4a7c201 | dump-state.ps1 | switch YDB dump queries and output filenames to prana_*

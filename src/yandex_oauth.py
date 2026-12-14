@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T1005Z-f4b2d901 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261214T1045Z-e4a7c201 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -30,6 +30,7 @@ from settings_ui import (
 )
 from storage import (
     append_log,
+    get_secret,
     apply_prana_room_profile,
     compute_next_window_boundary_utc,
     get_user_tz,
@@ -52,12 +53,18 @@ from storage import (
 )
 
 
+def _token_key() -> bytes:
+    key = get_secret("prana", "token_secret_key", SECRET_KEY)
+    return str(key or SECRET_KEY).encode("utf-8")
+
+
 def _keystream(salt: bytes, length: int) -> bytes:
+    key = _token_key()
     out = bytearray()
     counter = 0
     while len(out) < length:
         block = hmac.new(
-            SECRET_KEY.encode("utf-8"),
+            key,
             salt + counter.to_bytes(4, "big"),
             hashlib.sha256,
         ).digest()
@@ -71,7 +78,7 @@ def pack_token(payload: dict[str, Any]) -> str:
     salt = os.urandom(16)
     stream = _keystream(salt, len(raw))
     cipher = bytes(a ^ b for a, b in zip(raw, stream))
-    mac = hmac.new(SECRET_KEY.encode("utf-8"), salt + cipher, hashlib.sha256).digest()[:16]
+    mac = hmac.new(_token_key(), salt + cipher, hashlib.sha256).digest()[:16]
     return base64.urlsafe_b64encode(salt + mac + cipher).decode("ascii")
 
 
@@ -83,7 +90,7 @@ def unpack_token(token: str) -> dict[str, Any] | None:
         if len(blob) < 33:
             return None
         salt, mac, cipher = blob[:16], blob[16:32], blob[32:]
-        expected = hmac.new(SECRET_KEY.encode("utf-8"), salt + cipher, hashlib.sha256).digest()[:16]
+        expected = hmac.new(_token_key(), salt + cipher, hashlib.sha256).digest()[:16]
         if not hmac.compare_digest(mac, expected):
             return None
         raw = bytes(a ^ b for a, b in zip(cipher, _keystream(salt, len(cipher))))
@@ -880,4 +887,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки устройств Prana", body, extra_headers)
-# BUILD_END: bld-20261214T1005Z-f4b2d901 | src/yandex_oauth.py | show offline/timeout diagnostic text in _format_prana_cmd_error
+# BUILD_END: bld-20261214T1045Z-e4a7c201 | src/yandex_oauth.py | read token_secret_key from base_secrets via get_secret

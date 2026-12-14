@@ -1,17 +1,16 @@
-# FILE_BUILD: bld-20261214T0735Z-e85eb122 | generate-ddl.ps1
+# FILE_BUILD: bld-20261214T1045Z-e4a7c201 | generate-ddl.ps1
 [CmdletBinding()]
 param(
     [string]$OutDir = (Join-Path (Get-Location).Path "db"),
     [string]$Endpoint = "grpcs://ydb.serverless.yandexcloud.net:2135",
     [string]$Database = "/ru-central1/b1gkboi7c3gsfri54ep9/etnu729ga3o5ar7gemj5",
     [string[]]$Tables = @(
-        "co2_lookahead_state",
-        "co2_regulation_rules",
-        "device_states",
-        "device_states_backup",
+        "base_secrets",
+        "prana_co2_lookahead_state",
+        "prana_co2_regulation_rules",
+        "prana_device_states",
         "prana_room_profiles",
-        "telemetry_points",
-        "user_credentials"
+        "prana_telemetry_points"
     ),
     [switch]$LiveFromYdb
 )
@@ -60,4 +59,4 @@ $content = ($chunks -join "`n").TrimEnd() + "`n"
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 [System.IO.File]::WriteAllText($schemaPath, $content, $utf8NoBom)
 Write-Host "DDL saved to: $schemaPath" -ForegroundColor Green
-# BUILD_END: bld-20261214T0735Z-e85eb122 | generate-ddl.ps1 | add prana_room_profiles to $Tables
+# BUILD_END: bld-20261214T1045Z-e4a7c201 | generate-ddl.ps1 | update $Tables to prana_* and base_secrets

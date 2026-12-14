@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T0735Z-682fab15 | .github/workflows/sync-notebook-snapshot.yml
+# FILE_BUILD: bld-20261214T1045Z-e4a7c201 | .github/workflows/sync-notebook-snapshot.yml
 name: Sync Notebook Snapshot
 
 on:
@@ -37,7 +37,7 @@ jobs:
           set -euo pipefail
           mkdir -p dist/notebook-snapshot
 
-          python3 - <<'PY' > dist/notebook-snapshot/notebook_release_snapshot.md
+          python3 - <<'PY' > dist/notebook-snapshot/prana_release_snapshot.md
           import datetime
           import os
           import pathlib
@@ -121,12 +121,12 @@ jobs:
               print(f"### `{rel}`\n```{fence}\n{content}\n```\n")
           PY
 
-          ls -lh dist/notebook-snapshot/notebook_release_snapshot.md
+          ls -lh dist/notebook-snapshot/prana_release_snapshot.md
 
       - name: Upload notebook snapshot artifact
         uses: actions/upload-artifact@v4
         with:
-          name: notebook-release-snapshot
-          path: dist/notebook-snapshot/notebook_release_snapshot.md
+          name: prana-release-snapshot
+          path: dist/notebook-snapshot/prana_release_snapshot.md
           if-no-files-found: error
-# BUILD_END: bld-20261214T0735Z-682fab15 | .github/workflows/sync-notebook-snapshot.yml | use strict bld-* regex and skip model settings.txt in snapshot header
+# BUILD_END: bld-20261214T1045Z-e4a7c201 | .github/workflows/sync-notebook-snapshot.yml | rename snapshot artifact to prana_release_snapshot.md

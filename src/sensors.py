@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T1005Z-f4b2d901 | src/sensors.py
+# FILE_BUILD: bld-20261214T1045Z-e4a7c201 | src/sensors.py
 import base64
 import hashlib
 import hmac
@@ -19,13 +19,30 @@ from config import (
     PRANA_API_BASE,
     PRESET_COORDS,
     TEMP_STEP,
-    TUYA_API_BASE,
-    TUYA_CLIENT_ID,
-    TUYA_SECRET,
+    TUYA_API_BASE as _CFG_TUYA_API_BASE,
+    TUYA_CLIENT_ID as _CFG_TUYA_CLIENT_ID,
+    TUYA_SECRET as _CFG_TUYA_SECRET,
 )
+from storage import get_secret
+
+TUYA_API_BASE = _CFG_TUYA_API_BASE
+TUYA_CLIENT_ID = _CFG_TUYA_CLIENT_ID
+TUYA_SECRET = _CFG_TUYA_SECRET
 
 _PRANA_JWT_CACHE: dict[str, dict[str, Any]] = {}
 _TUYA_TOKEN_CACHE: dict[str, Any] = {"token": "", "expires_at": 0.0}
+
+
+def _prana_api_base() -> str:
+    base = get_secret("prana", "api_base", PRANA_API_BASE)
+    return str(base or PRANA_API_BASE).rstrip("/")
+
+
+def _tuya_creds() -> tuple[str, str, str]:
+    api_base = str(get_secret("tuya", "api_base", TUYA_API_BASE) or TUYA_API_BASE).rstrip("/")
+    cid = TUYA_CLIENT_ID if TUYA_CLIENT_ID != _CFG_TUYA_CLIENT_ID else (get_secret("tuya", "client_id", TUYA_CLIENT_ID) or TUYA_CLIENT_ID)
+    sec = TUYA_SECRET if TUYA_SECRET != _CFG_TUYA_SECRET else (get_secret("tuya", "client_secret", TUYA_SECRET) or TUYA_SECRET)
+    return api_base, str(cid), str(sec)
 
 TEMP_KEY_CANDIDATES = (
     "temperature_2",
@@ -93,7 +110,7 @@ def prana_login(email: str, password: str, force_refresh: bool = False) -> str:
         return str(cached["token"])
 
     status, data = _http_json(
-        f"{PRANA_API_BASE}/api/auth/login",
+        f"{_prana_api_base()}/api/auth/login",
         method="POST",
         body={"username": email.strip(), "password": password},
     )
@@ -117,7 +134,7 @@ def prana_request(
     if not jwt:
         return 401, {"error": "prana_login_failed"}
 
-    url = f"{PRANA_API_BASE}{path if path.startswith('/') else '/' + path}"
+    url = f"{_prana_api_base()}{path if path.startswith('/') else '/' + path}"
     auth_headers = {"Authorization": f"Bearer {jwt}", "X-Authorization": f"Bearer {jwt}"}
     status, data = _http_json(url, method=method, headers=auth_headers, body=body)
     if status == 401:
@@ -366,17 +383,18 @@ def parse_prana_full_telemetry(telemetry: dict[str, Any]) -> dict[str, Any]:
 
 
 def _tuya_sign(method: str, path_with_query: str, body_str: str, access_token: str = "") -> dict[str, str]:
+    _, client_id, client_secret = _tuya_creds()
     t = str(int(time.time() * 1000))
     content_hash = hashlib.sha256(body_str.encode("utf-8")).hexdigest()
     string_to_sign = f"{method.upper()}\n{content_hash}\n\n{path_with_query}"
-    sign_str = f"{TUYA_CLIENT_ID}{access_token}{t}{string_to_sign}"
+    sign_str = f"{client_id}{access_token}{t}{string_to_sign}"
     sign = hmac.new(
-        TUYA_SECRET.encode("utf-8"),
+        client_secret.encode("utf-8"),
         sign_str.encode("utf-8"),
         hashlib.sha256,
     ).hexdigest().upper()
     headers = {
-        "client_id": TUYA_CLIENT_ID,
+        "client_id": client_id,
         "sign": sign,
         "t": t,
         "sign_method": "HMAC-SHA256",
@@ -387,7 +405,8 @@ def _tuya_sign(method: str, path_with_query: str, body_str: str, access_token: s
 
 
 def get_tuya_token(force_refresh: bool = False) -> str:
-    if not TUYA_CLIENT_ID or not TUYA_SECRET:
+    api_base, client_id, client_secret = _tuya_creds()
+    if not client_id or not client_secret:
         return ""
     now = time.time()
     if not force_refresh and _TUYA_TOKEN_CACHE.get("token") and now < float(_TUYA_TOKEN_CACHE.get("expires_at", 0)) - 300:
@@ -395,7 +414,7 @@ def get_tuya_token(force_refresh: bool = False) -> str:
 
     path = "/v1.0/token?grant_type=1"
     headers = _tuya_sign("GET", path, "", access_token="")
-    status, data = _http_json(f"{TUYA_API_BASE}{path}", method="GET", headers=headers)
+    status, data = _http_json(f"{api_base}{path}", method="GET", headers=headers)
     if status == 200 and isinstance(data, dict) and data.get("success") and isinstance(data.get("result"), dict):
         res = data["result"]
         token = str(res.get("access_token") or "")
@@ -413,14 +432,16 @@ def tuya_request(path_with_query: str, method: str = "GET", body: dict[str, Any]
         return {}
     body_str = json.dumps(body, ensure_ascii=False) if body is not None else ""
     headers = _tuya_sign(method, path_with_query, body_str, access_token=token)
-    status, data = _http_json(f"{TUYA_API_BASE}{path_with_query}", method=method, headers=headers, body=body)
+    api_base, _, _ = _tuya_creds()
+    status, data = _http_json(f"{api_base}{path_with_query}", method=method, headers=headers, body=body)
     code = data.get("code") if isinstance(data, dict) else None
     if status == 401 or code in (1010, "1010"):
         token = get_tuya_token(force_refresh=True)
         if not token:
             return {}
         headers = _tuya_sign(method, path_with_query, body_str, access_token=token)
-        status, data = _http_json(f"{TUYA_API_BASE}{path_with_query}", method=method, headers=headers, body=body)
+        api_base, _, _ = _tuya_creds()
+    status, data = _http_json(f"{api_base}{path_with_query}", method=method, headers=headers, body=body)
     return data if status == 200 and isinstance(data, dict) else {}
 
 
@@ -449,7 +470,8 @@ def _extract_tuya_properties_list(resp: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def list_tuya_co2_sensors(page_size: int = 10, max_pages: int = 20) -> list[dict[str, str]]:
-    if not TUYA_CLIENT_ID or not TUYA_SECRET:
+    _, client_id, client_secret = _tuya_creds()
+    if not client_id or not client_secret:
         return []
     devices: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
@@ -631,4 +653,4 @@ def poll_sensor_branch(
         "humidity": q_hum,
         "ok": True,
     }
-# BUILD_END: bld-20261214T1005Z-f4b2d901 | src/sensors.py | fast-fail and offline/timeout diagnostics on HTTP 0
+# BUILD_END: bld-20261214T1045Z-e4a7c201 | src/sensors.py | read Tuya and Prana API base/creds from base_secrets via get_secret

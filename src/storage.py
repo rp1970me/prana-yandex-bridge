@@ -1,7 +1,8 @@
-# FILE_BUILD: bld-20261214T0735Z-946c5fb8 | src/storage.py
+# FILE_BUILD: bld-20261214T1045Z-e4a7c201 | src/storage.py
 import json
 import math
 import threading
+import time
 import uuid
 from datetime import datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo
@@ -25,9 +26,14 @@ from config import (
     CO2_YELLOW_PPM,
     DEBUG_MODE,
     LOGS_DIR,
+    PRANA_API_BASE,
     PRANA_EMAIL,
     PRANA_PASSWORD,
+    SECRET_KEY,
     TELEMETRY_TTL_DAYS,
+    TUYA_API_BASE,
+    TUYA_CLIENT_ID,
+    TUYA_SECRET,
     TZ,
     TZ_NAME,
     YDB_DATABASE,
@@ -44,11 +50,15 @@ TRIGGER_START_EVENTS = {
 _YDB_DRIVER = None
 _YDB_POOL = None
 _YDB_LOCK = threading.Lock()
-_CRED_TABLE_READY = False
 _REGULATION_TABLES_READY = False
 _DEVICE_STATES_AUTO_CO2_READY = False
-_CRED_TZ_COL_READY = False
 _USER_TZ_CACHE: dict[str, str] = {}
+
+_SECRETS_LOCK = threading.Lock()
+_SECRETS_CACHE: dict[tuple[str, str], str] = {}
+_SECRETS_CACHE_TS = 0.0
+_SECRETS_INIT_DONE = False
+_SECRETS_TTL_SEC = 300.0
 
 try:
     import ydb
@@ -175,40 +185,139 @@ def _ensure_device_states_auto_co2(wait_timeout: float = 2.0) -> None:
     if _DEVICE_STATES_AUTO_CO2_READY:
         return
     _ydb_scheme_exec(
-        "ALTER TABLE device_states ADD COLUMN auto_co2 Bool;",
+        "ALTER TABLE prana_device_states ADD COLUMN auto_co2 Bool;",
         wait_timeout=wait_timeout,
     )
     _ydb_scheme_exec(
-        "ALTER TABLE device_states ADD COLUMN vacation_mode Bool;",
+        "ALTER TABLE prana_device_states ADD COLUMN vacation_mode Bool;",
         wait_timeout=wait_timeout,
     )
     _DEVICE_STATES_AUTO_CO2_READY = True
 
 
-def _ensure_credentials_table(wait_timeout: float = 2.0) -> None:
-    global _CRED_TABLE_READY, _CRED_TZ_COL_READY
-    if not _CRED_TABLE_READY:
-        ddl = """
-        CREATE TABLE user_credentials (
-            user_id Utf8 NOT NULL,
-            email Utf8,
-            password Utf8,
-            tz_name Utf8,
-            updated_at Timestamp,
-            PRIMARY KEY (user_id)
-        );
+def _seed_defaults_map() -> dict[tuple[str, str], str]:
+    seeds: dict[tuple[str, str], str] = {}
+    if PRANA_API_BASE:
+        seeds[("prana", "api_base")] = PRANA_API_BASE
+    if PRANA_EMAIL:
+        seeds[("prana", "email")] = PRANA_EMAIL
+    if PRANA_PASSWORD:
+        seeds[("prana", "password")] = PRANA_PASSWORD
+    if SECRET_KEY:
+        seeds[("prana", "token_secret_key")] = SECRET_KEY
+    if TZ_NAME:
+        seeds[("prana", "tz_name")] = TZ_NAME
+    if TUYA_API_BASE:
+        seeds[("tuya", "api_base")] = TUYA_API_BASE
+    if TUYA_CLIENT_ID:
+        seeds[("tuya", "client_id")] = TUYA_CLIENT_ID
+    if TUYA_SECRET:
+        seeds[("tuya", "client_secret")] = TUYA_SECRET
+    return seeds
+
+
+def ensure_base_secrets(force_refresh: bool = False, wait_timeout: float = 1.5) -> dict[tuple[str, str], str]:
+    global _SECRETS_CACHE, _SECRETS_CACHE_TS, _SECRETS_INIT_DONE
+    now = time.monotonic()
+    if (
+        not force_refresh
+        and _SECRETS_INIT_DONE
+        and _SECRETS_CACHE
+        and (now - _SECRETS_CACHE_TS) < _SECRETS_TTL_SEC
+    ):
+        return dict(_SECRETS_CACHE)
+
+    with _SECRETS_LOCK:
+        now = time.monotonic()
+        if (
+            not force_refresh
+            and _SECRETS_INIT_DONE
+            and _SECRETS_CACHE
+            and (now - _SECRETS_CACHE_TS) < _SECRETS_TTL_SEC
+        ):
+            return dict(_SECRETS_CACHE)
+
+        loaded: dict[tuple[str, str], str] = {}
+        try:
+            res = _ydb_exec(
+                "SELECT scope, secret_key, secret_value FROM base_secrets;",
+                wait_timeout=wait_timeout,
+                read_only=True,
+            )
+            if res and res[0].rows:
+                for r in res[0].rows:
+                    sc = str(_decode_val(r.get("scope")) or "").strip()
+                    sk = str(_decode_val(r.get("secret_key")) or "").strip()
+                    sv = _decode_val(r.get("secret_value"))
+                    if sc and sk and sv is not None:
+                        loaded[(sc, sk)] = str(sv)
+
+            seeds = _seed_defaults_map()
+            missing = {k: v for k, v in seeds.items() if k not in loaded and v}
+            if missing:
+                now_utc = _to_utc_iso()
+                values_sql = ",\n".join(
+                    f"({_yql_str(sc)}, {_yql_str(sk)}, {_yql_str(sv)}, Timestamp(\"{now_utc}\"))"
+                    for (sc, sk), sv in missing.items()
+                )
+                upsert_q = f"""
+                UPSERT INTO base_secrets (scope, secret_key, secret_value, updated_at)
+                VALUES
+                {values_sql};
+                """
+                _ydb_exec(upsert_q, wait_timeout=wait_timeout)
+                loaded.update(missing)
+                append_log(
+                    "system",
+                    "base_secrets_initialized",
+                    {"added_keys": [f"{sc}:{sk}" for sc, sk in missing.keys()]},
+                    level="info",
+                )
+        except Exception as exc:
+            append_log("system", "base_secrets_error", {"error": str(exc)}, level="warn")
+
+        if not loaded:
+            loaded = _seed_defaults_map()
+
+        _SECRETS_CACHE = dict(loaded)
+        _SECRETS_CACHE_TS = time.monotonic()
+        _SECRETS_INIT_DONE = True
+        return dict(_SECRETS_CACHE)
+
+
+def get_secret(scope: str, key: str, default: str = "") -> str:
+    secrets = ensure_base_secrets()
+    val = secrets.get((str(scope), str(key)))
+    return val if val is not None else default
+
+
+def set_secret(scope: str, key: str, value: str, wait_timeout: float = 1.5) -> bool:
+    sc = str(scope or "").strip()
+    sk = str(key or "").strip()
+    sv = str(value or "").strip()
+    if not sc or not sk:
+        return False
+    now_utc = _to_utc_iso()
+    try:
+        q = """
+        DECLARE $sc AS Utf8;
+        DECLARE $sk AS Utf8;
+        DECLARE $sv AS Utf8;
+        DECLARE $now_ts AS Utf8;
+        UPSERT INTO base_secrets (scope, secret_key, secret_value, updated_at)
+        VALUES ($sc, $sk, $sv, CAST($now_ts AS Timestamp));
         """
-        _ydb_scheme_exec(ddl, wait_timeout=wait_timeout)
-        _CRED_TABLE_READY = True
-    if not _CRED_TZ_COL_READY:
-        _ydb_scheme_exec(
-            "ALTER TABLE user_credentials ADD COLUMN tz_name Utf8;",
-            wait_timeout=wait_timeout,
-        )
-        _CRED_TZ_COL_READY = True
+        _ydb_exec(q, params={"$sc": sc, "$sk": sk, "$sv": sv, "$now_ts": now_utc}, wait_timeout=wait_timeout)
+        with _SECRETS_LOCK:
+            _SECRETS_CACHE[(sc, sk)] = sv
+            _SECRETS_CACHE_TS = time.monotonic()
+        return True
+    except Exception as exc:
+        append_log("system", "base_secrets_write_error", {"scope": sc, "key": sk, "error": str(exc)}, level="warn")
+        return False
 
 
-def _to_utc_iso(val: Any) -> str:
+def _to_utc_iso(val: Any = None) -> str:
     if isinstance(val, datetime):
         dt = val.astimezone(timezone.utc) if val.tzinfo else val.replace(tzinfo=timezone.utc)
         return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -365,19 +474,28 @@ def save_user_credentials(user_id: str, email: str, password: str, wait_timeout:
     clean_pass = str(password or "")
     if not uid or not clean_email or not clean_pass:
         return False
+    scope = f"prana:{uid}"
+    now_utc = _to_utc_iso()
     try:
-        _ensure_credentials_table(wait_timeout=wait_timeout)
-        query = f"""
-        UPSERT INTO user_credentials (
-            user_id, email, password, updated_at
-        ) VALUES (
-            {_yql_str(uid)},
-            {_yql_str(clean_email)},
-            {_yql_str(clean_pass)},
-            {_yql_ts(_now_iso())}
-        );
+        query = """
+        DECLARE $sc AS Utf8;
+        DECLARE $email AS Utf8;
+        DECLARE $password AS Utf8;
+        DECLARE $now_ts AS Utf8;
+        UPSERT INTO base_secrets (scope, secret_key, secret_value, updated_at)
+        VALUES
+            ($sc, "email"u, $email, CAST($now_ts AS Timestamp)),
+            ($sc, "password"u, $password, CAST($now_ts AS Timestamp));
         """
-        _ydb_exec(query, wait_timeout=wait_timeout)
+        _ydb_exec(
+            query,
+            params={"$sc": scope, "$email": clean_email, "$password": clean_pass, "$now_ts": now_utc},
+            wait_timeout=wait_timeout,
+        )
+        with _SECRETS_LOCK:
+            _SECRETS_CACHE[(scope, "email")] = clean_email
+            _SECRETS_CACHE[(scope, "password")] = clean_pass
+            _SECRETS_CACHE_TS = time.monotonic()
         return True
     except Exception as exc:
         append_log(uid, "ydb_credentials_write_error", {"error": str(exc)}, level="warn")
@@ -391,15 +509,16 @@ def load_user_timezone(user_id: str, wait_timeout: float = 1.5) -> str:
     cached = _USER_TZ_CACHE.get(uid)
     if cached:
         return cached
+    scope = f"prana:{uid}"
     try:
         res = _ydb_exec(
-            "DECLARE $uid AS Utf8; SELECT tz_name FROM user_credentials WHERE user_id = $uid;",
-            params={"$uid": uid},
+            'DECLARE $sc AS Utf8; SELECT secret_value FROM base_secrets WHERE scope = $sc AND secret_key = "tz_name"u;',
+            params={"$sc": scope},
             wait_timeout=wait_timeout,
             read_only=True,
         )
         if res and res[0].rows:
-            tz_val = (_decode_val(res[0].rows[0].get("tz_name")) or "").strip()
+            tz_val = (_decode_val(res[0].rows[0].get("secret_value")) or "").strip()
             if tz_val:
                 try:
                     ZoneInfo(tz_val)
@@ -421,20 +540,21 @@ def save_user_timezone(user_id: str, tz_name: str, wait_timeout: float = 2.0) ->
         ZoneInfo(clean_tz)
     except Exception:
         return False
+    scope = f"prana:{uid}"
+    now_utc_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
-        _ensure_credentials_table(wait_timeout=wait_timeout)
-        now_utc_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        query = f"""
-        UPSERT INTO user_credentials (
-            user_id, tz_name, updated_at
-        ) VALUES (
-            {_yql_str(uid)},
-            {_yql_str(clean_tz)},
-            {_yql_ts(now_utc_iso)}
-        );
+        query = """
+        DECLARE $sc AS Utf8;
+        DECLARE $tz AS Utf8;
+        DECLARE $now_ts AS Utf8;
+        UPSERT INTO base_secrets (scope, secret_key, secret_value, updated_at)
+        VALUES ($sc, "tz_name"u, $tz, CAST($now_ts AS Timestamp));
         """
-        _ydb_exec(query, wait_timeout=wait_timeout)
+        _ydb_exec(query, params={"$sc": scope, "$tz": clean_tz, "$now_ts": now_utc_iso}, wait_timeout=wait_timeout)
         _USER_TZ_CACHE[uid] = clean_tz
+        with _SECRETS_LOCK:
+            _SECRETS_CACHE[(scope, "tz_name")] = clean_tz
+            _SECRETS_CACHE_TS = time.monotonic()
         return True
     except Exception as exc:
         append_log(uid, "ydb_timezone_write_error", {"error": str(exc)}, level="warn")
@@ -445,17 +565,21 @@ def load_user_credentials(user_id: str, wait_timeout: float = 1.5) -> tuple[str,
     uid = str(user_id or "").strip()
     if not uid:
         return PRANA_EMAIL, PRANA_PASSWORD
+    scope = f"prana:{uid}"
     try:
         res = _ydb_exec(
-            "DECLARE $uid AS Utf8; SELECT email, password FROM user_credentials WHERE user_id = $uid;",
-            params={"$uid": uid},
+            'DECLARE $sc AS Utf8; SELECT secret_key, secret_value FROM base_secrets WHERE scope = $sc AND secret_key IN ("email"u, "password"u);',
+            params={"$sc": scope},
             wait_timeout=wait_timeout,
             read_only=True,
         )
         if res and res[0].rows:
-            row = res[0].rows[0]
-            email = (_decode_val(row.get("email")) or "").strip()
-            password = _decode_val(row.get("password")) or ""
+            kv = {
+                str(_decode_val(r.get("secret_key")) or ""): str(_decode_val(r.get("secret_value")) or "")
+                for r in res[0].rows
+            }
+            email = kv.get("email", "").strip()
+            password = kv.get("password", "")
             if email and password:
                 return email, password
     except Exception as exc:
@@ -466,13 +590,25 @@ def load_user_credentials(user_id: str, wait_timeout: float = 1.5) -> tuple[str,
 def _load_all_credentials(wait_timeout: float = 2.0) -> dict[str, tuple[str, str]]:
     out: dict[str, tuple[str, str]] = {}
     try:
-        res = _ydb_exec("SELECT user_id, email, password FROM user_credentials;", wait_timeout=wait_timeout, read_only=True)
+        res = _ydb_exec(
+            'SELECT scope, secret_key, secret_value FROM base_secrets WHERE StartsWith(scope, "prana:"u);',
+            wait_timeout=wait_timeout,
+            read_only=True,
+        )
         if res and res[0].rows:
+            tmp: dict[str, dict[str, str]] = {}
             for row in res[0].rows:
-                uid = _decode_val(row.get("user_id")) or ""
-                email = (_decode_val(row.get("email")) or "").strip()
-                password = _decode_val(row.get("password")) or ""
-                if uid and email and password:
+                sc = str(_decode_val(row.get("scope")) or "")
+                sk = str(_decode_val(row.get("secret_key")) or "")
+                sv = str(_decode_val(row.get("secret_value")) or "")
+                if sc.startswith("prana:") and sk in ("email", "password"):
+                    uid = sc[len("prana:") :]
+                    if uid:
+                        tmp.setdefault(uid, {})[sk] = sv
+            for uid, kv in tmp.items():
+                email = kv.get("email", "").strip()
+                password = kv.get("password", "")
+                if email and password:
                     out[uid] = (email, password)
     except Exception as exc:
         append_log("system", "ydb_all_credentials_read_error", {"error": str(exc)}, level="warn")
@@ -549,7 +685,7 @@ def list_all_user_configs() -> list[tuple[str, dict[str, Any]]]:
                 user_id, device_id, device_name, co2_source, sensor_id,
                 auto_co2, vacation_mode, mini_heater, is_on, speed, co2_ppm, co2_level,
                 temperature, humidity, last_command_at, updated_at
-            FROM device_states;
+            FROM prana_device_states;
             """,
             wait_timeout=3.0,
             read_only=True,
@@ -583,7 +719,7 @@ def load_device_configs(user_id: str, wait_timeout: float = 1.5) -> dict[str, An
             user_id, device_id, device_name, co2_source, sensor_id,
             auto_co2, vacation_mode, mini_heater, is_on, speed, co2_ppm, co2_level,
             temperature, humidity, last_command_at, updated_at
-        FROM device_states
+        FROM prana_device_states
         WHERE user_id = $uid;
         """
         res = _ydb_exec(query, params={"$uid": uid}, wait_timeout=wait_timeout, read_only=True)
@@ -624,7 +760,7 @@ def save_device_configs(user_id: str, data: dict[str, Any], wait_timeout: float 
             last_cmd_at = dev.get("last_command_at") or state.get("last_command_at")
 
             query = f"""
-            UPSERT INTO device_states (
+            UPSERT INTO prana_device_states (
                 user_id, device_id, device_name, co2_source, sensor_id,
                 auto_co2, vacation_mode, mini_heater, is_on, speed, co2_ppm, co2_level,
                 temperature, humidity, last_command_at, updated_at
@@ -700,7 +836,7 @@ def save_sensor_state(
         DECLARE $temperature AS Double?;
         DECLARE $humidity AS Double?;
         DECLARE $now_ts AS Utf8;
-        UPDATE device_states
+        UPDATE prana_device_states
         SET co2_ppm = $co2_ppm,
             co2_level = $co2_level,
             temperature = $temperature,
@@ -755,7 +891,7 @@ def save_applied_state(
         DECLARE $vacation_mode AS Bool?;
         DECLARE $last_command_at AS Utf8?;
         DECLARE $now_ts AS Utf8;
-        UPDATE device_states
+        UPDATE prana_device_states
         SET is_on = COALESCE($is_on, is_on),
             speed = COALESCE($speed, speed),
             mini_heater = COALESCE($mini_heater, mini_heater),
@@ -789,7 +925,7 @@ def _ensure_regulation_tables(wait_timeout: float = 2.0) -> None:
     if _REGULATION_TABLES_READY:
         return
     ddl_rules = """
-    CREATE TABLE co2_regulation_rules (
+    CREATE TABLE prana_co2_regulation_rules (
         user_id Utf8 NOT NULL,
         device_id Utf8 NOT NULL,
         device_name Utf8,
@@ -830,7 +966,7 @@ def _ensure_regulation_tables(wait_timeout: float = 2.0) -> None:
     )
     for col_name, col_type in lookahead_cols:
         _ydb_scheme_exec(
-            f"ALTER TABLE co2_lookahead_state ADD COLUMN {col_name} {col_type};",
+            f"ALTER TABLE prana_co2_lookahead_state ADD COLUMN {col_name} {col_type};",
             wait_timeout=wait_timeout,
         )
     ddl_profiles = """
@@ -863,7 +999,7 @@ def _ensure_regulation_tables(wait_timeout: float = 2.0) -> None:
     _ydb_scheme_exec(ddl_profiles, wait_timeout=wait_timeout)
     for col_name, col_type in (("profile_id", "Utf8"), ("window_start", "Utf8"), ("window_end", "Utf8")):
         _ydb_scheme_exec(
-            f"ALTER TABLE co2_regulation_rules ADD COLUMN {col_name} {col_type};",
+            f"ALTER TABLE prana_co2_regulation_rules ADD COLUMN {col_name} {col_type};",
             wait_timeout=wait_timeout,
         )
     _REGULATION_TABLES_READY = True
@@ -945,7 +1081,7 @@ def save_device_regulation_rule(rule: dict[str, Any], wait_timeout: float = 2.0)
         DECLARE $window_start AS Utf8;
         DECLARE $window_end AS Utf8;
         DECLARE $now_ts AS Utf8;
-        UPSERT INTO co2_regulation_rules (
+        UPSERT INTO prana_co2_regulation_rules (
             user_id, device_id, device_name, profile_id, predictive_enabled,
             yellow_ppm, red_ppm, hysteresis_ppm,
             window_minutes, look_ahead_minutes, min_r2, min_slope_ppm_h,
@@ -1011,7 +1147,7 @@ def load_device_regulation_rule(
             window_minutes, look_ahead_minutes, min_r2, min_slope_ppm_h,
             min_hold_minutes, min_points, ignore_negative_slope,
             speed_green, speed_yellow, speed_red, window_start, window_end
-        FROM co2_regulation_rules
+        FROM prana_co2_regulation_rules
         WHERE user_id = $uid AND device_id = $dev_id;
         """
         res = _ydb_exec(query, params={"$uid": uid, "$dev_id": dev_id}, wait_timeout=wait_timeout, read_only=True)
@@ -1085,7 +1221,7 @@ def load_recent_co2_points(
         DECLARE $dev_id AS Utf8;
         DECLARE $since_ts AS Utf8;
         SELECT ts, co2_ppm
-        FROM telemetry_points
+        FROM prana_telemetry_points
         WHERE user_id = $uid
           AND device_id = $dev_id
           AND ts >= CAST($since_ts AS Timestamp)
@@ -1215,7 +1351,7 @@ def load_lookahead_state(user_id: str, device_id: str, wait_timeout: float = 1.5
             hold_until, window_reset_at, last_predictive_at, last_slope_ppm_h, last_r2,
             last_predicted_co2, last_eff_co2, last_target_speed,
             window_override_mode, window_override_until, updated_at
-        FROM co2_lookahead_state
+        FROM prana_co2_lookahead_state
         WHERE user_id = $uid AND device_id = $dev_id;
         """
         res = _ydb_exec(query, params={"$uid": uid, "$dev_id": dev_id}, wait_timeout=wait_timeout, read_only=True)
@@ -1264,7 +1400,7 @@ def save_lookahead_state(user_id: str, device_id: str, state: dict[str, Any], wa
         DECLARE $window_override_mode AS Utf8?;
         DECLARE $window_override_until AS Utf8?;
         DECLARE $now_ts AS Utf8;
-        UPSERT INTO co2_lookahead_state (
+        UPSERT INTO prana_co2_lookahead_state (
             user_id, device_id, hold_until, window_reset_at, last_predictive_at,
             last_slope_ppm_h, last_r2, last_predicted_co2, last_eff_co2,
             last_target_speed, window_override_mode, window_override_until, updated_at
@@ -1335,7 +1471,7 @@ def append_analytics_row(user_id: str, row: dict[str, Any]) -> None:
         DECLARE $defrost AS Bool;
         DECLARE $status AS Utf8;
         DECLARE $exp_str AS Utf8;
-        UPSERT INTO telemetry_points (
+        UPSERT INTO prana_telemetry_points (
             user_id, device_id, ts, device_name, co2_ppm, temperature_c, humidity_pct,
             target_speed, applied_speed, is_on, mini_heater, defrost, status, expires_at
         ) VALUES (
@@ -1459,7 +1595,7 @@ def load_co2_telemetry_bounds(
         DECLARE $uid AS Utf8;
         DECLARE $dev_id AS Utf8;
         SELECT MIN(ts) AS min_ts, MAX(ts) AS max_ts
-        FROM telemetry_points
+        FROM prana_telemetry_points
         WHERE user_id = $uid
           AND device_id = $dev_id;
         """
@@ -1510,7 +1646,7 @@ def load_co2_telemetry_range(
         DECLARE $start_ts AS Utf8;
         DECLARE $end_ts AS Utf8;
         SELECT ts, co2_ppm, temperature_c, humidity_pct, target_speed, applied_speed, is_on, mini_heater, defrost, status
-        FROM telemetry_points
+        FROM prana_telemetry_points
         WHERE user_id = $uid
           AND device_id = $dev_id
           AND ts >= CAST($start_ts AS Timestamp)
@@ -1792,4 +1928,4 @@ def is_prana_rule_matching_profile(
             except (TypeError, ValueError):
                 return False
     return True
-# BUILD_END: bld-20261214T0735Z-946c5fb8 | src/storage.py | replace silent except pass in YDB reads and min_ts parsing with warn logs
+# BUILD_END: bld-20261214T1045Z-e4a7c201 | src/storage.py | migrate tables to prana_* and store secrets/credentials in base_secrets
