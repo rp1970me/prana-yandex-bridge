@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261206T1106Z-e84b19c2 | generate-ddl.ps1
+# FILE_BUILD: bld-20261214T0735Z-e85eb122 | generate-ddl.ps1
 [CmdletBinding()]
 param(
     [string]$OutDir = (Join-Path (Get-Location).Path "db"),
@@ -9,6 +9,7 @@ param(
         "co2_regulation_rules",
         "device_states",
         "device_states_backup",
+        "prana_room_profiles",
         "telemetry_points",
         "user_credentials"
     ),
@@ -59,4 +60,4 @@ $content = ($chunks -join "`n").TrimEnd() + "`n"
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 [System.IO.File]::WriteAllText($schemaPath, $content, $utf8NoBom)
 Write-Host "DDL saved to: $schemaPath" -ForegroundColor Green
-# BUILD_END: bld-20261206T1106Z-e84b19c2 | generate-ddl.ps1 | remove stale static DDL fallback and add co2_regulation_rules
+# BUILD_END: bld-20261214T0735Z-e85eb122 | generate-ddl.ps1 | add prana_room_profiles to $Tables

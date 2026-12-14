@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T0650Z-a6d5a833 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261214T0735Z-01eb6920 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -1605,14 +1605,19 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
         elif post_action == "control_params":
             dev_name = str(target_dev.get("name") or req_dev_id).strip()
             rule = load_device_regulation_rule(user_id, req_dev_id, device_name=dev_name, ensure_row=True)
-            win_s = normalize_hhmm(form.get("win_start"))
-            win_e = normalize_hhmm(form.get("win_end"))
-            if not win_s or not win_e:
-                win_s, win_e = "", ""
-            rule["device_name"] = dev_name
-            rule["window_start"] = win_s
-            rule["window_end"] = win_e
+            raw_ws = str(form.get("win_start") or "").strip()
+            raw_we = str(form.get("win_end") or "").strip()
+            win_s = normalize_hhmm(raw_ws)
+            win_e = normalize_hhmm(raw_we)
             val_errs: list[str] = []
+            if (raw_ws and not win_s) or (raw_we and not win_e):
+                val_errs.append("некорректный формат времени окна (ожидается HH:MM)")
+            elif bool(win_s) != bool(win_e):
+                val_errs.append("укажите обе границы окна регулирования или очистите оба поля")
+            else:
+                rule["window_start"] = win_s
+                rule["window_end"] = win_e
+            rule["device_name"] = dev_name
             if "yellow_ppm" in form:
                 try:
                     yp = float(form.get("yellow_ppm") or 0)
@@ -1750,4 +1755,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки устройств Prana", body, extra_headers)
-# BUILD_END: bld-20261214T0650Z-a6d5a833 | src/yandex_oauth.py | move control_params to profiles tab, add prana_room_profiles UI and fix save_lookahead_state import
+# BUILD_END: bld-20261214T0735Z-01eb6920 | src/yandex_oauth.py | validate paired window_start/window_end in control_params with explicit error toast

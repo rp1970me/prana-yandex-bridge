@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T0650Z-be914643 | tests/test_smoke.py
+# FILE_BUILD: bld-20261214T0735Z-fc880b1d | tests/test_smoke.py
 import ast
 import json
 import os
@@ -962,6 +962,42 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
         self.assertEqual(analytics[0]["status"], "auto_on")
 
 
+    def test_hygiene_warn_logs_and_form_validation(self) -> None:
+        ddl_txt = (ROOT_DIR / "generate-ddl.ps1").read_text(encoding="utf-8")
+        self.assertIn('"prana_room_profiles"', ddl_txt)
+        sync_txt = (ROOT_DIR / ".github" / "workflows" / "sync-notebook-snapshot.yml").read_text(encoding="utf-8")
+        self.assertIn('bld-\\d{8}T\\d{4}Z-[0-9a-f]+', sync_txt)
+        self.assertIn('model settings.txt', sync_txt)
+
+        warns = []
+        with patch.object(storage, "_ydb_exec", side_effect=RuntimeError("ydb down")), \
+             patch.object(storage, "append_log", side_effect=lambda u, ev, d=None, level="info": warns.append((ev, level))):
+            self.assertEqual(storage.load_user_timezone("u-err"), config.TZ_NAME)
+            self.assertEqual(storage.load_user_credentials("u-err"), (config.PRANA_EMAIL, config.PRANA_PASSWORD))
+            self.assertEqual(storage._load_all_credentials(), {})
+        self.assertTrue(any(ev == "ydb_timezone_read_error" and lvl == "warn" for ev, lvl in warns))
+        self.assertTrue(any(ev == "ydb_credentials_read_error" and lvl == "warn" for ev, lvl in warns))
+        self.assertTrue(any(ev == "ydb_all_credentials_read_error" and lvl == "warn" for ev, lvl in warns))
+
+        cookie_token = yandex_oauth.pack_token({"user_id": "prana-u", "email": "u@e.c", "password": "p", "ts": 1700000000})
+        headers = {"Cookie": f"prana_settings_auth={cookie_token}"}
+        cfg = {"devices": [{"id": "p-1", "name": "BEDROOM", "auto_co2": True, "state": {"is_on": True, "speed": "low"}, "last_sensor": {}}]}
+        with patch.object(yandex_oauth, "save_user_credentials"), \
+             patch.object(yandex_oauth, "load_device_configs", return_value=cfg), \
+             patch.object(yandex_oauth, "get_user_tz_name", return_value="Europe/Podgorica"), \
+             patch.object(yandex_oauth, "get_user_tz", return_value=ZoneInfo("Europe/Podgorica")), \
+             patch.object(yandex_oauth, "load_device_regulation_rule", return_value={"yellow_ppm": 700, "red_ppm": 1100, "hysteresis_ppm": 50}), \
+             patch.object(yandex_oauth, "save_device_regulation_rule") as mock_save_rule:
+            bad_win = yandex_oauth.handle_settings({
+                "httpMethod": "POST",
+                "headers": headers,
+                "body": "action=control_params&device_id=p-1&win_start=22%3A00&win_end=&yellow_ppm=700&red_ppm=1100&hysteresis_ppm=50",
+            })
+        self.assertEqual(bad_win["statusCode"], 200)
+        self.assertIn('data-toast-kind="err"', bad_win["body"])
+        self.assertIn("обе границы окна", bad_win["body"])
+        mock_save_rule.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261214T0650Z-be914643 | tests/test_smoke.py | add prana_room_profiles, cycle_start, auto-on quiet, and spike smoothing tests
+# BUILD_END: bld-20261214T0735Z-fc880b1d | tests/test_smoke.py | add hygiene warn logging and form validation tests

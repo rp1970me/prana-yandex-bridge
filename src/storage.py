@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T0650Z-bb562621 | src/storage.py
+# FILE_BUILD: bld-20261214T0735Z-946c5fb8 | src/storage.py
 import json
 import math
 import threading
@@ -405,10 +405,10 @@ def load_user_timezone(user_id: str, wait_timeout: float = 1.5) -> str:
                     ZoneInfo(tz_val)
                     _USER_TZ_CACHE[uid] = tz_val
                     return tz_val
-                except Exception:
-                    pass
-    except Exception:
-        pass
+                except Exception as exc:
+                    append_log(uid, "ydb_timezone_invalid", {"tz_name": tz_val, "error": str(exc)}, level="warn")
+    except Exception as exc:
+        append_log(uid, "ydb_timezone_read_error", {"error": str(exc)}, level="warn")
     return TZ_NAME
 
 
@@ -458,8 +458,8 @@ def load_user_credentials(user_id: str, wait_timeout: float = 1.5) -> tuple[str,
             password = _decode_val(row.get("password")) or ""
             if email and password:
                 return email, password
-    except Exception:
-        pass
+    except Exception as exc:
+        append_log(uid, "ydb_credentials_read_error", {"error": str(exc)}, level="warn")
     return PRANA_EMAIL, PRANA_PASSWORD
 
 
@@ -474,8 +474,8 @@ def _load_all_credentials(wait_timeout: float = 2.0) -> dict[str, tuple[str, str
                 password = _decode_val(row.get("password")) or ""
                 if uid and email and password:
                     out[uid] = (email, password)
-    except Exception:
-        pass
+    except Exception as exc:
+        append_log("system", "ydb_all_credentials_read_error", {"error": str(exc)}, level="warn")
     return out
 
 
@@ -1075,8 +1075,8 @@ def load_recent_co2_points(
             min_dt = datetime.fromisoformat(min_iso.replace("Z", "+00:00"))
             if min_dt > since_dt:
                 since_dt = min_dt
-        except Exception:
-            pass
+        except Exception as exc:
+            append_log(uid, "ydb_recent_co2_min_ts_error", {"device_id": dev_id, "min_ts": str(min_ts), "error": str(exc)}, level="warn")
     since_utc = since_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
     points: list[tuple[datetime, float]] = []
     try:
@@ -1792,4 +1792,4 @@ def is_prana_rule_matching_profile(
             except (TypeError, ValueError):
                 return False
     return True
-# BUILD_END: bld-20261214T0650Z-bb562621 | src/storage.py | add prana_room_profiles YDB CRUD and profile_id link
+# BUILD_END: bld-20261214T0735Z-946c5fb8 | src/storage.py | replace silent except pass in YDB reads and min_ts parsing with warn logs

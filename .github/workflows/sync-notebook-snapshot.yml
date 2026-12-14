@@ -1,3 +1,4 @@
+# FILE_BUILD: bld-20261214T0735Z-682fab15 | .github/workflows/sync-notebook-snapshot.yml
 name: Sync Notebook Snapshot
 
 on:
@@ -69,9 +70,11 @@ jobs:
                   code_files.append((rel, p))
 
           max_build = "не найден"
-          build_pattern = re.compile(r"#\s*(?:FILE_BUILD|BUILD_END):\s*([^\s|]+)")
+          build_pattern = re.compile(r"(?:#|--)\s*(?:FILE_BUILD|BUILD_END):\s*(bld-\d{8}T\d{4}Z-[0-9a-f]+)")
           found_builds = []
-          for _, p in code_files:
+          for rel, p in code_files:
+              if rel == "model settings.txt":
+                  continue
               try:
                   txt = p.read_text(encoding="utf-8", errors="replace")
                   found_builds.extend(build_pattern.findall(txt))
@@ -126,3 +129,4 @@ jobs:
           name: notebook-release-snapshot
           path: dist/notebook-snapshot/notebook_release_snapshot.md
           if-no-files-found: error
+# BUILD_END: bld-20261214T0735Z-682fab15 | .github/workflows/sync-notebook-snapshot.yml | use strict bld-* regex and skip model settings.txt in snapshot header

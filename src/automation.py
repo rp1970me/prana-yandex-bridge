@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T0650Z-677d4a1a | src/automation.py
+# FILE_BUILD: bld-20261214T0735Z-6d7a4315 | src/automation.py
 import math
 import time
 from datetime import datetime, timedelta, timezone
@@ -171,8 +171,13 @@ def apply_prana_command(
                         "last_target_speed": f"manual:{target_speed}",
                     },
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                append_log(
+                    user_id,
+                    "prana_manual_hold_save_error",
+                    {"device_id": dev_id, "error": str(exc)},
+                    level="warn",
+                )
         if DEBUG_MODE:
             append_log(
                 user_id,
@@ -837,4 +842,4 @@ def run_cron_automation() -> dict[str, Any]:
         "skipped_window": skipped_window,
         "skipped_points": skipped_points,
     }
-# BUILD_END: bld-20261214T0650Z-677d4a1a | src/automation.py | add in-window auto-on in quiet mode and CO2 spike smoothing
+# BUILD_END: bld-20261214T0735Z-6d7a4315 | src/automation.py | log warn instead of silent pass when manual hold save fails
