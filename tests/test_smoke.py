@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T0735Z-fc880b1d | tests/test_smoke.py
+# FILE_BUILD: bld-20261214T0915Z-a3e1c901 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -998,6 +998,59 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
         self.assertIn("обе границы окна", bad_win["body"])
         mock_save_rule.assert_not_called()
 
+    def test_settings_endpoint_and_all_tabs_availability(self) -> None:
+        cookie_token = yandex_oauth.pack_token({"user_id": "prana-tabs", "email": "u@e.c", "password": "p", "ts": 1700000000})
+        headers = {"Cookie": f"prana_settings_auth={cookie_token}"}
+        cfg = {
+            "email": "u@e.c",
+            "password": "p",
+            "devices": [{
+                "id": "p-1",
+                "name": "BEDROOM",
+                "co2_source": "tuya",
+                "sensor_id": "s-1",
+                "auto_co2": True,
+                "vacation_mode": False,
+                "state": {"is_on": True, "speed": "low", "mini_heater": False},
+                "last_sensor": {"co2_ppm": 650.0, "co2_level": "green", "temperature": 20.0, "humidity": 48.0},
+            }],
+        }
+        rule = {
+            **storage.default_regulation_rule("prana-tabs", "p-1", "BEDROOM"),
+            "window_start": "22:00",
+            "window_end": "10:00",
+        }
+        min_ts = datetime(2026, 12, 13, 21, 0, tzinfo=timezone.utc)
+        max_ts = datetime(2026, 12, 14, 8, 0, tzinfo=timezone.utc)
+        with (
+            patch.object(yandex_oauth, "save_user_credentials"),
+            patch.object(yandex_oauth, "load_device_configs", return_value=cfg),
+            patch.object(yandex_oauth, "get_user_tz_name", return_value="Europe/Podgorica"),
+            patch.object(yandex_oauth, "get_user_tz", return_value=ZoneInfo("Europe/Podgorica")),
+            patch.object(yandex_oauth, "list_tuya_co2_sensors", return_value=[]),
+            patch.object(yandex_oauth, "load_device_regulation_rule", return_value=rule),
+            patch.object(yandex_oauth, "load_lookahead_state", return_value={}),
+            patch.object(yandex_oauth, "load_prana_room_profiles", return_value=[]),
+            patch.object(yandex_oauth, "load_co2_telemetry_bounds", return_value=(min_ts, max_ts)),
+            patch.object(yandex_oauth, "load_co2_telemetry_range", return_value=[]),
+        ):
+            for tab, marker in (
+                ("settings", "Сохранить настройки"),
+                ("control", "Оперативные команды (УДЯ)"),
+                ("profiles", "Параметры контура регулирования"),
+                ("params", "co2_regulation_rules"),
+                ("history", "hist-chart-wrap"),
+            ):
+                res = index.handler({
+                    "httpMethod": "GET",
+                    "path": "/settings",
+                    "headers": headers,
+                    "queryStringParameters": {"tab": tab},
+                })
+                self.assertEqual(res["statusCode"], 200, f"tab={tab}")
+                self.assertIn(marker, res["body"], f"tab={tab}")
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261214T0735Z-fc880b1d | tests/test_smoke.py | add hygiene warn logging and form validation tests
+# BUILD_END: bld-20261214T0915Z-a3e1c901 | tests/test_smoke.py | add /settings all-tabs availability smoke test

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261211T0740Z-9c3d7f24 | src/yandex_ui_api.py
+# FILE_BUILD: bld-20261214T0915Z-a3e1c901 | src/yandex_ui_api.py
 import math
 from typing import Any
 
@@ -129,6 +129,55 @@ def build_yandex_devices(devices_cfg: list[dict[str, Any]]) -> list[dict[str, An
     return out
 
 
+def _build_discovery_item(d: dict[str, Any]) -> dict[str, Any]:
+    dev_id = str(d.get("id") or d.get("device_id") or "").strip()
+    return {
+        "id": dev_id,
+        "name": str(d.get("name") or "").strip(),
+        "co2_source": str(d.get("co2_source") or "none"),
+        "sensor_id": str(d.get("sensor_id") or ""),
+        "auto_co2": True,
+    }
+
+
+def _sync_discovery_devices(
+    user_id: str,
+    s_email: str,
+    s_pass: str,
+    session_devices: list[Any],
+    existing_devices: list[Any],
+) -> list[dict[str, Any]]:
+    if existing_devices:
+        devices_cfg = list(existing_devices)
+        existing_by_id = {
+            str(d.get("id") or d.get("device_id") or "").strip(): d
+            for d in existing_devices
+            if isinstance(d, dict) and str(d.get("id") or d.get("device_id") or "").strip()
+        }
+        new_devices: list[dict[str, Any]] = []
+        for d in session_devices:
+            if not isinstance(d, dict):
+                continue
+            dev_id = str(d.get("id") or d.get("device_id") or "").strip()
+            if not dev_id or dev_id in existing_by_id:
+                continue
+            item = _build_discovery_item(d)
+            devices_cfg.append(item)
+            new_devices.append(item)
+        if new_devices:
+            save_device_configs_async(user_id, {"email": s_email, "password": s_pass, "devices": new_devices})
+        return devices_cfg
+    if session_devices:
+        devices_cfg = [
+            _build_discovery_item(d)
+            for d in session_devices
+            if isinstance(d, dict) and str(d.get("id") or d.get("device_id") or "").strip()
+        ]
+        save_device_configs_async(user_id, {"email": s_email, "password": s_pass, "devices": devices_cfg})
+        return devices_cfg
+    return []
+
+
 def handle_discovery(
     user_id: str,
     request_id: str,
@@ -137,63 +186,14 @@ def handle_discovery(
     sess = session if isinstance(session, dict) else {}
     s_email, s_pass = _sync_session_credentials(user_id, sess)
     session_devices = sess.get("devices") if isinstance(sess.get("devices"), list) else []
-
     cfg = load_device_configs(user_id, wait_timeout=1.2)
     existing_devices = cfg.get("devices") if isinstance(cfg.get("devices"), list) else []
-    existing_by_id = {
-        str(d.get("id") or d.get("device_id") or "").strip(): d
-        for d in existing_devices
-        if isinstance(d, dict) and str(d.get("id") or d.get("device_id") or "").strip()
-    }
-
-    if existing_devices:
-        devices_cfg = list(existing_devices)
-        new_devices: list[dict[str, Any]] = []
-        for d in session_devices:
-            if not isinstance(d, dict):
-                continue
-            dev_id = str(d.get("id") or d.get("device_id") or "").strip()
-            if not dev_id or dev_id in existing_by_id:
-                continue
-            item = {
-                "id": dev_id,
-                "name": str(d.get("name") or "").strip(),
-                "co2_source": str(d.get("co2_source") or "none"),
-                "sensor_id": str(d.get("sensor_id") or ""),
-                "auto_co2": True,
-            }
-            devices_cfg.append(item)
-            new_devices.append(item)
-        if new_devices:
-            save_device_configs_async(
-                user_id,
-                {"email": s_email, "password": s_pass, "devices": new_devices},
-            )
-    elif session_devices:
-        devices_cfg = [
-            {
-                "id": str(d.get("id") or d.get("device_id") or "").strip(),
-                "name": str(d.get("name") or "").strip(),
-                "co2_source": str(d.get("co2_source") or "none"),
-                "sensor_id": str(d.get("sensor_id") or ""),
-                "auto_co2": True,
-            }
-            for d in session_devices
-            if isinstance(d, dict) and str(d.get("id") or d.get("device_id") or "").strip()
-        ]
-        save_device_configs_async(
-            user_id,
-            {"email": s_email, "password": s_pass, "devices": devices_cfg},
-        )
-    else:
-        devices_cfg = []
-
-    devices = build_yandex_devices(devices_cfg)
+    devices_cfg = _sync_discovery_devices(user_id, s_email, s_pass, session_devices, existing_devices)
     return {
         "request_id": request_id,
         "payload": {
             "user_id": user_id,
-            "devices": devices,
+            "devices": build_yandex_devices(devices_cfg),
         },
     }
 
@@ -365,4 +365,4 @@ def handle_action(
 def handle_unlink(user_id: str, request_id: str) -> dict[str, Any]:
     append_log(user_id, "yandex_account_unlinked", {})
     return {"request_id": request_id}
-# BUILD_END: bld-20261211T0740Z-9c3d7f24 | src/yandex_ui_api.py | pass manual=True to apply_prana_command on UYA actions
+# BUILD_END: bld-20261214T0915Z-a3e1c901 | src/yandex_ui_api.py | decompose handle_discovery

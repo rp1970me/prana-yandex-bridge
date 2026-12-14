@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261206T1128Z-7f3a9c12 | src/telemetry_trigger.py
+# FILE_BUILD: bld-20261214T0915Z-a3e1c901 | src/telemetry_trigger.py
 from datetime import datetime, timezone
 from typing import Any
 
@@ -79,12 +79,10 @@ def _has_telemetry_after_last_command(device_cfg: dict[str, Any], telemetry: dic
     return latest_ts > last_cmd_dt
 
 
-def reconcile_device_state(
-    user_id: str,
+def _collect_reconcile_patches(
     device_cfg: dict[str, Any],
     parsed: dict[str, Any],
-) -> bool:
-    dev_id = str(device_cfg.get("id") or "")
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, dict[str, Any]]]:
     state = dict(device_cfg.get("state") or {})
     prev_sensor = dict(device_cfg.get("last_sensor") or {})
     co2_source = str(device_cfg.get("co2_source") or "none").lower()
@@ -119,9 +117,7 @@ def reconcile_device_state(
     if co2_source == "internal":
         for s_key in ("co2_ppm", "temperature", "humidity"):
             actual_s = parsed.get(s_key)
-            if actual_s is None:
-                continue
-            if s_key == "co2_ppm" and float(actual_s) <= 0:
+            if actual_s is None or (s_key == "co2_ppm" and float(actual_s) <= 0):
                 continue
             stored_s = prev_sensor.get(s_key)
             if stored_s != actual_s:
@@ -133,6 +129,18 @@ def reconcile_device_state(
             if new_level is not None and new_level != prev_sensor.get("co2_level"):
                 sensor_patch["co2_level"] = new_level
                 forced_changes["co2_level"] = {"old": prev_sensor.get("co2_level"), "new": new_level}
+
+    return state_patch, sensor_patch, forced_changes
+
+
+def reconcile_device_state(
+    user_id: str,
+    device_cfg: dict[str, Any],
+    parsed: dict[str, Any],
+) -> bool:
+    dev_id = str(device_cfg.get("id") or "")
+    prev_sensor = dict(device_cfg.get("last_sensor") or {})
+    state_patch, sensor_patch, forced_changes = _collect_reconcile_patches(device_cfg, parsed)
 
     if state_patch:
         save_applied_state(user_id, dev_id, state_patch, mark_command=False)
@@ -271,4 +279,4 @@ def run_telemetry_poll_trigger() -> dict[str, Any]:
         "skipped_no_creds": skipped_no_creds,
         "skipped_stale_telemetry": skipped_stale_telemetry,
     }
-# BUILD_END: bld-20261206T1128Z-7f3a9c12 | src/telemetry_trigger.py | remove duplicate legacy BUILD_END marker
+# BUILD_END: bld-20261214T0915Z-a3e1c901 | src/telemetry_trigger.py | decompose reconcile_device_state
