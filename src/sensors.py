@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T0930Z-e2c4a801 | src/sensors.py
+# FILE_BUILD: bld-20261214T1005Z-f4b2d901 | src/sensors.py
 import base64
 import hashlib
 import hmac
@@ -237,6 +237,16 @@ def send_prana_button_with_diag(
             "status": status,
             "resp": _compact_rpc_resp(data),
         }
+    if status == 0:
+        err_msg = str(data.get("error") or "timeout_or_offline").strip() if isinstance(data, dict) else "timeout_or_offline"
+        return False, {
+            "button": btn,
+            "endpoint": "/api/rpc/twoway",
+            "status": 0,
+            "offline_or_timeout": True,
+            "error": err_msg,
+            "resp": _compact_rpc_resp(data),
+        }
     status2, data2 = prana_request(
         f"/api/plugins/rpc/twoway/{device_id}",
         email=email,
@@ -245,7 +255,7 @@ def send_prana_button_with_diag(
         body=cmd_body,
     )
     ok2 = status2 in (200, 201, 202, 204)
-    return ok2, {
+    diag2: dict[str, Any] = {
         "button": btn,
         "endpoint": "/api/plugins/rpc/twoway",
         "primary_status": status,
@@ -253,6 +263,10 @@ def send_prana_button_with_diag(
         "status": status2,
         "resp": _compact_rpc_resp(data2),
     }
+    if status2 == 0:
+        diag2["offline_or_timeout"] = True
+        diag2["error"] = str(data2.get("error") or "timeout_or_offline").strip() if isinstance(data2, dict) else "timeout_or_offline"
+    return ok2, diag2
 
 
 def send_prana_button(email: str, password: str, device_id: str, button_code: int) -> bool:
@@ -617,4 +631,4 @@ def poll_sensor_branch(
         "humidity": q_hum,
         "ok": True,
     }
-# BUILD_END: bld-20261214T0930Z-e2c4a801 | src/sensors.py | migrate Tuya sensor listing and reading to OpenAPI v2.0
+# BUILD_END: bld-20261214T1005Z-f4b2d901 | src/sensors.py | fast-fail and offline/timeout diagnostics on HTTP 0

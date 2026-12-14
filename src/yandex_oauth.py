@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T0915Z-a3e1c901 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261214T1005Z-f4b2d901 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -340,9 +340,17 @@ def _format_prana_cmd_error(res: dict[str, Any] | None) -> str:
         parts: list[str] = []
         if target.get("button") is not None:
             parts.append(f"кнопка {target.get('button')}")
-        if target.get("status") is not None:
+        resp_obj = target.get("resp")
+        err_txt = str(
+            target.get("error")
+            or target.get("msg")
+            or (resp_obj.get("error") or resp_obj.get("message") if isinstance(resp_obj, dict) else "")
+            or ""
+        ).strip()
+        if target.get("offline_or_timeout") or target.get("status") == 0:
+            parts.append("устройство офлайн или таймаут облака Prana (HTTP 0)")
+        elif target.get("status") is not None:
             parts.append(f"HTTP {target.get('status')}")
-        err_txt = str(target.get("error") or target.get("msg") or "").strip()
         if err_txt:
             parts.append(err_txt)
         if parts:
@@ -872,4 +880,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки устройств Prana", body, extra_headers)
-# BUILD_END: bld-20261214T0915Z-a3e1c901 | src/yandex_oauth.py | extract settings_ui.py and decompose handle_settings
+# BUILD_END: bld-20261214T1005Z-f4b2d901 | src/yandex_oauth.py | show offline/timeout diagnostic text in _format_prana_cmd_error

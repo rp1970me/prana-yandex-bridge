@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T0915Z-a3e1c901 | src/settings_ui.py
+# FILE_BUILD: bld-20261214T1005Z-f4b2d901 | src/settings_ui.py
 import html
 import json
 import math
@@ -199,7 +199,7 @@ def _fmt_bool(val: Any) -> str:
     return "true" if bool(val) else "false"
 
 
-def _fmt_local_ts(ts_iso: Any, tz: ZoneInfo) -> str:
+def _fmt_local_ts(ts_iso: Any, tz: ZoneInfo, fmt: str = "%Y-%m-%d %H:%M:%S %Z") -> str:
     s = str(ts_iso or "").strip()
     if not s:
         return "—"
@@ -207,7 +207,7 @@ def _fmt_local_ts(ts_iso: Any, tz: ZoneInfo) -> str:
         dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
         if dt.tzinfo is None:
             return s
-        return dt.astimezone(tz).strftime("%Y-%m-%d %H:%M:%S %Z")
+        return dt.astimezone(tz).strftime(fmt)
     except Exception:
         return s
 
@@ -309,11 +309,12 @@ def _render_control_tab(
     auto_badge = '<span class="badge on">Авто CO₂: ВКЛ</span>' if auto_co2 else '<span class="badge vac">Пауза</span>'
     vac_badge = '<span class="badge vac">Отпуск: ВКЛ</span>' if vacation_mode else '<span class="badge">Отпуск: ВЫКЛ</span>'
 
+    telemetry_ts_str = _fmt_local_ts(ls.get("updated_at") or dev.get("updated_at"), user_tz, fmt="%d.%m %H:%M")
     status_html = (
-        f'<div class="dev">'
+        '<div class="dev">'
         f'<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px">{on_badge} {auto_badge} {vac_badge}{ov_badge}</div>'
-        f'<div class="meta">Скорость: <code>{html.escape(cur_speed)}</code> | Подогрев: <code>{_fmt_bool(mini_heater)}</code> | CO₂: <code>{html.escape(co2_str)}</code> | T: <code>{html.escape(temp_str)}</code></div>'
-        f'</div>'
+        f'<div class="meta">Скорость: <code>{html.escape(cur_speed)}</code> | Подогрев: <code>{_fmt_bool(mini_heater)}</code> | CO₂: <code>{html.escape(co2_str)}</code> | T: <code>{html.escape(temp_str)}</code> | Телеметрия: <code>{html.escape(telemetry_ts_str)}</code></div>'
+        '</div>'
     )
 
     speed_opts = []
@@ -940,4 +941,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261214T0915Z-a3e1c901 | src/settings_ui.py | extract Prana settings HTML/SVG renderers into dedicated module
+# BUILD_END: bld-20261214T1005Z-f4b2d901 | src/settings_ui.py | show local telemetry timestamp (DD.MM HH:MM) in control tab status card

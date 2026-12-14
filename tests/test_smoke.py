@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T0930Z-e2c4a801 | tests/test_smoke.py
+# FILE_BUILD: bld-20261214T1005Z-f4b2d901 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -1112,6 +1112,68 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
             self.assertEqual(sensors.fetch_tuya_sensor_reading("d3"), {})
 
 
+    def test_device_offline_diagnostic_and_control_telemetry_ts(self) -> None:
+        import settings_ui
+        calls: list[str] = []
+
+        def fake_prana_req(path: str, email: str, password: str, method: str = "GET", body: dict | None = None):
+            calls.append(path)
+            return 0, {"error": "The read operation timed out"}
+
+        with patch.object(sensors, "prana_request", side_effect=fake_prana_req):
+            ok_btn, diag = sensors.send_prana_button_with_diag("u@e.c", "p", "dev-1", 10)
+        self.assertFalse(ok_btn)
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(diag.get("offline_or_timeout"))
+        self.assertEqual(diag.get("status"), 0)
+        self.assertIn("timed out", str(diag.get("error") or ""))
+
+        logs: list[tuple[str, str, dict]] = []
+        dev_cfg = {"id": "dev-1", "name": "CABINET", "state": {"is_on": True, "speed": "quiet", "mini_heater": False}}
+        with (
+            patch.object(automation, "send_prana_button_with_diag", return_value=(False, diag)),
+            patch.object(automation, "append_log", side_effect=lambda u, ev, d=None, level="info": logs.append((ev, level, d or {}))),
+        ):
+            cmd_res = automation.apply_prana_command("u-1", "u@e.c", "p", dev_cfg, is_on=False)
+        self.assertFalse(cmd_res["ok"])
+        self.assertTrue(any(ev == "prana_device_offline" and lvl == "warn" and d.get("device_name") == "CABINET" for ev, lvl, d in logs))
+        self.assertTrue(any(ev == "prana_command_failed" and lvl == "error" for ev, lvl, _ in logs))
+
+        err_msg = yandex_oauth._format_prana_cmd_error(cmd_res)
+        self.assertIn("кнопка 10", err_msg)
+        self.assertIn("офлайн", err_msg)
+        self.assertIn("timed out", err_msg)
+
+        cookie_token = yandex_oauth.pack_token({"user_id": "u-ctrl", "email": "u@e.c", "password": "p", "ts": 1700000000})
+        cfg = {
+            "devices": [{
+                "id": "dev-1",
+                "name": "CABINET",
+                "auto_co2": True,
+                "vacation_mode": False,
+                "updated_at": "2026-12-14T08:45:10Z",
+                "state": {"is_on": True, "speed": "quiet", "mini_heater": False},
+                "last_sensor": {"co2_ppm": None, "temperature": 11.25, "updated_at": "2026-12-14T08:45:10Z"},
+            }],
+        }
+        with (
+            patch.object(yandex_oauth, "save_user_credentials"),
+            patch.object(yandex_oauth, "load_device_configs", return_value=cfg),
+            patch.object(yandex_oauth, "get_user_tz_name", return_value="Europe/Podgorica"),
+            patch.object(yandex_oauth, "get_user_tz", return_value=ZoneInfo("Europe/Podgorica")),
+            patch.object(settings_ui, "get_user_tz", return_value=ZoneInfo("Europe/Podgorica")),
+            patch.object(yandex_oauth, "load_device_regulation_rule", return_value=storage.default_regulation_rule("u-ctrl", "dev-1", "CABINET")),
+            patch.object(yandex_oauth, "load_lookahead_state", return_value={}),
+        ):
+            res_ctrl = index.handler({
+                "httpMethod": "GET",
+                "path": "/settings",
+                "headers": {"Cookie": f"prana_settings_auth={cookie_token}"},
+                "queryStringParameters": {"tab": "control"},
+            })
+        self.assertEqual(res_ctrl["statusCode"], 200)
+        self.assertIn("Телеметрия: <code>14.12 09:45</code>", res_ctrl["body"])
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261214T0930Z-e2c4a801 | tests/test_smoke.py | add Tuya OpenAPI v2.0 sensor listing and reading tests
+# BUILD_END: bld-20261214T1005Z-f4b2d901 | tests/test_smoke.py | add offline diagnostic and control telemetry timestamp smoke test

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T0915Z-a3e1c901 | src/automation.py
+# FILE_BUILD: bld-20261214T1005Z-f4b2d901 | src/automation.py
 import math
 import time
 from datetime import datetime, timedelta, timezone
@@ -187,6 +187,25 @@ def apply_prana_command(
         if DEBUG_MODE:
             append_log(user_id, "prana_command_trace", {"device_id": dev_id, "cur": cur_state, "req": req_params, "target": patch, "steps": steps}, level="debug")
     else:
+        offline_step = next(
+            (s for s in reversed(steps) if isinstance(s, dict) and (s.get("offline_or_timeout") or s.get("status") == 0)),
+            None,
+        )
+        if offline_step is not None:
+            resp_obj = offline_step.get("resp")
+            err_detail = offline_step.get("error") or (resp_obj.get("error") if isinstance(resp_obj, dict) else None)
+            append_log(
+                user_id,
+                "prana_device_offline",
+                {
+                    "device_id": dev_id,
+                    "device_name": str(device_cfg.get("name") or dev_id),
+                    "button": offline_step.get("button"),
+                    "status": offline_step.get("status"),
+                    "error": err_detail,
+                },
+                level="warn",
+            )
         append_log(user_id, "prana_command_failed", {"device_id": dev_id, "cur": cur_state, "req": req_params, "patch": patch, "steps": steps}, level="error")
     return {"ok": ok, "state": patch, "steps": steps}
 
@@ -750,4 +769,4 @@ def run_cron_automation() -> dict[str, Any]:
         "skipped_window": skipped_window,
         "skipped_points": skipped_points,
     }
-# BUILD_END: bld-20261214T0915Z-a3e1c901 | src/automation.py | decompose apply_prana_command, _evaluate_predictive_control and run_cron_automation
+# BUILD_END: bld-20261214T1005Z-f4b2d901 | src/automation.py | log prana_device_offline warn event on HTTP 0/timeout
