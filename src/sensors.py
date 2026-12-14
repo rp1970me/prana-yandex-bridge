@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261206T1128Z-7f3a9c12 | src/sensors.py
+# FILE_BUILD: bld-20261214T0930Z-e2c4a801 | src/sensors.py
 import base64
 import hashlib
 import hmac
@@ -410,40 +410,98 @@ def tuya_request(path_with_query: str, method: str = "GET", body: dict[str, Any]
     return data if status == 200 and isinstance(data, dict) else {}
 
 
-def list_tuya_co2_sensors() -> list[dict[str, str]]:
+def _extract_tuya_devices_list(resp: dict[str, Any]) -> list[dict[str, Any]]:
+    res = resp.get("result")
+    if isinstance(res, list):
+        return [d for d in res if isinstance(d, dict)]
+    if isinstance(res, dict):
+        for key in ("list", "devices", "items", "records"):
+            arr = res.get(key)
+            if isinstance(arr, list):
+                return [d for d in arr if isinstance(d, dict)]
+    return []
+
+
+def _extract_tuya_properties_list(resp: dict[str, Any]) -> list[dict[str, Any]]:
+    res = resp.get("result")
+    if isinstance(res, list):
+        return [p for p in res if isinstance(p, dict)]
+    if isinstance(res, dict):
+        for key in ("properties", "list", "items", "status"):
+            arr = res.get(key)
+            if isinstance(arr, list):
+                return [p for p in arr if isinstance(p, dict)]
+    return []
+
+
+def list_tuya_co2_sensors(page_size: int = 10, max_pages: int = 20) -> list[dict[str, str]]:
     if not TUYA_CLIENT_ID or not TUYA_SECRET:
         return []
-    data = tuya_request("/v1.0/iot-01/associated-users/devices?last_row_key=&size=100", method="GET")
-    result = data.get("result") if isinstance(data.get("result"), dict) else {}
-    devices = result.get("devices") if isinstance(result.get("devices"), list) else []
+    devices: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    last_id = ""
+
+    for _ in range(max_pages):
+        params: dict[str, str] = {"page_size": str(page_size)}
+        if last_id:
+            params["last_id"] = last_id
+        qs = urllib.parse.urlencode(sorted(params.items()))
+        data = tuya_request(f"/v2.0/cloud/thing/device?{qs}", method="GET")
+        if not data or not data.get("success"):
+            break
+        batch = _extract_tuya_devices_list(data)
+        if not batch:
+            break
+
+        new_last_id = ""
+        for dev in batch:
+            dev_id = str(dev.get("id") or dev.get("devId") or "").strip()
+            if dev_id:
+                new_last_id = dev_id
+                if dev_id not in seen_ids:
+                    seen_ids.add(dev_id)
+                    devices.append(dev)
+
+        if len(batch) < page_size or not new_last_id or new_last_id == last_id:
+            break
+        last_id = new_last_id
+
     sensors: list[dict[str, str]] = []
     for dev in devices:
-        if not isinstance(dev, dict):
-            continue
-        cat = str(dev.get("category") or "").lower()
-        name = str(dev.get("name") or "")
-        dev_id = str(dev.get("id") or "")
+        dev_id = str(dev.get("id") or dev.get("devId") or "").strip()
         if not dev_id:
             continue
+        cat = str(dev.get("category") or "").strip().lower()
+        name = ""
+        for cand in (dev.get("custom_name"), dev.get("customName"), dev.get("name")):
+            s = str(cand or "").strip()
+            if s:
+                name = s
+                break
         if "co2" in cat or "co2" in name.lower() or cat in ("co2bj", "hjjcy"):
             sensors.append({"id": dev_id, "name": name or f"Tuya {dev_id[:6]}"})
     return sensors
 
 
 def fetch_tuya_sensor_reading(sensor_id: str) -> dict[str, Any]:
-    if not sensor_id:
+    clean_id = str(sensor_id or "").strip()
+    if not clean_id:
         return {}
-    data = tuya_request(f"/v1.0/iot-03/devices/{urllib.parse.quote(sensor_id)}/status", method="GET")
-    items = data.get("result") if isinstance(data.get("result"), list) else []
+    data = tuya_request(f"/v2.0/cloud/thing/{urllib.parse.quote(clean_id)}/shadow/properties", method="GET")
+    if not isinstance(data, dict) or not data.get("success"):
+        return {}
+    items = _extract_tuya_properties_list(data)
     co2_val: float | None = None
     temp_val: float | None = None
     hum_val: float | None = None
 
     for item in items:
-        if not isinstance(item, dict):
+        code = str(item.get("code") or item.get("dp_code") or "").strip().lower()
+        if not code or "calibration" in code or "offset" in code or "alarm" in code:
             continue
-        code = str(item.get("code") or "").lower()
         val = item.get("value")
+        if val is None or isinstance(val, bool):
+            continue
         try:
             num = float(val)
         except (TypeError, ValueError):
@@ -559,4 +617,4 @@ def poll_sensor_branch(
         "humidity": q_hum,
         "ok": True,
     }
-# BUILD_END: bld-20261206T1128Z-7f3a9c12 | src/sensors.py | remove unused parse_prana_operational_state
+# BUILD_END: bld-20261214T0930Z-e2c4a801 | src/sensors.py | migrate Tuya sensor listing and reading to OpenAPI v2.0

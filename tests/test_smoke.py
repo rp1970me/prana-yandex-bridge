@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T0915Z-a3e1c901 | tests/test_smoke.py
+# FILE_BUILD: bld-20261214T0930Z-e2c4a801 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -1051,6 +1051,67 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
                 self.assertIn(marker, res["body"], f"tab={tab}")
 
 
+    def test_tuya_sensors_openapi_v2_only(self) -> None:
+        sensors_src = (SRC_DIR / "sensors.py").read_text(encoding="utf-8")
+        self.assertNotIn("/v1.0/iot-", sensors_src)
+
+        called_paths: list[str] = []
+
+        def fake_tuya_list(path_with_query: str, method: str = "GET", body=None):
+            called_paths.append(path_with_query)
+            if "last_id=" not in path_with_query:
+                return {
+                    "success": True,
+                    "result": [
+                        {"id": "d1", "category": "co2bj", "name": "Sensor 1"},
+                        {"id": "d2", "category": "wnykq", "name": "IR Hub"},
+                    ],
+                }
+            return {
+                "success": True,
+                "result": [
+                    {"id": "d3", "category": "qt", "custom_name": "Bedroom CO2"},
+                ],
+            }
+
+        with (
+            patch.object(sensors, "TUYA_CLIENT_ID", "cid"),
+            patch.object(sensors, "TUYA_SECRET", "csec"),
+            patch.object(sensors, "tuya_request", side_effect=fake_tuya_list),
+        ):
+            found = sensors.list_tuya_co2_sensors(page_size=2, max_pages=5)
+        self.assertEqual(found, [
+            {"id": "d1", "name": "Sensor 1"},
+            {"id": "d3", "name": "Bedroom CO2"},
+        ])
+        self.assertTrue(all(p.startswith("/v2.0/cloud/thing/device?") for p in called_paths))
+
+        def fake_tuya_props(path_with_query: str, method: str = "GET", body=None):
+            called_paths.append(path_with_query)
+            return {
+                "success": True,
+                "result": {
+                    "properties": [
+                        {"code": "temp_calibration", "value": 99},
+                        {"code": "co2_alarm", "value": 2000},
+                        {"code": "co2_value", "value": 815},
+                        {"code": "temp_current", "value": 0.0},
+                        {"code": "humidity_value", "value": 475},
+                        {"code": "bad_bool", "value": True},
+                    ]
+                },
+            }
+
+        called_paths.clear()
+        with patch.object(sensors, "tuya_request", side_effect=fake_tuya_props):
+            reading = sensors.fetch_tuya_sensor_reading("d3")
+        self.assertEqual(called_paths, ["/v2.0/cloud/thing/d3/shadow/properties"])
+        self.assertEqual(reading, {"co2_ppm": 815.0, "temperature": 0.0, "humidity": 47.5})
+
+        with patch.object(sensors, "tuya_request", return_value={"success": False, "code": 500}):
+            self.assertEqual(sensors.fetch_tuya_sensor_reading("d3"), {})
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261214T0915Z-a3e1c901 | tests/test_smoke.py | add /settings all-tabs availability smoke test
+# BUILD_END: bld-20261214T0930Z-e2c4a801 | tests/test_smoke.py | add Tuya OpenAPI v2.0 sensor listing and reading tests
