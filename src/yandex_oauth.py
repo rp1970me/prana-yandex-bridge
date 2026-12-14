@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261213T1010Z-8a3c9e14 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261214T0650Z-a6d5a833 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -26,8 +26,13 @@ from storage import (
     compute_next_window_boundary_utc,
     load_device_regulation_rule,
     resolve_effective_window,
+    apply_prana_room_profile,
+    is_prana_rule_matching_profile,
     load_lookahead_state,
+    load_prana_room_profiles,
     normalize_hhmm,
+    save_lookahead_state,
+    save_prana_room_profile,
     save_applied_state,
     save_device_configs_async,
     save_device_regulation_rule,
@@ -572,9 +577,6 @@ def _render_control_tab(
 
     win_start = normalize_hhmm(rule.get("window_start"))
     win_end = normalize_hhmm(rule.get("window_end"))
-    yellow_ppm = int(round(float(rule.get("yellow_ppm") if rule.get("yellow_ppm") is not None else 700)))
-    red_ppm = int(round(float(rule.get("red_ppm") if rule.get("red_ppm") is not None else 1100)))
-    hyst_ppm = int(round(float(rule.get("hysteresis_ppm") if rule.get("hysteresis_ppm") is not None else 50)))
 
     co2_str = f"{_fmt_num(ls.get('co2_ppm'), ' ppm', digits=0)}"
     temp_str = f"{_fmt_num(ls.get('temperature'), ' °C', digits=1)}"
@@ -673,9 +675,93 @@ def _render_control_tab(
 </form>
 </div>"""
 
+    return selector_html + status_html + cmd_html + modes_html
+
+
+def _render_profiles_tab(
+    devices: list[dict[str, Any]],
+    rules_by_id: dict[str, dict[str, Any]],
+    user_id: str,
+    req_dev_id: str,
+    active_tz: ZoneInfo,
+) -> str:
+    ordered, dev, dev_id = _select_active_device(devices, req_dev_id)
+    if not dev:
+        return _render_no_devices_notice()
+
+    selector_html = _render_device_selector_form("profiles", ordered, dev_id)
+    dev_name = str(dev.get("name") or dev_id).strip()
+    rule = rules_by_id.get(dev_id) or {}
+    cur_profile_id = str(rule.get("profile_id") or "").strip()
+    profiles = load_prana_room_profiles(user_id, wait_timeout=1.5)
+    dev_q = urllib.parse.quote(dev_id)
+
+    if profiles:
+        matched_prof = next((p for p in profiles if str(p.get("profile_id") or "") == cur_profile_id), None)
+        is_modified = bool(matched_prof and not is_prana_rule_matching_profile(rule, matched_prof))
+        opts_list = [f'<option value="" {"selected" if not matched_prof else ""}>— Не выбран —</option>']
+        prof_meta: dict[str, dict[str, str]] = {"": {"desc": "", "created": "—"}}
+        for p in profiles:
+            pid = str(p.get("profile_id") or "")
+            pname = str(p.get("profile_name") or pid)
+            sel = "selected" if matched_prof and pid == cur_profile_id else ""
+            opts_list.append(f'<option value="{html.escape(pid)}" {sel}>{html.escape(pname)}</option>')
+            c_lbl = _fmt_local_ts(p.get("created_at") or p.get("updated_at"), active_tz)
+            prof_meta[pid] = {
+                "desc": str(p.get("description") or ""),
+                "created": c_lbl,
+            }
+        opts_html = "".join(opts_list)
+        active_pid = cur_profile_id if matched_prof else ""
+        first_info = prof_meta.get(active_pid, {"desc": "", "created": "—"})
+        meta_json = html.escape(json.dumps(prof_meta, ensure_ascii=False))
+        diff_badge = (
+            '<div style="margin-top:6px"><span class="badge vac">Настройки изменены вручную</span></div>'
+            if is_modified
+            else ""
+        )
+        apply_disabled = "disabled" if not matched_prof else ""
+        apply_html = f"""<div class="dev">
+<h2 style="margin-top:0">Применить профиль комнаты</h2>
+<form method="post" action="/settings?tab=profiles&device_id={dev_q}">
+<input type="hidden" name="action" value="control_apply_profile">
+<input type="hidden" name="device_id" value="{html.escape(dev_id)}">
+<label for="ctrl_room_profile">Выберите профиль из БД</label>
+<select id="ctrl_room_profile" name="profile_id" data-profiles="{meta_json}" onchange="var m=JSON.parse(this.getAttribute('data-profiles')||'{{}}');var x=m[this.value]||{{}};var d=document.getElementById('ctrl_profile_desc');if(d)d.textContent=x.desc||'';var c=document.getElementById('ctrl_profile_created');if(c)c.textContent=x.created||'—';var b=document.getElementById('ctrl_profile_apply_btn');if(b)b.disabled=!this.value;">
+{opts_html}
+</select>
+{diff_badge}
+<div class="meta" style="margin-top:8px">Создан: <strong id="ctrl_profile_created">{html.escape(first_info["created"])}</strong></div>
+<div id="ctrl_profile_desc" class="meta" style="margin-top:4px">{html.escape(first_info["desc"])}</div>
+<button id="ctrl_profile_apply_btn" type="submit" class="btn-neutral" style="margin-top:8px" {apply_disabled}>Применить профиль</button>
+</form>
+</div>"""
+    else:
+        apply_html = '<div class="dev"><h2 style="margin-top:0">Применить профиль комнаты</h2><div class="meta">Сохранённых профилей в БД пока нет.</div></div>'
+
+    win_start = normalize_hhmm(rule.get("window_start"))
+    win_end = normalize_hhmm(rule.get("window_end"))
+    yellow_ppm = int(round(float(rule.get("yellow_ppm") if rule.get("yellow_ppm") is not None else 700)))
+    red_ppm = int(round(float(rule.get("red_ppm") if rule.get("red_ppm") is not None else 1100)))
+    hyst_ppm = int(round(float(rule.get("hysteresis_ppm") if rule.get("hysteresis_ppm") is not None else 50)))
+
+    save_html = f"""<div class="dev">
+<h2 style="margin-top:0">Сохранить текущие настройки как профиль</h2>
+<div class="meta">Будут сохранены все текущие правила контура устройства <code>{html.escape(dev_name)}</code>. Привязка текущего устройства к выбранному профилю при сохранении не меняется.</div>
+<form method="post" action="/settings?tab=profiles&device_id={dev_q}">
+<input type="hidden" name="action" value="profile_save">
+<input type="hidden" name="device_id" value="{html.escape(dev_id)}">
+<label for="prof_new_name">Название профиля</label>
+<input id="prof_new_name" type="text" name="profile_name" required maxlength="80" placeholder="Например: Спальня (ночь)">
+<label for="prof_new_desc">Описание</label>
+<input id="prof_new_desc" type="text" name="description" maxlength="400" placeholder="Необязательно — если оставить пустым, заполнится сводкой параметров">
+<button type="submit" style="margin-top:10px">Сохранить профиль</button>
+</form>
+</div>"""
+
     params_html = f"""<div class="dev">
 <h2 style="margin-top:0">Параметры контура регулирования</h2>
-<form method="post" action="/settings?tab=control&device_id={urllib.parse.quote(dev_id)}">
+<form method="post" action="/settings?tab=profiles&device_id={dev_q}">
 <input type="hidden" name="action" value="control_params">
 <input type="hidden" name="device_id" value="{html.escape(dev_id)}">
 <div class="row">
@@ -688,7 +774,7 @@ def _render_control_tab(
     <input id="ctrl_win_end" type="time" name="win_end" value="{html.escape(win_end)}">
   </div>
 </div>
-<div class="meta">Пустые поля = круглосуточно 24/7; поддерживается ночное окно (например, 21:00 – 10:00).</div>
+<div class="meta">Пустые поля = круглосуточно 24/7; поддерживается ночное окно (например, 22:00 – 10:00).</div>
 <div class="row">
   <div>
     <label for="ctrl_yellow">Порог Жёлтый (ppm)</label>
@@ -707,7 +793,7 @@ def _render_control_tab(
 </form>
 </div>"""
 
-    return selector_html + status_html + cmd_html + modes_html + params_html
+    return selector_html + apply_html + save_html + params_html
 
 
 def _render_device_params_tables(
@@ -745,6 +831,7 @@ def _render_device_params_tables(
         ("co2_ppm (level)", co2_str, "Последнее измерение CO₂ и уровень", False),
         ("temperature / humidity", temp_hum, "Последние показания температуры и влажности", False),
         ("Пороги и скорости (co2_regulation_rules)", "", "", True),
+        ("profile_id", str(rule.get("profile_id") or "—"), "Идентификатор привязанного профиля комнаты", False),
         ("yellow_ppm / red_ppm", f"{_fmt_num(rule.get('yellow_ppm', 700), digits=0)} / {_fmt_num(rule.get('red_ppm', 1100), digits=0)} ppm", "Пороги перехода в жёлтую и красную зоны", False),
         ("hysteresis_ppm", _fmt_num(rule.get("hysteresis_ppm", 50), " ppm", digits=0), "Гистерезис при снижении CO₂", False),
         ("speed_green / yellow / red", f"{rule.get('speed_green') or 'quiet'} / {rule.get('speed_yellow') or 'low'} / {rule.get('speed_red') or 'medium'}", "Целевые скорости для зон CO₂", False),
@@ -1389,8 +1476,8 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
             notice = _toast_html("err", f"Привязки сохранены, но возникла ошибка:{tz_err}.")
         else:
             notice = _toast_html("ok", "Привязки сохранены.")
-    elif method == "POST" and post_action in ("control_cmd", "control_modes", "control_params"):
-        post_tab = "control"
+    elif method == "POST" and post_action in ("control_cmd", "control_modes", "control_params", "control_apply_profile", "profile_save"):
+        post_tab = "profiles" if post_action in ("control_apply_profile", "profile_save", "control_params") else "control"
         devs_now = cfg.get("devices", [])
         target_dev = next((d for d in devs_now if str(d.get("id") or "").strip() == req_dev_id), None)
         if not target_dev:
@@ -1500,6 +1587,21 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
                             notice = _toast_html("err", "Ошибка: не удалось сохранить завершение цикла в YDB.")
             else:
                 notice = _toast_html("err", f"Неизвестная команда режима: {mode_cmd or '—'}.")
+        elif post_action == "control_apply_profile":
+            profile_id = str(form.get("profile_id") or "").strip()
+            ok_p, prof_label = apply_prana_room_profile(user_id, req_dev_id, profile_id, wait_timeout=1.5)
+            if ok_p:
+                notice = _toast_html("ok", f"Профиль «{prof_label}» применён.")
+            else:
+                notice = _toast_html("err", f"Не удалось применить профиль ({prof_label}).")
+        elif post_action == "profile_save":
+            prof_name = str(form.get("profile_name") or "").strip()
+            prof_desc = str(form.get("description") or "").strip()
+            ok_p, prof_label, _ = save_prana_room_profile(user_id, req_dev_id, prof_name, prof_desc, wait_timeout=1.5)
+            if ok_p:
+                notice = _toast_html("ok", f"Профиль «{prof_label}» сохранён в БД.")
+            else:
+                notice = _toast_html("err", f"Не удалось сохранить профиль ({prof_label}).")
         elif post_action == "control_params":
             dev_name = str(target_dev.get("name") or req_dev_id).strip()
             rule = load_device_regulation_rule(user_id, req_dev_id, device_name=dev_name, ensure_row=True)
@@ -1547,7 +1649,7 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
                 notice = _toast_html("ok", "Параметры контура сохранены.")
 
     raw_tab = post_tab or str(q_params.get("tab") or "").strip().lower()
-    active_tab = raw_tab if raw_tab in ("control", "params", "history", "settings") else "settings"
+    active_tab = raw_tab if raw_tab in ("control", "params", "profiles", "history", "settings") else "settings"
 
     active_tz_name = get_user_tz_name(user_id)
     active_tz_raw = get_user_tz(user_id)
@@ -1562,6 +1664,7 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
         '<div class="tabs">'
         f'<a class="tab {"active" if active_tab == "control" else ""}" href="/settings?tab=control{dev_suffix}">Управление</a>'
         f'<a class="tab {"active" if active_tab == "params" else ""}" href="/settings?tab=params{dev_suffix}">Параметры</a>'
+        f'<a class="tab {"active" if active_tab == "profiles" else ""}" href="/settings?tab=profiles{dev_suffix}">Профили</a>'
         f'<a class="tab {"active" if active_tab == "history" else ""}" href="/settings?tab=history{dev_suffix}">История</a>'
         f'<a class="tab {"active" if active_tab == "settings" else ""}" href="/settings">Настройки</a>'
         '</div>'
@@ -1585,6 +1688,14 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
             rules_by_id = {active_dev_id: load_device_regulation_rule(user_id, active_dev_id, device_name=dname, ensure_row=False)} if active_dev_id else {}
             lookahead_by_id = {active_dev_id: load_lookahead_state(user_id, active_dev_id, wait_timeout=1.5)} if active_dev_id else {}
             main_html = _render_device_params_tables(devices_list, rules_by_id, lookahead_by_id, active_tz, req_dev_id=req_dev_id)
+    elif active_tab == "profiles":
+        if not devices_list:
+            main_html = _render_no_devices_notice()
+        else:
+            _, active_dev, active_dev_id = _select_active_device(devices_list, req_dev_id)
+            dname = str((active_dev or {}).get("name") or active_dev_id)
+            rules_by_id = {active_dev_id: load_device_regulation_rule(user_id, active_dev_id, device_name=dname, ensure_row=False)} if active_dev_id else {}
+            main_html = _render_profiles_tab(devices_list, rules_by_id, user_id, req_dev_id, active_tz)
     elif active_tab == "history":
         if not devices_list:
             main_html = _render_no_devices_notice()
@@ -1639,4 +1750,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки устройств Prana", body, extra_headers)
-# BUILD_END: bld-20261213T1010Z-8a3c9e14 | src/yandex_oauth.py | add early cycle start/stop and PNG PWA icons
+# BUILD_END: bld-20261214T0650Z-a6d5a833 | src/yandex_oauth.py | move control_params to profiles tab, add prana_room_profiles UI and fix save_lookahead_state import

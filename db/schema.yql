@@ -1,4 +1,4 @@
--- FILE_BUILD: bld-20261213T1010Z-8a3c9e14 | db/schema.yql
+-- FILE_BUILD: bld-20261214T0650Z-9c27d83a | db/schema.yql
 -- YDB DDL schema for Prana Yandex Bridge
 -- Database: /ru-central1/b1gkboi7c3gsfri54ep9/etnu729ga3o5ar7gemj5 (grpcs://ydb.serverless.yandexcloud.net:2135)
 -- Updated (UTC): 2026-12-10T08:48:00Z
@@ -57,6 +57,7 @@ CREATE TABLE co2_regulation_rules (
     user_id Utf8 NOT NULL,
     device_id Utf8 NOT NULL,
     device_name Utf8,
+    profile_id Utf8,
     predictive_enabled Bool,
     yellow_ppm Double,
     red_ppm Double,
@@ -94,6 +95,32 @@ CREATE TABLE co2_lookahead_state (
     PRIMARY KEY (user_id, device_id)
 );
 
+CREATE TABLE prana_room_profiles (
+    user_id Utf8 NOT NULL,
+    profile_id Utf8 NOT NULL,
+    profile_name Utf8,
+    description Utf8,
+    predictive_enabled Bool,
+    yellow_ppm Double,
+    red_ppm Double,
+    hysteresis_ppm Double,
+    window_minutes Int32,
+    look_ahead_minutes Int32,
+    min_r2 Double,
+    min_slope_ppm_h Double,
+    min_hold_minutes Int32,
+    min_points Int32,
+    ignore_negative_slope Bool,
+    speed_green Utf8,
+    speed_yellow Utf8,
+    speed_red Utf8,
+    window_start Utf8,
+    window_end Utf8,
+    created_at Timestamp,
+    updated_at Timestamp,
+    PRIMARY KEY (user_id, profile_id)
+);
+
 CREATE TABLE device_states_backup (
     user_id Utf8 NOT NULL,
     device_id Utf8 NOT NULL,
@@ -113,4 +140,4 @@ CREATE TABLE device_states_backup (
     updated_at Timestamp,
     PRIMARY KEY (user_id, device_id)
 );
--- BUILD_END: bld-20261213T1010Z-8a3c9e14 | db/schema.yql | add window_override_mode and window_override_until to co2_lookahead_state
+-- BUILD_END: bld-20261214T0650Z-9c27d83a | db/schema.yql | add prana_room_profiles table and profile_id column

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261212T1125Z-4f7c2a91 | .github/workflows/deploy.yml
+# FILE_BUILD: bld-20261214T0650Z-da226112 | .github/workflows/deploy.yml
 name: Deploy Prana Bridge & Sync Code
 
 on:
@@ -20,6 +20,139 @@ jobs:
 
       - name: Validate Python syntax
         run: python3 -m py_compile src/*.py
+
+      - name: Check undefined names and unused imports
+        run: |
+          python3 - << 'EOF'
+          import ast, builtins, sys
+          from pathlib import Path
+
+          BUILTIN_NAMES = set(dir(builtins)) | {"__name__", "__file__", "__doc__", "__package__"}
+
+          def collect_assigned(node):
+              names = set()
+              if isinstance(node, ast.Name):
+                  names.add(node.id)
+              elif isinstance(node, (ast.Tuple, ast.List)):
+                  for elt in node.elts:
+                      names |= collect_assigned(elt)
+              elif isinstance(node, ast.Starred):
+                  names |= collect_assigned(node.value)
+              return names
+
+          def check_scope(stmts, outer_names):
+              local_defs = set()
+              imports = []
+              def walk_same_scope(node):
+                  if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                      local_defs.add(node.name)
+                      return
+                  if isinstance(node, (ast.Import, ast.ImportFrom)):
+                      for alias in node.names:
+                          asname = alias.asname or alias.name.split(".")[0]
+                          local_defs.add(asname)
+                          imports.append((node.lineno, asname))
+                  elif isinstance(node, ast.Assign):
+                      for t in node.targets:
+                          local_defs.update(collect_assigned(t))
+                  elif isinstance(node, ast.AnnAssign) and node.target:
+                      local_defs.update(collect_assigned(node.target))
+                  elif isinstance(node, ast.AugAssign):
+                      local_defs.update(collect_assigned(node.target))
+                  elif isinstance(node, (ast.For, ast.AsyncFor)):
+                      local_defs.update(collect_assigned(node.target))
+                  elif isinstance(node, ast.With):
+                      for item in node.items:
+                          if item.optional_vars:
+                              local_defs.update(collect_assigned(item.optional_vars))
+                  elif isinstance(node, ast.Try):
+                      for h in node.handlers:
+                          if h.name:
+                              local_defs.add(h.name)
+                  elif isinstance(node, ast.NamedExpr):
+                      local_defs.add(node.target.id)
+                  for child in ast.iter_child_nodes(node):
+                      walk_same_scope(child)
+              for st in stmts:
+                  walk_same_scope(st)
+
+              known = outer_names | local_defs
+              used = set()
+              undefined = []
+
+              def scan_expr(node, env):
+                  if isinstance(node, ast.Name):
+                      if isinstance(node.ctx, ast.Load):
+                          used.add(node.id)
+                          if node.id not in env:
+                              undefined.append((node.lineno, node.id))
+                      return
+                  if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                      for d in node.decorator_list:
+                          scan_expr(d, env)
+                      for d in node.args.defaults + [x for x in node.args.kw_defaults if x is not None]:
+                          scan_expr(d, env)
+                      if node.returns:
+                          scan_expr(node.returns, env)
+                      for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs + ([node.args.vararg] if node.args.vararg else []) + ([node.args.kwarg] if node.args.kwarg else []):
+                          if a.annotation:
+                              scan_expr(a.annotation, env)
+                      arg_names = {a.arg for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs}
+                      if node.args.vararg: arg_names.add(node.args.vararg.arg)
+                      if node.args.kwarg: arg_names.add(node.args.kwarg.arg)
+                      sub_u, sub_undef, _ = check_scope(node.body, env | arg_names)
+                      used.update(sub_u)
+                      undefined.extend(sub_undef)
+                      return
+                  if isinstance(node, ast.ClassDef):
+                      for b in node.bases + node.keywords + node.decorator_list:
+                          scan_expr(b, env)
+                      sub_u, sub_undef, _ = check_scope(node.body, env)
+                      used.update(sub_u)
+                      undefined.extend(sub_undef)
+                      return
+                  if isinstance(node, ast.Lambda):
+                      arg_names = {a.arg for a in node.args.posonlyargs + node.args.args + node.args.kwonlyargs}
+                      if node.args.vararg: arg_names.add(node.args.vararg.arg)
+                      if node.args.kwarg: arg_names.add(node.args.kwarg.arg)
+                      scan_expr(node.body, env | arg_names)
+                      return
+                  if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+                      comp_env = set(env)
+                      for gen in node.generators:
+                          scan_expr(gen.iter, comp_env)
+                          comp_env |= collect_assigned(gen.target)
+                          for if_c in gen.ifs:
+                              scan_expr(if_c, comp_env)
+                      if isinstance(node, ast.DictComp):
+                          scan_expr(node.key, comp_env)
+                          scan_expr(node.value, comp_env)
+                      else:
+                          scan_expr(node.elt, comp_env)
+                      return
+                  for child in ast.iter_child_nodes(node):
+                      scan_expr(child, env)
+
+              for st in stmts:
+                  scan_expr(st, known)
+              unused = [(ln, nm) for ln, nm in imports if nm not in used]
+              return used, undefined, unused
+
+          undef_cnt = 0
+          unused_cnt = 0
+          for p in sorted(Path("src").glob("*.py")):
+              tree = ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
+              _, undef, unused = check_scope(tree.body, BUILTIN_NAMES)
+              for ln, nm in undef:
+                  print(f"ERROR: undefined name '{nm}' in {p}:{ln}")
+                  undef_cnt += 1
+              for ln, nm in unused:
+                  print(f"WARN: unused import '{nm}' in {p}:{ln}")
+                  unused_cnt += 1
+          print(f"AST static check: {undef_cnt} undefined names, {unused_cnt} unused import warnings")
+          if undef_cnt > 0:
+              sys.exit(1)
+          EOF
 
       - name: Check deployment secrets
         id: check_secrets
@@ -199,4 +332,4 @@ jobs:
               raise SystemExit(res.returncode)
           EOF
           rm -rf versions.json deploy-package.zip build_src
-# BUILD_END: bld-20261212T1125Z-4f7c2a91 | .github/workflows/deploy.yml | preinstall requirements in GitHub Actions and deploy via Object Storage package
+# BUILD_END: bld-20261214T0650Z-da226112 | .github/workflows/deploy.yml | add AST undefined-name check before packaging

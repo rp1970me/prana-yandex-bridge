@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261213T1010Z-8a3c9e14 | tests/test_smoke.py
+# FILE_BUILD: bld-20261214T0650Z-be914643 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -26,7 +26,6 @@ import config  # noqa: E402
 import index  # noqa: E402
 import sensors  # noqa: E402
 import storage  # noqa: E402
-import telemetry_trigger  # noqa: E402
 import yandex_oauth  # noqa: E402
 import yandex_ui_api  # noqa: E402
 
@@ -616,7 +615,8 @@ class SmokeBuildHygieneTest(unittest.TestCase):
             self.assertIn('<button type="submit" disabled>Применить скорость и подогрев</button>', body)
             self.assertIn('<button type="submit" name="mode_cmd" value="resume" class="btn-neutral is-active">Пауза авто (Pause)</button>', body)
             self.assertIn('<button type="submit" name="mode_cmd" value="vac_off" class="btn-neutral is-active">Отпуск (Vacation)</button>', body)
-            self.assertIn('<button type="submit">Сохранить параметры контура</button>', body)
+            self.assertNotIn("control_params", body)
+            self.assertIn("tab=profiles", body)
 
     def test_top_toast_notifications_and_error_diagnostics(self) -> None:
         cookie_token = yandex_oauth.pack_token({"user_id": "prana-u1", "email": "u@e.c", "password": "p", "ts": 1700000000})
@@ -811,6 +811,157 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
         self.assertFalse(info_out["in_window"])
         self.assertTrue(info_out["override_active"])
 
+
+    def test_prana_room_profiles_schema_and_apply(self) -> None:
+        schema_text = (ROOT_DIR / "db" / "schema.yql").read_text(encoding="utf-8")
+        self.assertIn("CREATE TABLE prana_room_profiles", schema_text)
+        self.assertIn("profile_id Utf8", schema_text)
+        self.assertIn("created_at Timestamp", schema_text)
+
+        sample_prof = [{
+            "user_id": "prana-u",
+            "profile_id": "bedroom",
+            "profile_name": "Спальня",
+            "description": "22:00–10:00",
+            "predictive_enabled": True,
+            "yellow_ppm": 750.0,
+            "red_ppm": 1100.0,
+            "hysteresis_ppm": 50.0,
+            "window_minutes": 60,
+            "look_ahead_minutes": 60,
+            "min_r2": 0.6,
+            "min_slope_ppm_h": 30.0,
+            "min_hold_minutes": 30,
+            "min_points": 10,
+            "ignore_negative_slope": True,
+            "speed_green": "low",
+            "speed_yellow": "medium",
+            "speed_red": "high",
+            "window_start": "22:00",
+            "window_end": "10:00",
+            "created_at": "2026-12-14T06:00:00Z",
+            "updated_at": "2026-12-14T06:00:00Z",
+        }]
+
+        captured_calls = []
+        def _fake_ydb_exec(q, params=None, wait_timeout=1.5, read_only=False):
+            captured_calls.append((q, dict(params or {})))
+            return []
+
+        cfg = {"devices": [{"id": "p-1", "name": "BEDROOM", "auto_co2": True, "state": {"is_on": True, "speed": "low"}, "last_sensor": {}}]}
+        rule_matched = dict(sample_prof[0])
+        rule_matched["device_id"] = "p-1"
+        rule_matched["device_name"] = "BEDROOM"
+
+        with (
+            patch.object(storage, "load_device_configs", return_value=cfg),
+            patch.object(storage, "load_device_regulation_rule", return_value=dict(rule_matched)),
+            patch.object(storage, "_ensure_regulation_tables"),
+            patch.object(storage, "_ydb_exec", side_effect=_fake_ydb_exec),
+            patch.object(storage, "append_log"),
+        ):
+            ok_s, lbl_s, pid_s = storage.save_prana_room_profile("prana-u", "p-1", "Мой профиль", "")
+        self.assertTrue(ok_s)
+        self.assertEqual(lbl_s, "Мой профиль")
+        self.assertTrue(len(pid_s) >= 32)
+        self.assertIn("UPSERT INTO prana_room_profiles", captured_calls[0][0])
+
+        cookie_token = yandex_oauth.pack_token({"user_id": "prana-u", "email": "u@e.c", "password": "p", "ts": 1700000000})
+        headers = {"Cookie": f"prana_settings_auth={cookie_token}"}
+        rule_modified = dict(rule_matched, red_ppm=1200.0)
+        with (
+            patch.object(yandex_oauth, "save_user_credentials"),
+            patch.object(yandex_oauth, "load_device_configs", return_value=cfg),
+            patch.object(yandex_oauth, "get_user_tz_name", return_value="Europe/Podgorica"),
+            patch.object(yandex_oauth, "get_user_tz", return_value=ZoneInfo("Europe/Podgorica")),
+            patch.object(yandex_oauth, "load_device_regulation_rule", return_value=rule_modified),
+            patch.object(yandex_oauth, "load_prana_room_profiles", return_value=sample_prof),
+        ):
+            prof_res = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "profiles"}})
+        self.assertEqual(prof_res["statusCode"], 200)
+        self.assertIn("control_apply_profile", prof_res["body"])
+        self.assertIn("profile_save", prof_res["body"])
+        self.assertIn("control_params", prof_res["body"])
+        self.assertIn('<option value="bedroom" selected>Спальня</option>', prof_res["body"])
+        self.assertIn("Настройки изменены вручную", prof_res["body"])
+
+        # POST cycle_start must not raise NameError for save_lookahead_state
+        with (
+            patch.object(yandex_oauth, "save_user_credentials"),
+            patch.object(yandex_oauth, "load_device_configs", return_value=cfg),
+            patch.object(yandex_oauth, "get_user_tz_name", return_value="Europe/Podgorica"),
+            patch.object(yandex_oauth, "get_user_tz", return_value=ZoneInfo("Europe/Podgorica")),
+            patch.object(yandex_oauth, "load_device_regulation_rule", return_value=rule_matched),
+            patch.object(yandex_oauth, "load_lookahead_state", return_value={}),
+            patch.object(yandex_oauth, "save_lookahead_state", return_value=True) as mock_save_lh,
+            patch.object(yandex_oauth, "append_log"),
+        ):
+            cyc_res = yandex_oauth.handle_settings({
+                "httpMethod": "POST",
+                "headers": headers,
+                "body": "action=control_modes&device_id=p-1&mode_cmd=cycle_start",
+            })
+        self.assertEqual(cyc_res["statusCode"], 200)
+        mock_save_lh.assert_called_once()
+
+    def test_in_window_auto_on_quiet_and_spike_smoothing(self) -> None:
+        t0 = datetime(2026, 12, 14, 4, 48, tzinfo=timezone.utc)
+        pts = [
+            (t0, 1540.0),
+            (t0 + timedelta(minutes=3), 1535.0),
+            (t0 + timedelta(minutes=6), 1695.0),
+            (t0 + timedelta(minutes=9), 1500.0),
+            (t0 + timedelta(minutes=12), 1495.0),
+        ]
+        sm = automation._smooth_co2_points(pts, smooth_points=3)
+        self.assertEqual(sm[2][1], 1535.0)
+
+        spike_last = pts[:2] + [(t0 + timedelta(minutes=6), 1695.0)]
+        sm_last = automation._smooth_co2_points(spike_last, smooth_points=3)
+        self.assertEqual(sm_last[-1][1], 1540.0)
+
+        cfg = {
+            "email": "u@e.c",
+            "password": "p",
+            "devices": [{
+                "id": "p-1",
+                "name": "BEDROOM",
+                "co2_source": "tuya",
+                "sensor_id": "s-1",
+                "auto_co2": True,
+                "vacation_mode": False,
+                "state": {"is_on": False, "speed": "low", "mini_heater": False, "defrost": False},
+                "last_sensor": {},
+            }],
+        }
+        rule = {
+            "yellow_ppm": 750.0,
+            "red_ppm": 1100.0,
+            "hysteresis_ppm": 50.0,
+            "window_start": "",
+            "window_end": "",
+            "min_hold_minutes": 30,
+        }
+        cmds = []
+        analytics = []
+        with (
+            patch.object(automation, "list_all_user_configs", return_value=[("prana-u", cfg)]),
+            patch.object(automation, "load_device_regulation_rule", return_value=rule),
+            patch.object(automation, "load_lookahead_state", return_value={}),
+            patch.object(automation, "poll_sensor_branch", return_value={"ok": True, "co2_ppm": 900.0, "temperature": 19.0, "humidity": 45.0}),
+            patch.object(automation, "save_sensor_state"),
+            patch.object(automation, "apply_prana_command", side_effect=lambda u, e, p, d, is_on=True, speed=None: cmds.append((is_on, speed)) or {"ok": True}),
+            patch.object(automation, "append_analytics_row", side_effect=lambda u, r: analytics.append(r)),
+            patch.object(automation, "append_log"),
+        ):
+            res = automation.run_cron_automation()
+        self.assertEqual(res["changed"], 1)
+        self.assertEqual(cmds, [(True, "quiet")])
+        self.assertEqual(len(analytics), 1)
+        self.assertEqual(analytics[0]["applied_speed"], "quiet")
+        self.assertEqual(analytics[0]["status"], "auto_on")
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261213T1010Z-8a3c9e14 | tests/test_smoke.py | add smoke tests for window override and PNG PWA icons
+# BUILD_END: bld-20261214T0650Z-be914643 | tests/test_smoke.py | add prana_room_profiles, cycle_start, auto-on quiet, and spike smoothing tests

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261213T1010Z-8a3c9e14 | src/automation.py
+# FILE_BUILD: bld-20261214T0650Z-677d4a1a | src/automation.py
 import math
 import time
 from datetime import datetime, timedelta, timezone
@@ -211,6 +211,26 @@ _SPEED_RANK = {
 }
 
 
+def _smooth_co2_points(
+    points: list[tuple[datetime, float]],
+    smooth_points: int = 3,
+    spike_delta_ppm: float = 100.0,
+) -> list[tuple[datetime, float]]:
+    n = len(points)
+    if n < 3 or smooth_points < 3:
+        return list(points)
+    out: list[tuple[datetime, float]] = [points[0]]
+    for i in range(1, n - 1):
+        med = sorted((points[i - 1][1], points[i][1], points[i + 1][1]))[1]
+        out.append((points[i][0], med))
+    last_ts, last_val = points[-1]
+    prev_val = out[-1][1]
+    if abs(last_val - prev_val) > spike_delta_ppm:
+        last_val = sorted((points[-3][1], points[-2][1], points[-1][1]))[1]
+    out.append((last_ts, last_val))
+    return out
+
+
 def _compute_ols_trend(
     points: list[tuple[datetime, float]],
     min_points: int = 10,
@@ -353,6 +373,7 @@ def _evaluate_predictive_control(
     trend_valid = False
     predicted_co2: float | None = None
     eff_co2 = co2_val
+    eval_co2 = co2_val
     reason = "reactive_only"
 
     if not rule.get("predictive_enabled", True):
@@ -366,10 +387,14 @@ def _evaluate_predictive_control(
         )
         if not pts or (now_utc - pts[-1][0]).total_seconds() >= 5.0:
             pts.append((now_utc, co2_val))
-        slope_ppm_h, r2, n_pts = _compute_ols_trend(pts, min_points=int(rule["min_points"]))
+        smoothed_pts = _smooth_co2_points(pts, smooth_points=3)
+        eval_co2 = smoothed_pts[-1][1] if smoothed_pts else co2_val
+        slope_ppm_h, r2, n_pts = _compute_ols_trend(smoothed_pts, min_points=int(rule["min_points"]))
         if n_pts < int(rule["min_points"]) or slope_ppm_h is None or r2 is None:
+            eff_co2 = eval_co2
             reason = "insufficient_points"
         elif r2 < float(rule["min_r2"]):
+            eff_co2 = eval_co2
             reason = "low_r2"
         else:
             min_slope = float(rule["min_slope_ppm_h"])
@@ -378,12 +403,13 @@ def _evaluate_predictive_control(
             else:
                 slope_ok = abs(slope_ppm_h) >= min_slope
             if not slope_ok:
+                eff_co2 = eval_co2
                 reason = "slope_below_min"
             else:
                 trend_valid = True
-                predicted_co2 = co2_val + slope_ppm_h * (float(rule["look_ahead_minutes"]) / 60.0)
+                predicted_co2 = eval_co2 + slope_ppm_h * (float(rule["look_ahead_minutes"]) / 60.0)
                 if rule.get("ignore_negative_slope", True):
-                    eff_co2 = max(co2_val, predicted_co2)
+                    eff_co2 = max(eval_co2, predicted_co2)
                 else:
                     eff_co2 = max(0.0, predicted_co2)
 
@@ -642,6 +668,45 @@ def run_cron_automation() -> dict[str, Any]:
                     "humidity": reading.get("humidity"),
                 }
                 save_sensor_state(user_id, dev_id, clean_reading, prev_sensor=prev_sensor)
+                if auto_enabled and (not cur_on) and email and password:
+                    on_res = apply_prana_command(
+                        user_id,
+                        email,
+                        password,
+                        dev,
+                        is_on=True,
+                        speed="quiet",
+                    )
+                    ok_on = bool(on_res.get("ok"))
+                    append_log(
+                        user_id,
+                        "in_window_auto_on",
+                        {
+                            "device_id": dev_id,
+                            "speed": "quiet",
+                            "window_start": rule.get("window_start"),
+                            "window_end": rule.get("window_end"),
+                            "ok": ok_on,
+                        },
+                        level="info" if ok_on else "warn",
+                    )
+                    if ok_on:
+                        changed += 1
+                        append_analytics_row(user_id, {
+                            "device_id": dev_id,
+                            "device_name": dev_name,
+                            "co2_ppm": clean_reading.get("co2_ppm") if clean_reading.get("co2_ppm") is not None else "",
+                            "temperature_c": clean_reading.get("temperature") if clean_reading.get("temperature") is not None else "",
+                            "humidity_pct": clean_reading.get("humidity") if clean_reading.get("humidity") is not None else "",
+                            "target_speed": "quiet",
+                            "applied_speed": "quiet",
+                            "is_on": True,
+                            "mini_heater": bool(state.get("mini_heater", False)),
+                            "defrost": bool(state.get("defrost", False)),
+                            "status": "auto_on",
+                        })
+                        processed += 1
+                        continue
                 skipped_points += 1
                 processed += 1
                 continue
@@ -772,4 +837,4 @@ def run_cron_automation() -> dict[str, Any]:
         "skipped_window": skipped_window,
         "skipped_points": skipped_points,
     }
-# BUILD_END: bld-20261213T1010Z-8a3c9e14 | src/automation.py | use resolve_effective_window for early cycle start/stop
+# BUILD_END: bld-20261214T0650Z-677d4a1a | src/automation.py | add in-window auto-on in quiet mode and CO2 spike smoothing

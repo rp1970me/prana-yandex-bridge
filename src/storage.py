@@ -1,7 +1,8 @@
-# FILE_BUILD: bld-20261213T1010Z-8a3c9e14 | src/storage.py
+# FILE_BUILD: bld-20261214T0650Z-bb562621 | src/storage.py
 import json
 import math
 import threading
+import uuid
 from datetime import datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo
 from pathlib import Path
@@ -792,6 +793,7 @@ def _ensure_regulation_tables(wait_timeout: float = 2.0) -> None:
         user_id Utf8 NOT NULL,
         device_id Utf8 NOT NULL,
         device_name Utf8,
+        profile_id Utf8,
         predictive_enabled Bool,
         yellow_ppm Double,
         red_ppm Double,
@@ -831,7 +833,35 @@ def _ensure_regulation_tables(wait_timeout: float = 2.0) -> None:
             f"ALTER TABLE co2_lookahead_state ADD COLUMN {col_name} {col_type};",
             wait_timeout=wait_timeout,
         )
-    for col_name, col_type in (("window_start", "Utf8"), ("window_end", "Utf8")):
+    ddl_profiles = """
+    CREATE TABLE prana_room_profiles (
+        user_id Utf8 NOT NULL,
+        profile_id Utf8 NOT NULL,
+        profile_name Utf8,
+        description Utf8,
+        predictive_enabled Bool,
+        yellow_ppm Double,
+        red_ppm Double,
+        hysteresis_ppm Double,
+        window_minutes Int32,
+        look_ahead_minutes Int32,
+        min_r2 Double,
+        min_slope_ppm_h Double,
+        min_hold_minutes Int32,
+        min_points Int32,
+        ignore_negative_slope Bool,
+        speed_green Utf8,
+        speed_yellow Utf8,
+        speed_red Utf8,
+        window_start Utf8,
+        window_end Utf8,
+        created_at Timestamp,
+        updated_at Timestamp,
+        PRIMARY KEY (user_id, profile_id)
+    );
+    """
+    _ydb_scheme_exec(ddl_profiles, wait_timeout=wait_timeout)
+    for col_name, col_type in (("profile_id", "Utf8"), ("window_start", "Utf8"), ("window_end", "Utf8")):
         _ydb_scheme_exec(
             f"ALTER TABLE co2_regulation_rules ADD COLUMN {col_name} {col_type};",
             wait_timeout=wait_timeout,
@@ -844,6 +874,7 @@ def default_regulation_rule(user_id: str, device_id: str, device_name: str = "")
         "user_id": str(user_id or "").strip(),
         "device_id": str(device_id or "").strip(),
         "device_name": str(device_name or device_id or "").strip(),
+        "profile_id": "",
         "predictive_enabled": bool(CO2_PREDICTIVE_ENABLED),
         "yellow_ppm": float(CO2_YELLOW_PPM),
         "red_ppm": float(CO2_RED_PPM),
@@ -896,6 +927,7 @@ def save_device_regulation_rule(rule: dict[str, Any], wait_timeout: float = 2.0)
         DECLARE $uid AS Utf8;
         DECLARE $dev_id AS Utf8;
         DECLARE $dev_name AS Utf8;
+        DECLARE $profile_id AS Utf8;
         DECLARE $predictive_enabled AS Bool;
         DECLARE $yellow_ppm AS Double?;
         DECLARE $red_ppm AS Double?;
@@ -914,13 +946,13 @@ def save_device_regulation_rule(rule: dict[str, Any], wait_timeout: float = 2.0)
         DECLARE $window_end AS Utf8;
         DECLARE $now_ts AS Utf8;
         UPSERT INTO co2_regulation_rules (
-            user_id, device_id, device_name, predictive_enabled,
+            user_id, device_id, device_name, profile_id, predictive_enabled,
             yellow_ppm, red_ppm, hysteresis_ppm,
             window_minutes, look_ahead_minutes, min_r2, min_slope_ppm_h,
             min_hold_minutes, min_points, ignore_negative_slope,
             speed_green, speed_yellow, speed_red, window_start, window_end, updated_at
         ) VALUES (
-            $uid, $dev_id, $dev_name, $predictive_enabled,
+            $uid, $dev_id, $dev_name, $profile_id, $predictive_enabled,
             $yellow_ppm, $red_ppm, $hysteresis_ppm,
             $window_minutes, $look_ahead_minutes, $min_r2, $min_slope_ppm_h,
             $min_hold_minutes, $min_points, $ignore_negative_slope,
@@ -931,6 +963,7 @@ def save_device_regulation_rule(rule: dict[str, Any], wait_timeout: float = 2.0)
             "$uid": uid,
             "$dev_id": dev_id,
             "$dev_name": str(rule.get("device_name") or dev_id),
+            "$profile_id": str(rule.get("profile_id") or "").strip(),
             "$predictive_enabled": _param_bool(rule.get("predictive_enabled"), True),
             "$yellow_ppm": _opt_double(rule.get("yellow_ppm")),
             "$red_ppm": _opt_double(rule.get("red_ppm")),
@@ -974,7 +1007,7 @@ def load_device_regulation_rule(
         DECLARE $uid AS Utf8;
         DECLARE $dev_id AS Utf8;
         SELECT
-            device_name, predictive_enabled, yellow_ppm, red_ppm, hysteresis_ppm,
+            device_name, profile_id, predictive_enabled, yellow_ppm, red_ppm, hysteresis_ppm,
             window_minutes, look_ahead_minutes, min_r2, min_slope_ppm_h,
             min_hold_minutes, min_points, ignore_negative_slope,
             speed_green, speed_yellow, speed_red, window_start, window_end
@@ -987,6 +1020,7 @@ def load_device_regulation_rule(
             if r.get("predictive_enabled") is not None:
                 rule["predictive_enabled"] = bool(r.get("predictive_enabled"))
             rule["device_name"] = _decode_val(r.get("device_name")) or rule["device_name"]
+            rule["profile_id"] = str(_decode_val(r.get("profile_id")) or "").strip()
             rule["yellow_ppm"] = _pick_float(r.get("yellow_ppm"), rule["yellow_ppm"])
             rule["red_ppm"] = _pick_float(r.get("red_ppm"), rule["red_ppm"])
             rule["hysteresis_ppm"] = _pick_float(r.get("hysteresis_ppm"), rule["hysteresis_ppm"])
@@ -1515,4 +1549,247 @@ def load_co2_telemetry_range(
     except Exception as exc:
         append_log(uid, "ydb_co2_telemetry_range_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
     return out
-# BUILD_END: bld-20261213T1010Z-8a3c9e14 | src/storage.py | add window_override columns and resolve_effective_window helpers
+
+def _row_to_prana_room_profile(r: dict[str, Any], default_uid: str = "") -> dict[str, Any]:
+    return {
+        "user_id": str(_decode_val(r.get("user_id")) or default_uid),
+        "profile_id": str(_decode_val(r.get("profile_id")) or ""),
+        "profile_name": str(_decode_val(r.get("profile_name")) or _decode_val(r.get("profile_id")) or ""),
+        "description": str(_decode_val(r.get("description")) or ""),
+        "predictive_enabled": bool(r.get("predictive_enabled", True)),
+        "yellow_ppm": _opt_double(r.get("yellow_ppm")),
+        "red_ppm": _opt_double(r.get("red_ppm")),
+        "hysteresis_ppm": _opt_double(r.get("hysteresis_ppm")),
+        "window_minutes": r.get("window_minutes"),
+        "look_ahead_minutes": r.get("look_ahead_minutes"),
+        "min_r2": _opt_double(r.get("min_r2")),
+        "min_slope_ppm_h": _opt_double(r.get("min_slope_ppm_h")),
+        "min_hold_minutes": r.get("min_hold_minutes"),
+        "min_points": r.get("min_points"),
+        "ignore_negative_slope": bool(r.get("ignore_negative_slope", True)),
+        "speed_green": str(_decode_val(r.get("speed_green")) or AUTO_SPEED_GREEN).strip(),
+        "speed_yellow": str(_decode_val(r.get("speed_yellow")) or AUTO_SPEED_YELLOW).strip(),
+        "speed_red": str(_decode_val(r.get("speed_red")) or AUTO_SPEED_RED).strip(),
+        "window_start": normalize_hhmm(_decode_val(r.get("window_start"))),
+        "window_end": normalize_hhmm(_decode_val(r.get("window_end"))),
+        "created_at": (
+            _to_utc_iso(r.get("created_at"))
+            if r.get("created_at") is not None
+            else (_to_utc_iso(r.get("updated_at")) if r.get("updated_at") is not None else None)
+        ),
+        "updated_at": _to_utc_iso(r.get("updated_at")) if r.get("updated_at") is not None else None,
+    }
+
+
+def load_prana_room_profiles(user_id: str, wait_timeout: float = 1.5) -> list[dict[str, Any]]:
+    uid = str(user_id or "").strip()
+    if not uid:
+        return []
+    try:
+        _ensure_regulation_tables(wait_timeout=wait_timeout)
+        q = """
+        DECLARE $uid AS Utf8;
+        SELECT user_id, profile_id, profile_name, description, predictive_enabled,
+               yellow_ppm, red_ppm, hysteresis_ppm, window_minutes, look_ahead_minutes,
+               min_r2, min_slope_ppm_h, min_hold_minutes, min_points, ignore_negative_slope,
+               speed_green, speed_yellow, speed_red, window_start, window_end,
+               created_at, updated_at
+        FROM prana_room_profiles
+        WHERE user_id = $uid
+        ORDER BY profile_name;
+        """
+        res = _ydb_exec(q, params={"$uid": uid}, wait_timeout=wait_timeout, read_only=True)
+        if not res or not res[0].rows:
+            return []
+        return [_row_to_prana_room_profile(r, default_uid=uid) for r in res[0].rows]
+    except Exception as exc:
+        append_log(uid, "ydb_load_prana_room_profiles_error", {"error": str(exc)}, level="warn")
+        return []
+
+
+def apply_prana_room_profile(
+    user_id: str,
+    device_id: str,
+    profile_id: str,
+    wait_timeout: float = 1.5,
+) -> tuple[bool, str]:
+    uid = str(user_id or "").strip()
+    dev_id = str(device_id or "").strip()
+    pid = str(profile_id or "").strip()
+    if not uid or not dev_id or not pid:
+        return False, "invalid_params"
+    profiles = load_prana_room_profiles(uid, wait_timeout=wait_timeout)
+    prof = next((p for p in profiles if p.get("profile_id") == pid), None)
+    if not prof:
+        return False, "profile_not_found"
+    cfg = load_device_configs(uid, wait_timeout=wait_timeout)
+    dev = next((d for d in (cfg.get("devices") or []) if str(d.get("id") or "").strip() == dev_id), None)
+    if not dev:
+        return False, "device_not_found"
+    dev_name = str(dev.get("name") or dev_id).strip()
+    rule = load_device_regulation_rule(uid, dev_id, device_name=dev_name, ensure_row=False, wait_timeout=wait_timeout)
+    copy_fields = (
+        "predictive_enabled", "yellow_ppm", "red_ppm", "hysteresis_ppm",
+        "window_minutes", "look_ahead_minutes", "min_r2", "min_slope_ppm_h",
+        "min_hold_minutes", "min_points", "ignore_negative_slope",
+        "speed_green", "speed_yellow", "speed_red", "window_start", "window_end",
+    )
+    for k in copy_fields:
+        if prof.get(k) is not None:
+            rule[k] = prof[k]
+    rule["profile_id"] = pid
+    ok = save_device_regulation_rule(rule, wait_timeout=wait_timeout)
+    append_log(
+        uid,
+        "prana_room_profile_applied",
+        {
+            "device_id": dev_id,
+            "profile_id": pid,
+            "profile_name": prof.get("profile_name"),
+            "ok": bool(ok),
+        },
+        level="info" if ok else "warn",
+    )
+    return bool(ok), str(prof.get("profile_name") or pid)
+
+
+def save_prana_room_profile(
+    user_id: str,
+    device_id: str,
+    profile_name: str,
+    description: str = "",
+    wait_timeout: float = 1.5,
+) -> tuple[bool, str, str]:
+    uid = str(user_id or "").strip()
+    dev_id = str(device_id or "").strip()
+    name = str(profile_name or "").strip()
+    if not uid or not dev_id:
+        return False, "invalid_params", ""
+    if not name:
+        return False, "empty_profile_name", ""
+    cfg = load_device_configs(uid, wait_timeout=wait_timeout)
+    dev = next((d for d in (cfg.get("devices") or []) if str(d.get("id") or "").strip() == dev_id), None)
+    if not dev:
+        return False, "device_not_found", ""
+    dev_name = str(dev.get("name") or dev_id).strip()
+    rule = load_device_regulation_rule(uid, dev_id, device_name=dev_name, ensure_row=False, wait_timeout=wait_timeout)
+
+    win_s = normalize_hhmm(rule.get("window_start"))
+    win_e = normalize_hhmm(rule.get("window_end"))
+    win_label = f"{win_s}–{win_e}" if (win_s and win_e) else "24/7"
+    y_val = _pick_float(rule.get("yellow_ppm"), float(CO2_YELLOW_PPM))
+    r_val = _pick_float(rule.get("red_ppm"), float(CO2_RED_PPM))
+    h_val = _pick_float(rule.get("hysteresis_ppm"), float(CO2_HYSTERESIS_PPM))
+    desc = str(description or "").strip()
+    if not desc:
+        desc = f"Окно: {win_label} | Жёлтый: {int(round(y_val))} ppm | Красный: {int(round(r_val))} ppm | Гистерезис: {int(round(h_val))} ppm"
+
+    pid = str(uuid.uuid4())
+    now_utc = _to_utc_iso(_now_iso())
+    try:
+        _ensure_regulation_tables(wait_timeout=wait_timeout)
+        q = """
+        DECLARE $uid AS Utf8;
+        DECLARE $pid AS Utf8;
+        DECLARE $pname AS Utf8;
+        DECLARE $desc AS Utf8;
+        DECLARE $predictive_enabled AS Bool;
+        DECLARE $yellow_ppm AS Double;
+        DECLARE $red_ppm AS Double;
+        DECLARE $hysteresis_ppm AS Double;
+        DECLARE $window_minutes AS Int32;
+        DECLARE $look_ahead_minutes AS Int32;
+        DECLARE $min_r2 AS Double;
+        DECLARE $min_slope_ppm_h AS Double;
+        DECLARE $min_hold_minutes AS Int32;
+        DECLARE $min_points AS Int32;
+        DECLARE $ignore_negative_slope AS Bool;
+        DECLARE $speed_green AS Utf8;
+        DECLARE $speed_yellow AS Utf8;
+        DECLARE $speed_red AS Utf8;
+        DECLARE $window_start AS Utf8;
+        DECLARE $window_end AS Utf8;
+        DECLARE $created_at AS Utf8;
+        DECLARE $updated_at AS Utf8;
+        UPSERT INTO prana_room_profiles (
+            user_id, profile_id, profile_name, description, predictive_enabled,
+            yellow_ppm, red_ppm, hysteresis_ppm, window_minutes, look_ahead_minutes,
+            min_r2, min_slope_ppm_h, min_hold_minutes, min_points, ignore_negative_slope,
+            speed_green, speed_yellow, speed_red, window_start, window_end,
+            created_at, updated_at
+        ) VALUES (
+            $uid, $pid, $pname, $desc, $predictive_enabled,
+            $yellow_ppm, $red_ppm, $hysteresis_ppm, $window_minutes, $look_ahead_minutes,
+            $min_r2, $min_slope_ppm_h, $min_hold_minutes, $min_points, $ignore_negative_slope,
+            $speed_green, $speed_yellow, $speed_red, $window_start, $window_end,
+            CAST($created_at AS Timestamp), CAST($updated_at AS Timestamp)
+        );
+        """
+        params = {
+            "$uid": uid,
+            "$pid": pid,
+            "$pname": name,
+            "$desc": desc,
+            "$predictive_enabled": _param_bool(rule.get("predictive_enabled"), True),
+            "$yellow_ppm": float(y_val),
+            "$red_ppm": float(r_val),
+            "$hysteresis_ppm": float(h_val),
+            "$window_minutes": _param_int(rule.get("window_minutes"), int(CO2_WINDOW_MINUTES)),
+            "$look_ahead_minutes": _param_int(rule.get("look_ahead_minutes"), int(CO2_LOOK_AHEAD_MINUTES)),
+            "$min_r2": float(_pick_float(rule.get("min_r2"), float(CO2_MIN_R2))),
+            "$min_slope_ppm_h": float(_pick_float(rule.get("min_slope_ppm_h"), float(CO2_MIN_SLOPE_PPM_H))),
+            "$min_hold_minutes": _param_int(rule.get("min_hold_minutes"), int(CO2_MIN_HOLD_MINUTES)),
+            "$min_points": _param_int(rule.get("min_points"), int(CO2_MIN_POINTS)),
+            "$ignore_negative_slope": _param_bool(rule.get("ignore_negative_slope"), True),
+            "$speed_green": str(rule.get("speed_green") or AUTO_SPEED_GREEN),
+            "$speed_yellow": str(rule.get("speed_yellow") or AUTO_SPEED_YELLOW),
+            "$speed_red": str(rule.get("speed_red") or AUTO_SPEED_RED),
+            "$window_start": win_s,
+            "$window_end": win_e,
+            "$created_at": now_utc,
+            "$updated_at": now_utc,
+        }
+        _ydb_exec(q, params=params, wait_timeout=wait_timeout)
+        append_log(
+            uid,
+            "prana_room_profile_saved",
+            {"device_id": dev_id, "profile_id": pid, "profile_name": name},
+            level="info",
+        )
+        return True, name, pid
+    except Exception as exc:
+        append_log(uid, "ydb_save_prana_room_profile_error", {"device_id": dev_id, "error": str(exc)}, level="warn")
+        return False, str(exc), ""
+
+
+def is_prana_rule_matching_profile(
+    rule: dict[str, Any] | None,
+    prof: dict[str, Any] | None,
+) -> bool:
+    if not isinstance(prof, dict) or not prof:
+        return False
+    r = rule if isinstance(rule, dict) else {}
+    for k in ("predictive_enabled", "ignore_negative_slope"):
+        if prof.get(k) is not None and bool(r.get(k, True)) != bool(prof[k]):
+            return False
+    for k in ("window_start", "window_end"):
+        if prof.get(k) is not None and normalize_hhmm(r.get(k)) != normalize_hhmm(prof.get(k)):
+            return False
+    for k in ("speed_green", "speed_yellow", "speed_red"):
+        if prof.get(k) is not None and str(r.get(k) or "").strip() != str(prof.get(k) or "").strip():
+            return False
+    for k in ("yellow_ppm", "red_ppm", "hysteresis_ppm", "min_r2", "min_slope_ppm_h"):
+        pv = _opt_double(prof.get(k))
+        if pv is not None:
+            rv = _opt_double(r.get(k))
+            if rv is None or abs(rv - pv) > 1e-3:
+                return False
+    for k in ("window_minutes", "look_ahead_minutes", "min_hold_minutes", "min_points"):
+        if prof.get(k) is not None:
+            try:
+                if int(r.get(k) if r.get(k) is not None else -999999) != int(prof[k]):
+                    return False
+            except (TypeError, ValueError):
+                return False
+    return True
+# BUILD_END: bld-20261214T0650Z-bb562621 | src/storage.py | add prana_room_profiles YDB CRUD and profile_id link
