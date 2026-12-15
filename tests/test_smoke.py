@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1045Z-c1e4a820 | tests/test_smoke.py
+# FILE_BUILD: bld-20261215T1112Z-a1b2c3d4 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -49,6 +49,17 @@ class SmokeContractsTest(unittest.TestCase):
         })
         self.assertEqual(unauth["statusCode"], 401)
         self.assertEqual(json.loads(unauth["body"]).get("error"), "unauthorized")
+
+        unauth_proxy = index.handler({
+            "path": "/v1.0/{proxy+}",
+            "url": "/v1.0/user/devices",
+            "pathParams": {"proxy": "user/devices"},
+            "httpMethod": "GET",
+            "headers": {},
+            "body": "{}",
+        })
+        self.assertEqual(unauth_proxy["statusCode"], 401)
+        self.assertEqual(json.loads(unauth_proxy["body"]).get("error"), "unauthorized")
 
     def test_uya_discovery_query_action_unlink(self) -> None:
         token = yandex_oauth.pack_token({"user_id": "u-smoke", "email": "u@example.com", "password": "secret"})
@@ -1467,4 +1478,4 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261215T1045Z-c1e4a820 | tests/test_smoke.py | assert compact Vacation and cycle buttons in control btn-grid
+# BUILD_END: bld-20261215T1112Z-a1b2c3d4 | tests/test_smoke.py | test API Gateway {proxy+} route resolution in index.handler

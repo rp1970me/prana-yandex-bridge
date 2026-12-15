@@ -1,5 +1,6 @@
-# FILE_BUILD: bld-20261215T1035Z-a4c2e190 | src/index.py
+# FILE_BUILD: bld-20261215T1112Z-a1b2c3d4 | src/index.py
 import json
+import re
 from typing import Any
 
 from automation import run_cron_automation
@@ -12,6 +13,48 @@ from yandex_oauth import (
     unpack_token,
 )
 from yandex_ui_api import handle_action, handle_discovery, handle_query, handle_unlink
+
+
+def _clean_path(raw: str) -> str:
+    s = str(raw or "").strip()
+    if not s:
+        return "/"
+    s = s.split("?", 1)[0].split("#", 1)[0].strip()
+    if not s:
+        return "/"
+    s = re.sub(r"/+", "/", s)
+    if not s.startswith("/"):
+        s = "/" + s
+    if len(s) > 1 and s.endswith("/"):
+        s = s.rstrip("/")
+    return s or "/"
+
+
+def _resolve_request_path(event: dict[str, Any]) -> str:
+    raw_path = str(event.get("path") or "").strip()
+    if raw_path and "{" not in raw_path and "}" not in raw_path:
+        return _clean_path(raw_path)
+
+    raw_url = str(event.get("url") or "").strip()
+    if raw_url and "{" not in raw_url and "}" not in raw_url:
+        return _clean_path(raw_url)
+
+    for container_key in ("pathParams", "params"):
+        container = event.get(container_key)
+        if isinstance(container, dict):
+            proxy_val = str(container.get("proxy") or "").strip().lstrip("/")
+            if proxy_val:
+                return _clean_path(f"/v1.0/{proxy_val}")
+
+    req_ctx = event.get("requestContext")
+    if isinstance(req_ctx, dict):
+        http_ctx = req_ctx.get("http")
+        if isinstance(http_ctx, dict):
+            ctx_path = str(http_ctx.get("path") or "").strip()
+            if ctx_path and "{" not in ctx_path and "}" not in ctx_path:
+                return _clean_path(ctx_path)
+
+    return "/"
 
 
 def _extract_dict(value: Any) -> dict[str, Any]:
@@ -146,7 +189,7 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
             "body": json.dumps({"error": "invalid_event"}),
         }
 
-    path = str(event.get("path") or event.get("url") or "/")
+    path = _resolve_request_path(event)
     method = str(event.get("httpMethod") or "GET").upper()
 
     if path.startswith("/settings"):
@@ -202,4 +245,4 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261215T1035Z-a4c2e190 | src/index.py | support HEAD /v1.0 healthcheck
+# BUILD_END: bld-20261215T1112Z-a1b2c3d4 | src/index.py | resolve API Gateway {proxy+} path via url/pathParams
