@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T0645Z-f8b2c419 | tests/test_smoke.py
+# FILE_BUILD: bld-20261215T0808Z-4a9c2e10 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -1394,6 +1394,48 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             rotate_tuya_project.resolve_target_credentials({"TARGET_PROJECT": "backup"})
 
+        self.assertEqual(
+            rotate_tuya_project.normalize_ydb_endpoint("rpcs://ydb.serverless.yandexcloud.net:2135/?database=/ru-central1/x/y"),
+            "grpcs://ydb.serverless.yandexcloud.net:2135/",
+        )
+        self.assertEqual(
+            rotate_tuya_project.normalize_ydb_endpoint("rpc://localhost:2135?database=/local"),
+            "grpc://localhost:2135",
+        )
+        self.assertEqual(
+            rotate_tuya_project.normalize_ydb_endpoint(""),
+            rotate_tuya_project.DEFAULT_YDB_ENDPOINT,
+        )
+        self.assertIn("fail_fast=False", sc_txt)
+        self.assertIn("discovery_debug_details", sc_txt)
+
+
+    def test_config_no_predictable_secret_and_deploy_smoke_gate(self) -> None:
+        cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
+        self.assertNotIn("DefaultFallbackKey", cfg_src)
+        self.assertEqual(config.CO2_SPIKE_DELTA_PPM, 100.0)
+        self.assertEqual(config.CO2_FRESHNESS_CUTOFF_SEC, 5.0)
+
+        with patch.object(yandex_oauth, "get_secret", return_value=""), patch.object(yandex_oauth, "SECRET_KEY", ""):
+            tok = yandex_oauth.pack_token({"user_id": "u-eph", "ts": 1700000000})
+            unpacked = yandex_oauth.unpack_token(tok)
+            self.assertEqual(unpacked["user_id"], "u-eph")
+
+        html_out = settings_ui._render_device_params_tables(
+            devices=[{"id": "d1", "name": "Room", "state": {}, "last_sensor": {}}],
+            rules_by_id={},
+            lookahead_by_id={},
+            active_tz=ZoneInfo("Europe/Podgorica"),
+            req_dev_id="d1",
+        )
+        self.assertIn(f"{int(config.CO2_YELLOW_PPM)} / {int(config.CO2_RED_PPM)} ppm", html_out)
+        self.assertIn(f"{config.AUTO_SPEED_GREEN} / {config.AUTO_SPEED_YELLOW} / {config.AUTO_SPEED_RED}", html_out)
+
+        deploy_yml = (ROOT_DIR / ".github/workflows/deploy.yml").read_text(encoding="utf-8")
+        self.assertIn("tests/**", deploy_yml)
+        self.assertIn("unittest discover -s tests", deploy_yml)
+        self.assertIn("Live API Gateway /v1.0 check", deploy_yml)
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261215T0645Z-f8b2c419 | tests/test_smoke.py | add rotate_tuya_project workflow and script smoke test
+# BUILD_END: bld-20261215T0808Z-4a9c2e10 | tests/test_smoke.py | test normalize_ydb_endpoint and rotate_tuya_project diagnostics

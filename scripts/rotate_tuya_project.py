@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T0645Z-f8b2c419 | scripts/rotate_tuya_project.py
+# FILE_BUILD: bld-20261215T0808Z-4a9c2e10 | scripts/rotate_tuya_project.py
 import datetime
 import json
 import os
@@ -9,6 +9,17 @@ DEFAULT_YDB_ENDPOINT = "grpcs://ydb.serverless.yandexcloud.net:2135"
 DEFAULT_YDB_DATABASE = "/ru-central1/b1gkboi7c3gsfri54ep9/etnu729ga3o5ar7gemj5"
 DEFAULT_SMART_IC_FUNCTION_ID = "d4ensdk8cb5f84c9p6b8"
 DEFAULT_TUYA_API_BASE = "https://openapi.tuyaeu.com"
+
+
+def normalize_ydb_endpoint(raw: str) -> str:
+    ep = str(raw or "").strip()
+    if "?" in ep:
+        ep = ep.split("?", 1)[0].strip()
+    if ep.startswith("rpcs://"):
+        ep = "grpcs://" + ep[len("rpcs://"):]
+    elif ep.startswith("rpc://"):
+        ep = "grpc://" + ep[len("rpc://"):]
+    return ep or DEFAULT_YDB_ENDPOINT
 
 
 def resolve_target_credentials(environ: dict[str, str] | None = None) -> tuple[str, str, str, str]:
@@ -28,29 +39,41 @@ def resolve_target_credentials(environ: dict[str, str] | None = None) -> tuple[s
 def upsert_tuya_secrets(ydb_endpoint: str, ydb_database: str, creds: Any, api_base: str, cid: str, csec: str) -> None:
     import ydb
 
-    driver = ydb.Driver(ydb.DriverConfig(endpoint=ydb_endpoint, database=ydb_database, credentials=creds))
-    driver.wait(timeout=10.0, fail_fast=True)
-    pool = ydb.SessionPool(driver)
-
-    def _op(session):
-        q = """
-        DECLARE $api_base AS Utf8;
-        DECLARE $client_id AS Utf8;
-        DECLARE $client_secret AS Utf8;
-        UPSERT INTO base_secrets (scope, secret_key, secret_value, updated_at)
-        VALUES
-            ("tuya"u, "api_base"u, $api_base, CurrentUtcTimestamp()),
-            ("tuya"u, "client_id"u, $client_id, CurrentUtcTimestamp()),
-            ("tuya"u, "client_secret"u, $client_secret, CurrentUtcTimestamp());
-        """
-        prepared = session.prepare(q)
-        session.transaction().execute(
-            prepared,
-            {"$api_base": api_base, "$client_id": cid, "$client_secret": csec},
-            commit_tx=True,
-        )
-
+    endpoint = normalize_ydb_endpoint(ydb_endpoint)
+    driver = ydb.Driver(ydb.DriverConfig(endpoint=endpoint, database=ydb_database, credentials=creds))
     try:
+        try:
+            driver.wait(timeout=15.0, fail_fast=False)
+        except Exception as exc:
+            details = ""
+            try:
+                details = driver.discovery_debug_details()
+            except Exception:
+                details = "unavailable"
+            raise RuntimeError(
+                f"YDB connect failed (endpoint={endpoint}, database={ydb_database}): {exc}; discovery={details}"
+            ) from exc
+
+        pool = ydb.SessionPool(driver)
+
+        def _op(session):
+            q = """
+            DECLARE $api_base AS Utf8;
+            DECLARE $client_id AS Utf8;
+            DECLARE $client_secret AS Utf8;
+            UPSERT INTO base_secrets (scope, secret_key, secret_value, updated_at)
+            VALUES
+                ("tuya"u, "api_base"u, $api_base, CurrentUtcTimestamp()),
+                ("tuya"u, "client_id"u, $client_id, CurrentUtcTimestamp()),
+                ("tuya"u, "client_secret"u, $client_secret, CurrentUtcTimestamp());
+            """
+            prepared = session.prepare(q)
+            session.transaction().execute(
+                prepared,
+                {"$api_base": api_base, "$client_id": cid, "$client_secret": csec},
+                commit_tx=True,
+            )
+
         pool.retry_operation_sync(_op)
     finally:
         driver.stop()
@@ -106,7 +129,9 @@ def main() -> None:
     prana_prev = pick_latest_version(list(prana_versions), prana_fn_id)
     prana_env = dict(prana_prev.environment)
 
-    ydb_endpoint = str(os.environ.get("YDB_ENDPOINT_SECRET") or prana_env.get("YDB_ENDPOINT") or DEFAULT_YDB_ENDPOINT).strip()
+    ydb_endpoint = normalize_ydb_endpoint(
+        str(os.environ.get("YDB_ENDPOINT_SECRET") or prana_env.get("YDB_ENDPOINT") or DEFAULT_YDB_ENDPOINT)
+    )
     ydb_database = str(os.environ.get("YDB_DATABASE_SECRET") or prana_env.get("YDB_DATABASE") or DEFAULT_YDB_DATABASE).strip()
 
     creds = ydb.iam.ServiceAccountCredentials.from_content(sa_json_raw)
@@ -133,4 +158,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261215T0645Z-f8b2c419 | scripts/rotate_tuya_project.py | rotate Tuya project credentials in YDB and flush function caches
+# BUILD_END: bld-20261215T0808Z-4a9c2e10 | scripts/rotate_tuya_project.py | normalize YDB endpoint, disable fail_fast, and log discovery details
