@@ -1,0 +1,52 @@
+# FILE_BUILD: bld-20261215T0645Z-f8b2c419 | .github/workflows/rotate-tuya-project.yml
+name: Rotate Tuya Project
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_project:
+        description: 'Target Tuya IoT project profile (primary or backup)'
+        required: true
+        type: choice
+        options:
+          - backup
+          - primary
+      restart_functions:
+        description: 'Recreate function versions to flush in-memory token/secrets cache'
+        required: false
+        type: boolean
+        default: true
+
+jobs:
+  rotate-tuya:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install ydb and yandexcloud SDKs
+        run: python3 -m pip install --quiet ydb yandexcloud
+
+      - name: Rotate Tuya project in YDB and flush function caches
+        env:
+          TARGET_PROJECT: ${{ github.event.inputs.target_project }}
+          RESTART_FUNCTIONS: ${{ github.event.inputs.restart_functions }}
+          PRIMARY_ID: ${{ secrets.TUYA_PRIMARY_CLIENT_ID }}
+          PRIMARY_SECRET: ${{ secrets.TUYA_PRIMARY_SECRET }}
+          PRIMARY_API_BASE: ${{ secrets.TUYA_PRIMARY_API_BASE }}
+          BACKUP_ID: ${{ secrets.TUYA_BACKUP_CLIENT_ID }}
+          BACKUP_SECRET: ${{ secrets.TUYA_BACKUP_SECRET }}
+          BACKUP_API_BASE: ${{ secrets.TUYA_BACKUP_API_BASE }}
+          YC_SA_JSON_CREDENTIALS: ${{ secrets.YC_SA_JSON_CREDENTIALS }}
+          PRANA_FUNCTION_ID: ${{ secrets.YC_FUNCTION_ID }}
+          SMART_IC_FUNCTION_ID: ${{ secrets.SMART_IC_FUNCTION_ID }}
+          YDB_ENDPOINT_SECRET: ${{ secrets.YDB_ENDPOINT }}
+          YDB_DATABASE_SECRET: ${{ secrets.YDB_DATABASE }}
+        run: python3 scripts/rotate_tuya_project.py
+# BUILD_END: bld-20261215T0645Z-f8b2c419 | .github/workflows/rotate-tuya-project.yml | add workflow_dispatch action to rotate Tuya project credentials in YDB and flush caches

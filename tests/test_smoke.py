@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T0605Z-e2a1b904 | tests/test_smoke.py
+# FILE_BUILD: bld-20261215T0645Z-f8b2c419 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -1354,6 +1354,46 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
             self.assertEqual(caps["fan_speed"], "medium")
             self.assertEqual(caps["program"], "heat")
 
+    def test_rotate_tuya_project_workflow_and_script(self) -> None:
+        wf_path = ROOT_DIR / ".github" / "workflows" / "rotate-tuya-project.yml"
+        sc_path = ROOT_DIR / "scripts" / "rotate_tuya_project.py"
+        self.assertTrue(wf_path.exists())
+        self.assertTrue(sc_path.exists())
+        wf_txt = wf_path.read_text(encoding="utf-8")
+        sc_txt = sc_path.read_text(encoding="utf-8")
+        for fp_txt in (wf_txt, sc_txt):
+            flines = fp_txt.splitlines()
+            self.assertIn("FILE_BUILD:", flines[0])
+            self.assertIn("BUILD_END:", flines[-1])
+        self.assertIn("workflow_dispatch:", wf_txt)
+        self.assertIn("- backup", wf_txt)
+        self.assertIn("- primary", wf_txt)
+        self.assertIn("TUYA_PRIMARY_CLIENT_ID", wf_txt)
+        self.assertIn("TUYA_BACKUP_CLIENT_ID", wf_txt)
+        self.assertIn("scripts/rotate_tuya_project.py", wf_txt)
+        self.assertIn("UPSERT INTO base_secrets", sc_txt)
+        self.assertIn("TUYA_ROTATED_AT", sc_txt)
+
+        if str(ROOT_DIR / "scripts") not in sys.path:
+            sys.path.insert(0, str(ROOT_DIR / "scripts"))
+        import rotate_tuya_project
+
+        t_p, cid_p, sec_p, base_p = rotate_tuya_project.resolve_target_credentials({
+            "TARGET_PROJECT": "primary",
+            "PRIMARY_ID": "pid-1",
+            "PRIMARY_SECRET": "psec-1",
+            "PRIMARY_API_BASE": "https://openapi.tuyaeu.com/",
+        })
+        self.assertEqual((t_p, cid_p, sec_p, base_p), ("primary", "pid-1", "psec-1", "https://openapi.tuyaeu.com"))
+        t_b, cid_b, sec_b, base_b = rotate_tuya_project.resolve_target_credentials({
+            "TARGET_PROJECT": "backup",
+            "BACKUP_ID": "bid-2",
+            "BACKUP_SECRET": "bsec-2",
+        })
+        self.assertEqual((t_b, cid_b, sec_b, base_b), ("backup", "bid-2", "bsec-2", "https://openapi.tuyaeu.com"))
+        with self.assertRaises(SystemExit):
+            rotate_tuya_project.resolve_target_credentials({"TARGET_PROJECT": "backup"})
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261215T0605Z-e2a1b904 | tests/test_smoke.py | verify telemetry trigger removal and optimistic UYA flags
+# BUILD_END: bld-20261215T0645Z-f8b2c419 | tests/test_smoke.py | add rotate_tuya_project workflow and script smoke test
