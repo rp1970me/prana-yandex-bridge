@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1325Z-6e7f8a10 | tests/test_smoke.py
+# FILE_BUILD: bld-20261215T1336Z-8c9d1e20 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -597,9 +597,19 @@ class SmokeBuildHygieneTest(unittest.TestCase):
         self.assertIn("screen.orientation.lock('portrait')", body)
         self.assertIn("querySelectorAll('.tabs .tab')", body)
         self.assertIn('class="logout-form"', body)
-        self.assertIn('class="tab pwa-hide" href="/settings?tab=params', body)
-        self.assertIn('class="tab pwa-hide" href="/settings?tab=profiles', body)
-        self.assertNotIn('pwa-hide" href="/settings?tab=history', body)
+        self.assertIn('class="tab" data-pwa-hide="1" href="/settings?tab=params', body)
+        self.assertIn('class="tab" data-pwa-hide="1" href="/settings?tab=profiles', body)
+        self.assertNotIn('data-pwa-hide="1" href="/settings?tab=history', body)
+        with (
+            patch.object(yandex_oauth, "save_user_credentials", return_value=True),
+            patch.object(yandex_oauth, "load_device_configs", return_value={"email": "u@example.com", "password": "secret", "devices": []}),
+            patch.object(yandex_oauth, "get_user_tz_name", return_value="Europe/Podgorica"),
+            patch.object(yandex_oauth, "get_user_tz", return_value=ZoneInfo("Europe/Podgorica")),
+        ):
+            for hidden_tab in ("params", "profiles"):
+                t_res = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": hidden_tab}})
+                self.assertEqual(t_res["statusCode"], 200)
+                self.assertIn('class="tab active"', t_res["body"])
 
     def test_pwa_manifest_control_tab_and_empty_guard(self) -> None:
         m_res = yandex_oauth.handle_settings({"httpMethod": "GET", "queryStringParameters": {"manifest": "1"}})
@@ -1505,4 +1515,4 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261215T1325Z-6e7f8a10 | tests/test_smoke.py | verify PWA orientation unlock on tab switch
+# BUILD_END: bld-20261215T1336Z-8c9d1e20 | tests/test_smoke.py | verify data-pwa-hide and exact class=tab active marker
