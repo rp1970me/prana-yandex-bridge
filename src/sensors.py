@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T1045Z-e4a7c201 | src/sensors.py
+# FILE_BUILD: bld-20261215T1035Z-a4c2e190 | src/sensors.py
 import base64
 import hashlib
 import hmac
@@ -19,6 +19,8 @@ from config import (
     PRANA_API_BASE,
     PRESET_COORDS,
     TEMP_STEP,
+    TUYA_CO2_SENSOR_CATEGORIES,
+    TUYA_CO2_SENSOR_KEYWORDS,
     TUYA_API_BASE as _CFG_TUYA_API_BASE,
     TUYA_CLIENT_ID as _CFG_TUYA_CLIENT_ID,
     TUYA_SECRET as _CFG_TUYA_SECRET,
@@ -514,7 +516,8 @@ def list_tuya_co2_sensors(page_size: int = 10, max_pages: int = 20) -> list[dict
             if s:
                 name = s
                 break
-        if "co2" in cat or "co2" in name.lower() or cat in ("co2bj", "hjjcy"):
+        name_low = name.lower()
+        if cat in TUYA_CO2_SENSOR_CATEGORIES or any(kw in cat or kw in name_low for kw in TUYA_CO2_SENSOR_KEYWORDS):
             sensors.append({"id": dev_id, "name": name or f"Tuya {dev_id[:6]}"})
     return sensors
 
@@ -653,4 +656,4 @@ def poll_sensor_branch(
         "humidity": q_hum,
         "ok": True,
     }
-# BUILD_END: bld-20261214T1045Z-e4a7c201 | src/sensors.py | read Tuya and Prana API base/creds from base_secrets via get_secret
+# BUILD_END: bld-20261215T1035Z-a4c2e190 | src/sensors.py | use TUYA_CO2_SENSOR_CATEGORIES and TUYA_CO2_SENSOR_KEYWORDS from config

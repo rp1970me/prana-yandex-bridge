@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T0710Z-7c3d9a12 | src/config.py
+# FILE_BUILD: bld-20261215T1035Z-a4c2e190 | src/config.py
 import os
 from datetime import timedelta, timezone, tzinfo
 from pathlib import Path
@@ -70,6 +70,21 @@ CO2_MIN_POINTS = int(os.environ.get("CO2_MIN_POINTS", "10"))
 CO2_IGNORE_NEGATIVE_SLOPE = os.environ.get("CO2_IGNORE_NEGATIVE_SLOPE", "true").lower() in ("true", "1", "yes", "on")
 CO2_SPIKE_DELTA_PPM = float(os.environ.get("CO2_SPIKE_DELTA_PPM", "100.0"))
 CO2_FRESHNESS_CUTOFF_SEC = float(os.environ.get("CO2_FRESHNESS_CUTOFF_SEC", "5.0"))
+PASSIVE_OUT_OF_WINDOW_POLL_INTERVAL_SEC = int(os.environ.get("PASSIVE_OUT_OF_WINDOW_POLL_INTERVAL_SEC", "600"))
+SETTINGS_COOKIE_NAME = "prana_settings_auth"
+SETTINGS_TOKEN_TTL_SEC = 31536000
+
+
+def _parse_csv_tuple(env_name: str, default: tuple[str, ...]) -> tuple[str, ...]:
+    raw = os.environ.get(env_name, "").strip()
+    if not raw:
+        return default
+    items = tuple(p.strip().lower() for p in raw.split(",") if p.strip())
+    return items or default
+
+
+TUYA_CO2_SENSOR_CATEGORIES = _parse_csv_tuple("TUYA_CO2_SENSOR_CATEGORIES", ("co2bj", "hjjcy"))
+TUYA_CO2_SENSOR_KEYWORDS = _parse_csv_tuple("TUYA_CO2_SENSOR_KEYWORDS", ("co2",))
 
 PRESET_BUTTONS = {
     "quiet": [41, 31],
@@ -88,4 +103,4 @@ PRESET_COORDS = {
 }
 
 BUTTONS_TO_SPEED = {tuple(btns): speed for speed, btns in PRESET_BUTTONS.items()}
-# BUILD_END: bld-20261215T0710Z-7c3d9a12 | src/config.py | remove predictable SECRET_KEY fallback and extract CO2 smoothing/freshness constants
+# BUILD_END: bld-20261215T1035Z-a4c2e190 | src/config.py | extract poll interval, settings cookie/TTL and Tuya CO2 sensor categories

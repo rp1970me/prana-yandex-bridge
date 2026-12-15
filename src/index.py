@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T0605Z-e2a1b904 | src/index.py
+# FILE_BUILD: bld-20261215T1035Z-a4c2e190 | src/index.py
 import json
 from typing import Any
 
@@ -176,11 +176,11 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
             "body": json.dumps(run_cron_automation(), ensure_ascii=False),
         }
 
-    if path == "/v1.0" and method == "GET":
+    if path == "/v1.0" and method in ("GET", "HEAD"):
         return {
             "statusCode": 200,
             "headers": {"Content-Type": "application/json"},
-            "body": json.dumps({"status": "ok"}),
+            "body": "" if method == "HEAD" else json.dumps({"status": "ok"}),
         }
 
     req_type = str(event.get("request_type") or parsed_body.get("request_type") or "").strip().lower()
@@ -202,4 +202,4 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261215T0605Z-e2a1b904 | src/index.py | remove telemetry trigger routing
+# BUILD_END: bld-20261215T1035Z-a4c2e190 | src/index.py | support HEAD /v1.0 healthcheck

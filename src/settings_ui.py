@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1009Z-9f2a4c18 | src/settings_ui.py
+# FILE_BUILD: bld-20261215T1045Z-c1e4a820 | src/settings_ui.py
 import html
 import json
 import math
@@ -7,6 +7,7 @@ from datetime import date, datetime, time as dt_time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from utils import parse_hhmm_tuple, parse_utc_dt
 from config import (
     AUTO_SPEED_GREEN,
     AUTO_SPEED_RED,
@@ -219,13 +220,8 @@ def _fmt_local_ts(ts_iso: Any, tz: ZoneInfo, fmt: str = "%Y-%m-%d %H:%M:%S %Z") 
     s = str(ts_iso or "").strip()
     if not s:
         return "—"
-    try:
-        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            return s
-        return dt.astimezone(tz).strftime(fmt)
-    except Exception:
-        return s
+    dt = parse_utc_dt(s)
+    return dt.astimezone(tz).strftime(fmt) if dt is not None else s
 
 
 def _select_active_device(
@@ -278,11 +274,8 @@ def _format_override_badge(win_info: dict[str, Any], user_tz: Any) -> str:
     ov_until_iso = win_info.get("override_until")
     if not (win_info.get("override_active") and ov_until_iso):
         return ""
-    try:
-        ov_local = datetime.fromisoformat(str(ov_until_iso).replace("Z", "+00:00")).astimezone(user_tz)
-        ov_hhmm = ov_local.strftime("%H:%M")
-    except Exception:
-        ov_hhmm = str(ov_until_iso)
+    ov_dt = parse_utc_dt(ov_until_iso)
+    ov_hhmm = ov_dt.astimezone(user_tz).strftime("%H:%M") if ov_dt is not None else str(ov_until_iso)
     if ov_mode == "force_in":
         return f' <span class="badge on">Досрочный старт до {html.escape(ov_hhmm)}</span>'
     if ov_mode == "force_out":
@@ -382,9 +375,9 @@ def _render_control_tab(
     cycle_btn_html = ""
     if has_window:
         if eff_in_window:
-            cycle_btn_html = '<button type="submit" name="mode_cmd" value="cycle_stop" class="btn-neutral" style="margin-top:8px">Завершить цикл сейчас</button>'
+            cycle_btn_html = '\n  <button type="submit" name="mode_cmd" value="cycle_stop" class="btn-neutral">Завершить цикл</button>'
         else:
-            cycle_btn_html = '<button type="submit" name="mode_cmd" value="cycle_start" class="btn-neutral" style="margin-top:8px">Начать цикл сейчас</button>'
+            cycle_btn_html = '\n  <button type="submit" name="mode_cmd" value="cycle_start" class="btn-neutral">Запустить цикл</button>'
 
     modes_html = f"""<div class="dev">
 <h2 style="margin-top:0">Режимы автоматики</h2>
@@ -392,9 +385,8 @@ def _render_control_tab(
 <input type="hidden" name="action" value="control_modes">
 <input type="hidden" name="device_id" value="{html.escape(dev_id)}">
 <div class="btn-grid">
-  <button type="submit" name="mode_cmd" value="{'vac_off' if vacation_mode else 'vac_on'}" class="btn-neutral{' is-active' if vacation_mode else ''}">Отпуск (Vacation)</button>
+  <button type="submit" name="mode_cmd" value="{'vac_off' if vacation_mode else 'vac_on'}" class="btn-neutral{' is-active' if vacation_mode else ''}">Отпуск</button>{cycle_btn_html}
 </div>
-{cycle_btn_html}
 </form>
 </div>"""
 
@@ -466,9 +458,9 @@ def _render_profiles_tab(
 
     win_start = normalize_hhmm(rule.get("window_start"))
     win_end = normalize_hhmm(rule.get("window_end"))
-    yellow_ppm = int(round(float(rule.get("yellow_ppm") if rule.get("yellow_ppm") is not None else 700)))
-    red_ppm = int(round(float(rule.get("red_ppm") if rule.get("red_ppm") is not None else 1100)))
-    hyst_ppm = int(round(float(rule.get("hysteresis_ppm") if rule.get("hysteresis_ppm") is not None else 50)))
+    yellow_ppm = int(round(float(rule.get("yellow_ppm") if rule.get("yellow_ppm") is not None else CO2_YELLOW_PPM)))
+    red_ppm = int(round(float(rule.get("red_ppm") if rule.get("red_ppm") is not None else CO2_RED_PPM)))
+    hyst_ppm = int(round(float(rule.get("hysteresis_ppm") if rule.get("hysteresis_ppm") is not None else CO2_HYSTERESIS_PPM)))
 
     save_html = f"""<div class="dev">
 <h2 style="margin-top:0">Сохранить текущие настройки как профиль</h2>
@@ -596,15 +588,7 @@ def _render_device_params_tables(
     )
 
 
-def _parse_hhmm_tuple(hhmm: str) -> tuple[int, int] | None:
-    s = normalize_hhmm(hhmm)
-    if not s:
-        return None
-    try:
-        hh, mm = s.split(":")
-        return int(hh), int(mm)
-    except Exception:
-        return None
+_parse_hhmm_tuple = parse_hhmm_tuple
 
 
 def _telemetry_dt_to_interval_date(local_dt: datetime, win_start: str, win_end: str) -> date:
@@ -960,4 +944,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261215T1009Z-9f2a4c18 | src/settings_ui.py | remove Pause button and keep config defaults
+# BUILD_END: bld-20261215T1045Z-c1e4a820 | src/settings_ui.py | compact Vacation and cycle buttons in 2-column btn-grid

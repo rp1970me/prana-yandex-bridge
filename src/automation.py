@@ -1,10 +1,11 @@
-# FILE_BUILD: bld-20261215T0710Z-7c3d9a12 | src/automation.py
+# FILE_BUILD: bld-20261215T1035Z-a4c2e190 | src/automation.py
 import math
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from config import (
+    PASSIVE_OUT_OF_WINDOW_POLL_INTERVAL_SEC,
     AUTO_SPEED_GREEN,
     AUTO_SPEED_RED,
     AUTO_SPEED_YELLOW,
@@ -17,6 +18,7 @@ from config import (
     PRESET_BUTTONS,
 )
 from sensors import compute_co2_level, poll_sensor_branch, send_prana_button_with_diag
+from utils import parse_hhmm_minutes, parse_utc_dt
 from storage import (
     append_analytics_row,
     append_log,
@@ -33,7 +35,6 @@ from storage import (
 )
 
 
-PASSIVE_OUT_OF_WINDOW_POLL_INTERVAL_SEC = 600
 _PASSIVE_POLL_JITTER_SEC = 30
 
 
@@ -410,17 +411,7 @@ def _target_speed_for_rule(level: str | None, rule: dict[str, Any]) -> str | Non
     return None
 
 
-def _parse_utc_dt(raw: Any) -> datetime | None:
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    try:
-        s = raw.strip()
-        if s.endswith("Z"):
-            s = s[:-1] + "+00:00"
-        dt = datetime.fromisoformat(s)
-        return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-    except (ValueError, TypeError):
-        return None
+_parse_utc_dt = parse_utc_dt
 
 
 def _compute_predictive_trend(
@@ -585,12 +576,7 @@ def _evaluate_predictive_control(
     }
 
 
-def _hhmm_to_minutes(hhmm: str) -> int | None:
-    norm = normalize_hhmm(hhmm)
-    if not norm:
-        return None
-    hh, mm = norm.split(":")
-    return int(hh) * 60 + int(mm)
+_hhmm_to_minutes = parse_hhmm_minutes
 
 
 def _in_window_close_grace(now_local: datetime, window_end: str, grace_minutes: int) -> bool:
@@ -915,4 +901,4 @@ def run_cron_automation() -> dict[str, Any]:
         "skipped_window": skipped_window,
         "skipped_points": skipped_points,
     }
-# BUILD_END: bld-20261215T0710Z-7c3d9a12 | src/automation.py | use CO2 smoothing/freshness constants from config and narrow exception type
+# BUILD_END: bld-20261215T1035Z-a4c2e190 | src/automation.py | use shared utils and PASSIVE_OUT_OF_WINDOW_POLL_INTERVAL_SEC from config

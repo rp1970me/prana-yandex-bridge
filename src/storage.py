@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T0605Z-e2a1b904 | src/storage.py
+# FILE_BUILD: bld-20261215T1035Z-a4c2e190 | src/storage.py
 import json
 import math
 import threading
@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Any
 
+from utils import parse_hhmm_tuple as _parse_hhmm_minutes, safe_float, safe_int
 from config import (
     AUTO_SPEED_GREEN,
     AUTO_SPEED_RED,
@@ -1058,23 +1059,8 @@ def default_regulation_rule(user_id: str, device_id: str, device_name: str = "")
     }
 
 
-def _pick_float(val: Any, fallback: float) -> float:
-    if val is None or isinstance(val, bool):
-        return fallback
-    try:
-        num = float(val)
-        return num if math.isfinite(num) else fallback
-    except (TypeError, ValueError):
-        return fallback
-
-
-def _pick_int(val: Any, fallback: int) -> int:
-    if val is None or isinstance(val, bool):
-        return fallback
-    try:
-        return int(val)
-    except (TypeError, ValueError):
-        return fallback
+_pick_float = safe_float
+_pick_int = safe_int
 
 
 def save_device_regulation_rule(rule: dict[str, Any], wait_timeout: float = 2.0) -> bool:
@@ -1283,12 +1269,7 @@ def load_recent_co2_points(
     return points
 
 
-def _parse_hhmm_minutes(hhmm: str) -> tuple[int, int] | None:
-    norm = normalize_hhmm(hhmm)
-    if not norm:
-        return None
-    hh, mm = norm.split(":", 1)
-    return int(hh), int(mm)
+
 
 
 def compute_next_window_boundary_utc(
@@ -1957,4 +1938,4 @@ def is_prana_rule_matching_profile(
             except (TypeError, ValueError):
                 return False
     return True
-# BUILD_END: bld-20261215T0605Z-e2a1b904 | src/storage.py | remove telemetry_trigger_started event
+# BUILD_END: bld-20261215T1035Z-a4c2e190 | src/storage.py | deduplicate safe_float, safe_int, parse_hhmm_tuple via utils

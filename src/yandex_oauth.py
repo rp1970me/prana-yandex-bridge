@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1009Z-9f2a4c18 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261215T1035Z-a4c2e190 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -14,7 +14,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from automation import apply_prana_command
-from config import PRANA_EMAIL, PRANA_PASSWORD, SECRET_KEY
+from config import PRANA_EMAIL, PRANA_PASSWORD, SECRET_KEY, SETTINGS_COOKIE_NAME, SETTINGS_TOKEN_TTL_SEC
 from sensors import fetch_prana_devices, list_tuya_co2_sensors
 from settings_ui import (
     _html_page,
@@ -335,7 +335,7 @@ def handle_oauth_token(event: dict[str, Any]) -> dict[str, Any]:
     resp = {
         "access_token": access_token,
         "token_type": "bearer",
-        "expires_in": 31536000,
+        "expires_in": SETTINGS_TOKEN_TTL_SEC,
         "refresh_token": access_token,
     }
     return {"statusCode": 200, "headers": {"Content-Type": "application/json"}, "body": json.dumps(resp)}
@@ -438,13 +438,13 @@ def _authenticate_settings_request(
     cookies: dict[str, str],
 ) -> tuple[dict[str, Any] | None, dict[str, str], list[dict[str, Any]], dict[str, Any] | None]:
     if method == "POST" and form.get("action") == "logout":
-        clear_cookie = "prana_settings_auth=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"
+        clear_cookie = f"{SETTINGS_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"
         return None, {}, [], _html_page(
             "Настройки Prana",
             '<h1>Вы вышли из настроек</h1><p><a href="/settings">Войти снова</a></p>',
             {"Set-Cookie": clear_cookie},
         )
-    auth_cookie = unpack_token(cookies.get("prana_settings_auth", ""))
+    auth_cookie = unpack_token(cookies.get(SETTINGS_COOKIE_NAME, ""))
     extra_headers: dict[str, str] = {}
     if auth_cookie and auth_cookie.get("user_id"):
         return auth_cookie, extra_headers, [], None
@@ -467,7 +467,7 @@ def _authenticate_settings_request(
         user_id = _user_id_from_email(email)
         save_user_credentials(user_id, email, password, wait_timeout=2.0)
         cookie_val = pack_token({"user_id": user_id, "email": email, "password": password, "ts": int(time.time())})
-        extra_headers["Set-Cookie"] = f"prana_settings_auth={cookie_val}; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Lax"
+        extra_headers["Set-Cookie"] = f"{SETTINGS_COOKIE_NAME}={cookie_val}; Path=/; Max-Age={SETTINGS_TOKEN_TTL_SEC}; HttpOnly; Secure; SameSite=Lax"
         return {"user_id": user_id, "email": email, "password": password}, extra_headers, login_devices, None
     return None, {}, [], _html_page(
         "Вход в настройки Prana",
@@ -898,4 +898,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки устройств Prana", body, extra_headers)
-# BUILD_END: bld-20261215T1009Z-9f2a4c18 | src/yandex_oauth.py | remove pause/resume mode_cmd handler and keep ephemeral token fallback
+# BUILD_END: bld-20261215T1035Z-a4c2e190 | src/yandex_oauth.py | use SETTINGS_COOKIE_NAME and SETTINGS_TOKEN_TTL_SEC from config
