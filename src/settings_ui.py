@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T1115Z-c8d9e104 | src/settings_ui.py
+# FILE_BUILD: bld-20261215T1000Z-7e4a9b12 | src/settings_ui.py
 import html
 import json
 import math
@@ -311,7 +311,7 @@ def _render_control_tab(
     ov_badge = _format_override_badge(win_info, user_tz)
 
     on_badge = '<span class="badge on">ВКЛ</span>' if is_on else '<span class="badge">ВЫКЛ</span>'
-    auto_badge = '<span class="badge on">Авто CO₂: ВКЛ</span>' if auto_co2 else '<span class="badge vac">Пауза</span>'
+    auto_badge = '<span class="badge on">Авто CO₂: ВКЛ</span>' if auto_co2 else '<span class="badge">Авто CO₂: ВЫКЛ</span>'
     vac_badge = '<span class="badge vac">Отпуск: ВКЛ</span>' if vacation_mode else '<span class="badge">Отпуск: ВЫКЛ</span>'
 
     telemetry_ts_str = _fmt_local_ts(ls.get("updated_at") or dev.get("updated_at"), user_tz, fmt="%d.%m %H:%M")
@@ -333,7 +333,6 @@ def _render_control_tab(
         sel = "selected" if cur_speed == sp_val else ""
         speed_opts.append(f'<option value="{sp_val}" {sel}>{sp_lbl}</option>')
 
-    is_paused = not auto_co2
     cmd_html = f"""<div class="dev">
 <h2 style="margin-top:0">Оперативные команды (УДЯ)</h2>
 <form method="post" action="/settings?tab=control&device_id={urllib.parse.quote(dev_id)}">
@@ -377,7 +376,6 @@ def _render_control_tab(
 <input type="hidden" name="action" value="control_modes">
 <input type="hidden" name="device_id" value="{html.escape(dev_id)}">
 <div class="btn-grid">
-  <button type="submit" name="mode_cmd" value="{'resume' if is_paused else 'pause'}" class="btn-neutral{' is-active' if is_paused else ''}">Пауза авто (Pause)</button>
   <button type="submit" name="mode_cmd" value="{'vac_off' if vacation_mode else 'vac_on'}" class="btn-neutral{' is-active' if vacation_mode else ''}">Отпуск (Vacation)</button>
 </div>
 {cycle_btn_html}
@@ -946,4 +944,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261214T1115Z-c8d9e104 | src/settings_ui.py | extract _format_override_badge from _render_control_tab
+# BUILD_END: bld-20261215T1000Z-7e4a9b12 | src/settings_ui.py | remove Pause button and pause status label

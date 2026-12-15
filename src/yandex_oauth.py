@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T1115Z-c8d9e104 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261215T1000Z-7e4a9b12 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -619,16 +619,6 @@ def _handle_post_control_modes(
     cfg: dict[str, Any],
 ) -> tuple[dict[str, Any], str]:
     mode_cmd = str(form.get("mode_cmd") or "").strip().lower()
-    if mode_cmd in ("pause", "resume"):
-        def _toggle_auto(cur: dict[str, Any]) -> dict[str, Any]:
-            for d in cur.get("devices", []):
-                if str(d.get("id") or "").strip() == req_dev_id:
-                    d["auto_co2"] = (mode_cmd == "resume")
-            return cur
-        new_cfg, ok_auto = update_device_configs_atomic(user_id, _toggle_auto)
-        if not ok_auto:
-            return new_cfg, _toast_html("err", "Ошибка: не удалось сохранить режим автоматики в YDB.")
-        return new_cfg, _toast_html("ok", "Автоматика поставлена на паузу." if mode_cmd == "pause" else "Автоматика возобновлена.")
     if mode_cmd in ("vac_on", "vac_off"):
         vac_val = mode_cmd == "vac_on"
         off_err = ""
@@ -899,4 +889,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки устройств Prana", body, extra_headers)
-# BUILD_END: bld-20261214T1115Z-c8d9e104 | src/yandex_oauth.py | decompose handle_settings and drop unused import
+# BUILD_END: bld-20261215T1000Z-7e4a9b12 | src/yandex_oauth.py | remove pause/resume mode_cmd handler

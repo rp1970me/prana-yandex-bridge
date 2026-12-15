@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T0808Z-4a9c2e10 | tests/test_smoke.py
+# FILE_BUILD: bld-20261215T1000Z-7e4a9b12 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -614,10 +614,21 @@ class SmokeBuildHygieneTest(unittest.TestCase):
             self.assertIn('<option value="heat" selected>', body)
             self.assertIn('data-dirty-guard="1"', body)
             self.assertIn('<button type="submit" disabled>Применить скорость и подогрев</button>', body)
-            self.assertIn('<button type="submit" name="mode_cmd" value="resume" class="btn-neutral is-active">Пауза авто (Pause)</button>', body)
+            self.assertNotIn("Пауза авто", body)
+            self.assertNotIn('value="pause"', body)
+            self.assertNotIn('value="resume"', body)
             self.assertIn('<button type="submit" name="mode_cmd" value="vac_off" class="btn-neutral is-active">Отпуск (Vacation)</button>', body)
             self.assertNotIn("control_params", body)
             self.assertIn("tab=profiles", body)
+
+            res_pause = yandex_oauth.handle_settings({
+                "httpMethod": "POST",
+                "headers": headers,
+                "queryStringParameters": {"tab": "control"},
+                "body": "action=control_modes&device_id=p-1&mode_cmd=pause",
+            })
+            self.assertEqual(res_pause["statusCode"], 200)
+            self.assertIn("Неизвестная команда режима: pause.", res_pause["body"])
 
     def test_top_toast_notifications_and_error_diagnostics(self) -> None:
         cookie_token = yandex_oauth.pack_token({"user_id": "prana-u1", "email": "u@e.c", "password": "p", "ts": 1700000000})
@@ -1438,4 +1449,4 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261215T0808Z-4a9c2e10 | tests/test_smoke.py | test normalize_ydb_endpoint and rotate_tuya_project diagnostics
+# BUILD_END: bld-20261215T1000Z-7e4a9b12 | tests/test_smoke.py | verify Pause button and pause/resume handler removal and deploy smoke gate
