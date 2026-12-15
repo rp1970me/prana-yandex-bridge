@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1045Z-c1e4a820 | src/settings_ui.py
+# FILE_BUILD: bld-20261215T1135Z-7a4e1c90 | src/settings_ui.py
 import html
 import json
 import math
@@ -196,7 +196,7 @@ def _fmt_num(val: Any, suffix: str = "", signed: bool = False, digits: int = 2) 
         return "—"
     try:
         num = float(val)
-    except Exception:
+    except (ValueError, TypeError):
         return "—"
     if not math.isfinite(num):
         return "—"
@@ -853,11 +853,11 @@ def _render_history_tab(
 
     try:
         yellow_ppm = float(rule.get("yellow_ppm") if rule.get("yellow_ppm") is not None else 700.0)
-    except Exception:
+    except (ValueError, TypeError):
         yellow_ppm = 700.0
     try:
         red_ppm = float(rule.get("red_ppm") if rule.get("red_ppm") is not None else 1100.0)
-    except Exception:
+    except (ValueError, TypeError):
         red_ppm = 1100.0
     if not math.isfinite(yellow_ppm) or yellow_ppm <= 0:
         yellow_ppm = 700.0
@@ -944,4 +944,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261215T1045Z-c1e4a820 | src/settings_ui.py | compact Vacation and cycle buttons in 2-column btn-grid
+# BUILD_END: bld-20261215T1135Z-7a4e1c90 | src/settings_ui.py | narrow numeric formatting and threshold parse exceptions

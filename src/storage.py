@@ -1,11 +1,11 @@
-# FILE_BUILD: bld-20261215T1035Z-a4c2e190 | src/storage.py
+# FILE_BUILD: bld-20261215T1135Z-7a4e1c90 | src/storage.py
 import json
 import math
 import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone, tzinfo
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pathlib import Path
 from typing import Any
 
@@ -366,7 +366,7 @@ def _to_utc_iso(val: Any = None) -> str:
             dt = datetime.fromisoformat(s)
             dt = dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
             return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-        except Exception:
+        except (ValueError, TypeError):
             try:
                 return _to_utc_iso(float(s))
             except (ValueError, TypeError, OverflowError):
@@ -383,7 +383,7 @@ def _latest_ts(*values: Any) -> str:
         iso = _to_utc_iso(val)
         try:
             dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
-        except Exception:
+        except (ValueError, TypeError):
             continue
         if best_dt is None or dt > best_dt:
             best_dt = dt
@@ -567,7 +567,7 @@ def save_user_timezone(user_id: str, tz_name: str, wait_timeout: float = 2.0) ->
         return False
     try:
         ZoneInfo(clean_tz)
-    except Exception:
+    except (ZoneInfoNotFoundError, KeyError, ValueError):
         return False
     scope = f"prana:{uid}"
     now_utc_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1062,75 +1062,91 @@ def default_regulation_rule(user_id: str, device_id: str, device_name: str = "")
 _pick_float = safe_float
 _pick_int = safe_int
 
+_PRANA_RULE_COMMON_FIELDS: tuple[tuple[str, str, str, Any], ...] = (
+    ("predictive_enabled", "Bool", "bool", True),
+    ("yellow_ppm", "Double?", "opt_float", float(CO2_YELLOW_PPM)),
+    ("red_ppm", "Double?", "opt_float", float(CO2_RED_PPM)),
+    ("hysteresis_ppm", "Double?", "opt_float", float(CO2_HYSTERESIS_PPM)),
+    ("window_minutes", "Int32", "int", int(CO2_WINDOW_MINUTES)),
+    ("look_ahead_minutes", "Int32", "int", int(CO2_LOOK_AHEAD_MINUTES)),
+    ("min_r2", "Double?", "opt_float", float(CO2_MIN_R2)),
+    ("min_slope_ppm_h", "Double?", "opt_float", float(CO2_MIN_SLOPE_PPM_H)),
+    ("min_hold_minutes", "Int32", "int", int(CO2_MIN_HOLD_MINUTES)),
+    ("min_points", "Int32", "int", int(CO2_MIN_POINTS)),
+    ("ignore_negative_slope", "Bool", "bool", True),
+    ("speed_green", "Utf8", "str", str(AUTO_SPEED_GREEN)),
+    ("speed_yellow", "Utf8", "str", str(AUTO_SPEED_YELLOW)),
+    ("speed_red", "Utf8", "str", str(AUTO_SPEED_RED)),
+    ("window_start", "Utf8", "hhmm", ""),
+    ("window_end", "Utf8", "hhmm", ""),
+)
+
+
+def _build_ydb_upsert(
+    table: str,
+    fields: tuple[tuple[str, str], ...],
+    ts_cols: tuple[str, ...] = ("updated_at",),
+) -> str:
+    decls = [f"DECLARE ${col} AS {ytype};" for col, ytype in fields]
+    decls.extend(f"DECLARE ${col} AS Utf8;" for col in ts_cols)
+    col_names = [col for col, _ in fields] + list(ts_cols)
+    val_exprs = [f"${col}" for col, _ in fields] + [f"CAST(${col} AS Timestamp)" for col in ts_cols]
+    return (
+        "\n".join(decls)
+        + f"\nUPSERT INTO {table} (\n    "
+        + ", ".join(col_names)
+        + "\n) VALUES (\n    "
+        + ", ".join(val_exprs)
+        + "\n);"
+    )
+
+
+def _extract_rule_spec_params(
+    src: dict[str, Any],
+    spec: tuple[tuple[str, str, str, Any], ...],
+    *,
+    required_doubles: bool = False,
+) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for col, _, kind, default in spec:
+        val = src.get(col)
+        if kind == "bool":
+            out[f"${col}"] = _param_bool(val, bool(default))
+        elif kind == "int":
+            out[f"${col}"] = _param_int(val, int(default))
+        elif kind == "opt_float":
+            parsed = _opt_double(val)
+            out[f"${col}"] = float(parsed if parsed is not None else default) if required_doubles else parsed
+        elif kind == "hhmm":
+            out[f"${col}"] = normalize_hhmm(val)
+        else:
+            out[f"${col}"] = str(val or default)
+    return out
+
 
 def save_device_regulation_rule(rule: dict[str, Any], wait_timeout: float = 2.0) -> bool:
     uid = str(rule.get("user_id") or "").strip()
     dev_id = str(rule.get("device_id") or "").strip()
     if not uid or not dev_id:
         return False
-    win_start = normalize_hhmm(rule.get("window_start"))
-    win_end = normalize_hhmm(rule.get("window_end"))
     now_utc = _to_utc_iso(_now_iso())
     try:
         _ensure_regulation_tables(wait_timeout=wait_timeout)
-        query = """
-        DECLARE $uid AS Utf8;
-        DECLARE $dev_id AS Utf8;
-        DECLARE $dev_name AS Utf8;
-        DECLARE $profile_id AS Utf8;
-        DECLARE $predictive_enabled AS Bool;
-        DECLARE $yellow_ppm AS Double?;
-        DECLARE $red_ppm AS Double?;
-        DECLARE $hysteresis_ppm AS Double?;
-        DECLARE $window_minutes AS Int32;
-        DECLARE $look_ahead_minutes AS Int32;
-        DECLARE $min_r2 AS Double?;
-        DECLARE $min_slope_ppm_h AS Double?;
-        DECLARE $min_hold_minutes AS Int32;
-        DECLARE $min_points AS Int32;
-        DECLARE $ignore_negative_slope AS Bool;
-        DECLARE $speed_green AS Utf8;
-        DECLARE $speed_yellow AS Utf8;
-        DECLARE $speed_red AS Utf8;
-        DECLARE $window_start AS Utf8;
-        DECLARE $window_end AS Utf8;
-        DECLARE $now_ts AS Utf8;
-        UPSERT INTO prana_co2_regulation_rules (
-            user_id, device_id, device_name, profile_id, predictive_enabled,
-            yellow_ppm, red_ppm, hysteresis_ppm,
-            window_minutes, look_ahead_minutes, min_r2, min_slope_ppm_h,
-            min_hold_minutes, min_points, ignore_negative_slope,
-            speed_green, speed_yellow, speed_red, window_start, window_end, updated_at
-        ) VALUES (
-            $uid, $dev_id, $dev_name, $profile_id, $predictive_enabled,
-            $yellow_ppm, $red_ppm, $hysteresis_ppm,
-            $window_minutes, $look_ahead_minutes, $min_r2, $min_slope_ppm_h,
-            $min_hold_minutes, $min_points, $ignore_negative_slope,
-            $speed_green, $speed_yellow, $speed_red, $window_start, $window_end, CAST($now_ts AS Timestamp)
-        );
-        """
+        fields = (
+            ("user_id", "Utf8"),
+            ("device_id", "Utf8"),
+            ("device_name", "Utf8"),
+            ("profile_id", "Utf8"),
+            *tuple((col, ytype) for col, ytype, _, _ in _PRANA_RULE_COMMON_FIELDS),
+        )
+        query = _build_ydb_upsert("prana_co2_regulation_rules", fields, ts_cols=("updated_at",))
         params = {
-            "$uid": uid,
-            "$dev_id": dev_id,
-            "$dev_name": str(rule.get("device_name") or dev_id),
+            "$user_id": uid,
+            "$device_id": dev_id,
+            "$device_name": str(rule.get("device_name") or dev_id),
             "$profile_id": str(rule.get("profile_id") or "").strip(),
-            "$predictive_enabled": _param_bool(rule.get("predictive_enabled"), True),
-            "$yellow_ppm": _opt_double(rule.get("yellow_ppm")),
-            "$red_ppm": _opt_double(rule.get("red_ppm")),
-            "$hysteresis_ppm": _opt_double(rule.get("hysteresis_ppm")),
-            "$window_minutes": _param_int(rule.get("window_minutes"), int(CO2_WINDOW_MINUTES)),
-            "$look_ahead_minutes": _param_int(rule.get("look_ahead_minutes"), int(CO2_LOOK_AHEAD_MINUTES)),
-            "$min_r2": _opt_double(rule.get("min_r2")),
-            "$min_slope_ppm_h": _opt_double(rule.get("min_slope_ppm_h")),
-            "$min_hold_minutes": _param_int(rule.get("min_hold_minutes"), int(CO2_MIN_HOLD_MINUTES)),
-            "$min_points": _param_int(rule.get("min_points"), int(CO2_MIN_POINTS)),
-            "$ignore_negative_slope": _param_bool(rule.get("ignore_negative_slope"), True),
-            "$speed_green": str(rule.get("speed_green") or AUTO_SPEED_GREEN),
-            "$speed_yellow": str(rule.get("speed_yellow") or AUTO_SPEED_YELLOW),
-            "$speed_red": str(rule.get("speed_red") or AUTO_SPEED_RED),
-            "$window_start": win_start,
-            "$window_end": win_end,
-            "$now_ts": now_utc,
+            **_extract_rule_spec_params(rule, _PRANA_RULE_COMMON_FIELDS, required_doubles=False),
+            "$updated_at": now_utc,
         }
         _ydb_exec(query, params=params, wait_timeout=wait_timeout)
         return True
@@ -1834,64 +1850,20 @@ def save_prana_room_profile(
     now_utc = _to_utc_iso(_now_iso())
     try:
         _ensure_regulation_tables(wait_timeout=wait_timeout)
-        q = """
-        DECLARE $uid AS Utf8;
-        DECLARE $pid AS Utf8;
-        DECLARE $pname AS Utf8;
-        DECLARE $desc AS Utf8;
-        DECLARE $predictive_enabled AS Bool;
-        DECLARE $yellow_ppm AS Double;
-        DECLARE $red_ppm AS Double;
-        DECLARE $hysteresis_ppm AS Double;
-        DECLARE $window_minutes AS Int32;
-        DECLARE $look_ahead_minutes AS Int32;
-        DECLARE $min_r2 AS Double;
-        DECLARE $min_slope_ppm_h AS Double;
-        DECLARE $min_hold_minutes AS Int32;
-        DECLARE $min_points AS Int32;
-        DECLARE $ignore_negative_slope AS Bool;
-        DECLARE $speed_green AS Utf8;
-        DECLARE $speed_yellow AS Utf8;
-        DECLARE $speed_red AS Utf8;
-        DECLARE $window_start AS Utf8;
-        DECLARE $window_end AS Utf8;
-        DECLARE $created_at AS Utf8;
-        DECLARE $updated_at AS Utf8;
-        UPSERT INTO prana_room_profiles (
-            user_id, profile_id, profile_name, description, predictive_enabled,
-            yellow_ppm, red_ppm, hysteresis_ppm, window_minutes, look_ahead_minutes,
-            min_r2, min_slope_ppm_h, min_hold_minutes, min_points, ignore_negative_slope,
-            speed_green, speed_yellow, speed_red, window_start, window_end,
-            created_at, updated_at
-        ) VALUES (
-            $uid, $pid, $pname, $desc, $predictive_enabled,
-            $yellow_ppm, $red_ppm, $hysteresis_ppm, $window_minutes, $look_ahead_minutes,
-            $min_r2, $min_slope_ppm_h, $min_hold_minutes, $min_points, $ignore_negative_slope,
-            $speed_green, $speed_yellow, $speed_red, $window_start, $window_end,
-            CAST($created_at AS Timestamp), CAST($updated_at AS Timestamp)
-        );
-        """
+        fields = (
+            ("user_id", "Utf8"),
+            ("profile_id", "Utf8"),
+            ("profile_name", "Utf8"),
+            ("description", "Utf8"),
+            *tuple((col, ytype.rstrip("?")) for col, ytype, _, _ in _PRANA_RULE_COMMON_FIELDS),
+        )
+        q = _build_ydb_upsert("prana_room_profiles", fields, ts_cols=("created_at", "updated_at"))
         params = {
-            "$uid": uid,
-            "$pid": pid,
-            "$pname": name,
-            "$desc": desc,
-            "$predictive_enabled": _param_bool(rule.get("predictive_enabled"), True),
-            "$yellow_ppm": float(y_val),
-            "$red_ppm": float(r_val),
-            "$hysteresis_ppm": float(h_val),
-            "$window_minutes": _param_int(rule.get("window_minutes"), int(CO2_WINDOW_MINUTES)),
-            "$look_ahead_minutes": _param_int(rule.get("look_ahead_minutes"), int(CO2_LOOK_AHEAD_MINUTES)),
-            "$min_r2": float(_pick_float(rule.get("min_r2"), float(CO2_MIN_R2))),
-            "$min_slope_ppm_h": float(_pick_float(rule.get("min_slope_ppm_h"), float(CO2_MIN_SLOPE_PPM_H))),
-            "$min_hold_minutes": _param_int(rule.get("min_hold_minutes"), int(CO2_MIN_HOLD_MINUTES)),
-            "$min_points": _param_int(rule.get("min_points"), int(CO2_MIN_POINTS)),
-            "$ignore_negative_slope": _param_bool(rule.get("ignore_negative_slope"), True),
-            "$speed_green": str(rule.get("speed_green") or AUTO_SPEED_GREEN),
-            "$speed_yellow": str(rule.get("speed_yellow") or AUTO_SPEED_YELLOW),
-            "$speed_red": str(rule.get("speed_red") or AUTO_SPEED_RED),
-            "$window_start": win_s,
-            "$window_end": win_e,
+            "$user_id": uid,
+            "$profile_id": pid,
+            "$profile_name": name,
+            "$description": desc,
+            **_extract_rule_spec_params(rule, _PRANA_RULE_COMMON_FIELDS, required_doubles=True),
             "$created_at": now_utc,
             "$updated_at": now_utc,
         }
@@ -1938,4 +1910,4 @@ def is_prana_rule_matching_profile(
             except (TypeError, ValueError):
                 return False
     return True
-# BUILD_END: bld-20261215T1035Z-a4c2e190 | src/storage.py | deduplicate safe_float, safe_int, parse_hhmm_tuple via utils
+# BUILD_END: bld-20261215T1135Z-7a4e1c90 | src/storage.py | unify regulation rules/profiles YQL builder and narrow exceptions

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1112Z-a1b2c3d4 | tests/test_smoke.py
+# FILE_BUILD: bld-20261215T1135Z-7a4e1c90 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -233,6 +233,10 @@ class SmokeTypesAndStorageTest(unittest.TestCase):
                 if m_alt:
                     self.assertIn(m_alt.group(1), schema_cols, f"Unknown table in ALTER TABLE (line {node.lineno})")
 
+        for col, _, _, _ in storage._PRANA_RULE_COMMON_FIELDS:
+            self.assertIn(col, schema_cols["prana_co2_regulation_rules"])
+            self.assertIn(col, schema_cols["prana_room_profiles"])
+            checked_queries += 1
         self.assertGreaterEqual(checked_queries, 12)
 
 
@@ -1478,4 +1482,4 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261215T1112Z-a1b2c3d4 | tests/test_smoke.py | test API Gateway {proxy+} route resolution in index.handler
+# BUILD_END: bld-20261215T1135Z-7a4e1c90 | tests/test_smoke.py | verify declarative rule/profile schema fields against schema.yql

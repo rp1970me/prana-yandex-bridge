@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1112Z-a1b2c3d4 | src/index.py
+# FILE_BUILD: bld-20261215T1135Z-7a4e1c90 | src/index.py
 import json
 import re
 from typing import Any
@@ -64,7 +64,7 @@ def _extract_dict(value: Any) -> dict[str, Any]:
         try:
             parsed = json.loads(value)
             return parsed if isinstance(parsed, dict) else {}
-        except Exception:
+        except (json.JSONDecodeError, TypeError, ValueError):
             return {}
     return {}
 
@@ -245,4 +245,4 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261215T1112Z-a1b2c3d4 | src/index.py | resolve API Gateway {proxy+} path via url/pathParams
+# BUILD_END: bld-20261215T1135Z-7a4e1c90 | src/index.py | narrow json parse exceptions in _extract_dict

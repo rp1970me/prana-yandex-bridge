@@ -1,8 +1,8 @@
-# FILE_BUILD: bld-20261215T1035Z-a4c2e190 | src/config.py
+# FILE_BUILD: bld-20261215T1135Z-7a4e1c90 | src/config.py
 import os
 from datetime import timedelta, timezone, tzinfo
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 SECRET_KEY = os.environ.get("SECRET_KEY", "").strip()
 DEBUG_MODE = os.environ.get("DEBUG", "false").lower() in ("true", "1", "yes", "on")
@@ -37,10 +37,10 @@ def resolve_timezone(tz_name: str = "") -> tzinfo:
     name = str(tz_name or TZ_NAME).strip() or "Europe/Podgorica"
     try:
         return ZoneInfo(name)
-    except Exception:
+    except (ZoneInfoNotFoundError, KeyError, ValueError):
         try:
             return ZoneInfo("Europe/Podgorica")
-        except Exception:
+        except (ZoneInfoNotFoundError, KeyError, ValueError):
             return timezone(timedelta(hours=int(os.environ.get("TZ_OFFSET_HOURS", "1"))))
 
 
@@ -103,4 +103,4 @@ PRESET_COORDS = {
 }
 
 BUTTONS_TO_SPEED = {tuple(btns): speed for speed, btns in PRESET_BUTTONS.items()}
-# BUILD_END: bld-20261215T1035Z-a4c2e190 | src/config.py | extract poll interval, settings cookie/TTL and Tuya CO2 sensor categories
+# BUILD_END: bld-20261215T1135Z-7a4e1c90 | src/config.py | narrow ZoneInfo exceptions in resolve_timezone

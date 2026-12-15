@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T1045Z-e4a7c201 | dump-state.ps1
+# FILE_BUILD: bld-20261215T1135Z-7a4e1c90 | dump-state.ps1
 [CmdletBinding()]
 param(
     [string]$Day = (Get-Date).ToString("yyyy-MM-dd"),
@@ -117,6 +117,10 @@ Export-YdbQuery `
     -Query "SELECT * FROM prana_co2_lookahead_state ORDER BY user_id, device_id;" `
     -OutFile (Join-Path $OutDir "ydb_prana_co2_lookahead_${Day}.txt") | Out-Null
 
+Export-YdbQuery `
+    -Query "SELECT * FROM prana_room_profiles ORDER BY user_id, profile_id;" `
+    -OutFile (Join-Path $OutDir "ydb_prana_room_profiles_${Day}.txt") | Out-Null
+
 # Определяем (user_id, device_id) из prana_device_states для быстрого запроса prana_telemetry_points по PRIMARY KEY
 $pkTargets = [System.Collections.Generic.List[hashtable]]::new()
 foreach ($line in $deviceStateLines) {
@@ -207,4 +211,4 @@ else {
 }
 
 Write-Host "Done. Output directory: $OutDir" -ForegroundColor Cyan
-# BUILD_END: bld-20261214T1045Z-e4a7c201 | dump-state.ps1 | switch YDB dump queries and output filenames to prana_*
+# BUILD_END: bld-20261215T1135Z-7a4e1c90 | dump-state.ps1 | export prana_room_profiles table in YDB dump

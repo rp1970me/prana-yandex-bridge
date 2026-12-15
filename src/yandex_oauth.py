@@ -1,5 +1,6 @@
-# FILE_BUILD: bld-20261215T1035Z-a4c2e190 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261215T1135Z-7a4e1c90 | src/yandex_oauth.py
 import base64
+import binascii
 import hashlib
 import hmac
 import html
@@ -11,7 +12,7 @@ import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from automation import apply_prana_command
 from config import PRANA_EMAIL, PRANA_PASSWORD, SECRET_KEY, SETTINGS_COOKIE_NAME, SETTINGS_TOKEN_TTL_SEC
@@ -104,7 +105,7 @@ def unpack_token(token: str) -> dict[str, Any] | None:
         raw = bytes(a ^ b for a, b in zip(cipher, _keystream(salt, len(cipher))))
         data = json.loads(raw.decode("utf-8"))
         return data if isinstance(data, dict) else None
-    except Exception:
+    except (ValueError, TypeError, KeyError, json.JSONDecodeError, binascii.Error, UnicodeDecodeError):
         return None
 
 
@@ -121,7 +122,7 @@ def parse_request_payload(
     if event.get("isBase64Encoded") and isinstance(body_raw, str):
         try:
             body_raw = base64.b64decode(body_raw.encode("ascii")).decode("utf-8", errors="replace")
-        except Exception:
+        except (ValueError, TypeError, binascii.Error, UnicodeEncodeError):
             return None, False
 
     if isinstance(body_raw, str):
@@ -133,7 +134,7 @@ def parse_request_payload(
             try:
                 parsed = json.loads(s)
                 return (parsed if isinstance(parsed, dict) else {}), True
-            except Exception:
+            except (json.JSONDecodeError, TypeError, ValueError):
                 return None, False
 
         try:
@@ -142,7 +143,7 @@ def parse_request_payload(
                 for k, v in urllib.parse.parse_qs(s, keep_blank_values=True).items()
             }
             return parsed, True
-        except Exception:
+        except (ValueError, TypeError):
             return None, False
 
     return ({}, True) if allow_form_qs else (dict(event), True)
@@ -515,7 +516,7 @@ def _handle_post_save(
                 append_log(user_id, "settings_timezone_updated", {"tz_name": req_tz}, level="info")
             else:
                 tz_err = " не удалось сохранить часовой пояс в YDB"
-        except Exception:
+        except (ZoneInfoNotFoundError, KeyError, ValueError):
             tz_err = f" некорректный часовой пояс ({req_tz})"
     append_log(user_id, "settings_updated", {"count": len(new_cfg.get("devices", []))})
     if not ok_cfg:
@@ -898,4 +899,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки устройств Prana", body, extra_headers)
-# BUILD_END: bld-20261215T1035Z-a4c2e190 | src/yandex_oauth.py | use SETTINGS_COOKIE_NAME and SETTINGS_TOKEN_TTL_SEC from config
+# BUILD_END: bld-20261215T1135Z-7a4e1c90 | src/yandex_oauth.py | narrow token, payload and timezone exceptions

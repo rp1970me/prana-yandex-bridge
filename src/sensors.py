@@ -1,5 +1,6 @@
-# FILE_BUILD: bld-20261215T1035Z-a4c2e190 | src/sensors.py
+# FILE_BUILD: bld-20261215T1135Z-7a4e1c90 | src/sensors.py
 import base64
+import binascii
 import hashlib
 import hmac
 import json
@@ -72,7 +73,7 @@ def _decode_jwt_exp(token: str) -> float:
         payload_b64 = parts[1] + "=" * (-len(parts[1]) % 4)
         payload = json.loads(base64.urlsafe_b64decode(payload_b64.encode("ascii")).decode("utf-8"))
         return float(payload.get("exp") or 0)
-    except Exception:
+    except (ValueError, TypeError, KeyError, json.JSONDecodeError, binascii.Error, UnicodeDecodeError):
         return 0.0
 
 
@@ -97,7 +98,7 @@ def _http_json(
         raw = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
         try:
             parsed = json.loads(raw) if raw.strip() else {"error": raw}
-        except Exception:
+        except (json.JSONDecodeError, TypeError, ValueError):
             parsed = {"error": raw or str(exc)}
         return exc.code, parsed
     except Exception as exc:
@@ -656,4 +657,4 @@ def poll_sensor_branch(
         "humidity": q_hum,
         "ok": True,
     }
-# BUILD_END: bld-20261215T1035Z-a4c2e190 | src/sensors.py | use TUYA_CO2_SENSOR_CATEGORIES and TUYA_CO2_SENSOR_KEYWORDS from config
+# BUILD_END: bld-20261215T1135Z-7a4e1c90 | src/sensors.py | narrow JWT and JSON parsing exceptions
