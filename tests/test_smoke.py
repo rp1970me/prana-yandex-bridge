@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1009Z-9f2a4c18 | tests/test_smoke.py
+# FILE_BUILD: bld-20261215T1020Z-5c8e3a41 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -1446,7 +1446,9 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
         self.assertIn("tests/**", deploy_yml)
         self.assertIn("unittest discover -s tests", deploy_yml)
         self.assertIn("Live API Gateway /v1.0 check", deploy_yml)
+        self.assertIn("Live /settings and tabs check", deploy_yml)
+        self.assertIn("SETTINGS_TEST_LOGIN", deploy_yml)
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261215T1009Z-9f2a4c18 | tests/test_smoke.py | assert Pause button and pause/resume handler removed
+# BUILD_END: bld-20261215T1020Z-5c8e3a41 | tests/test_smoke.py | verify live /settings and tabs smoke check in deploy.yml
