@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1000Z-7e4a9b12 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261215T1009Z-9f2a4c18 | src/yandex_oauth.py
 import base64
 import hashlib
 import hmac
@@ -52,9 +52,18 @@ from storage import (
 )
 
 
+_EPHEMERAL_TOKEN_KEY = ""
+
+
 def _token_key() -> bytes:
+    global _EPHEMERAL_TOKEN_KEY
     key = get_secret("prana", "token_secret_key", SECRET_KEY)
-    return str(key or SECRET_KEY).encode("utf-8")
+    val = str(key or SECRET_KEY or "").strip()
+    if not val:
+        if not _EPHEMERAL_TOKEN_KEY:
+            _EPHEMERAL_TOKEN_KEY = os.urandom(32).hex()
+        val = _EPHEMERAL_TOKEN_KEY
+    return val.encode("utf-8")
 
 
 def _keystream(salt: bytes, length: int) -> bytes:
@@ -889,4 +898,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки устройств Prana", body, extra_headers)
-# BUILD_END: bld-20261215T1000Z-7e4a9b12 | src/yandex_oauth.py | remove pause/resume mode_cmd handler
+# BUILD_END: bld-20261215T1009Z-9f2a4c18 | src/yandex_oauth.py | remove pause/resume mode_cmd handler and keep ephemeral token fallback

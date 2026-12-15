@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T0500Z-a1f4b820 | src/automation.py
+# FILE_BUILD: bld-20261215T0710Z-7c3d9a12 | src/automation.py
 import math
 import time
 from datetime import datetime, timedelta, timezone
@@ -8,6 +8,8 @@ from config import (
     AUTO_SPEED_GREEN,
     AUTO_SPEED_RED,
     AUTO_SPEED_YELLOW,
+    CO2_FRESHNESS_CUTOFF_SEC,
+    CO2_SPIKE_DELTA_PPM,
     DEBUG_MODE,
     POWER_ON_STEP_DELAY_SEC,
     PRANA_EMAIL,
@@ -339,7 +341,7 @@ _SPEED_RANK = {
 def _smooth_co2_points(
     points: list[tuple[datetime, float]],
     smooth_points: int = 3,
-    spike_delta_ppm: float = 100.0,
+    spike_delta_ppm: float = CO2_SPIKE_DELTA_PPM,
 ) -> list[tuple[datetime, float]]:
     n = len(points)
     if n < 3 or smooth_points < 3:
@@ -417,7 +419,7 @@ def _parse_utc_dt(raw: Any) -> datetime | None:
             s = s[:-1] + "+00:00"
         dt = datetime.fromisoformat(s)
         return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-    except Exception:
+    except (ValueError, TypeError):
         return None
 
 
@@ -441,7 +443,7 @@ def _compute_predictive_trend(
         return eff_co2, slope_ppm_h, r2, n_pts, trend_valid, predicted_co2, "predictive_disabled"
 
     pts = load_recent_co2_points(user_id, dev_id, int(rule["window_minutes"]), min_ts=window_reset_at)
-    if not pts or (now_utc - pts[-1][0]).total_seconds() >= 5.0:
+    if not pts or (now_utc - pts[-1][0]).total_seconds() >= CO2_FRESHNESS_CUTOFF_SEC:
         pts.append((now_utc, co2_val))
     smoothed_pts = _smooth_co2_points(pts, smooth_points=3)
     eval_co2 = smoothed_pts[-1][1] if smoothed_pts else co2_val
@@ -913,4 +915,4 @@ def run_cron_automation() -> dict[str, Any]:
         "skipped_window": skipped_window,
         "skipped_points": skipped_points,
     }
-# BUILD_END: bld-20261215T0500Z-a1f4b820 | src/automation.py | throttle out-of-window tuya polling to 10 min
+# BUILD_END: bld-20261215T0710Z-7c3d9a12 | src/automation.py | use CO2 smoothing/freshness constants from config and narrow exception type

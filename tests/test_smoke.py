@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1000Z-7e4a9b12 | tests/test_smoke.py
+# FILE_BUILD: bld-20261215T1009Z-9f2a4c18 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -1449,4 +1449,4 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261215T1000Z-7e4a9b12 | tests/test_smoke.py | verify Pause button and pause/resume handler removal and deploy smoke gate
+# BUILD_END: bld-20261215T1009Z-9f2a4c18 | tests/test_smoke.py | assert Pause button and pause/resume handler removed

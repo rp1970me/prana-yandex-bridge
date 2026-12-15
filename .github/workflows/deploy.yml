@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1000Z-7e4a9b12 | .github/workflows/deploy.yml
+# FILE_BUILD: bld-20261215T0710Z-7c3d9a12 | .github/workflows/deploy.yml
 name: Deploy Prana Bridge & Sync Code
 
 on:
@@ -385,4 +385,4 @@ jobs:
           else:
               raise SystemExit(f"Live gateway smoke check failed: {last_err}")
           EOF
-# BUILD_END: bld-20261215T1000Z-7e4a9b12 | .github/workflows/deploy.yml | add offline smoke tests and live /v1.0 check to regular deploy
+# BUILD_END: bld-20261215T0710Z-7c3d9a12 | .github/workflows/deploy.yml | integrate offline smoke tests gate and post-deploy /v1.0 check

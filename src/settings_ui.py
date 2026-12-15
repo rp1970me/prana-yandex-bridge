@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1000Z-7e4a9b12 | src/settings_ui.py
+# FILE_BUILD: bld-20261215T1009Z-9f2a4c18 | src/settings_ui.py
 import html
 import json
 import math
@@ -7,7 +7,23 @@ from datetime import date, datetime, time as dt_time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from config import SUPPORTED_TIMEZONES
+from config import (
+    AUTO_SPEED_GREEN,
+    AUTO_SPEED_RED,
+    AUTO_SPEED_YELLOW,
+    CO2_HYSTERESIS_PPM,
+    CO2_IGNORE_NEGATIVE_SLOPE,
+    CO2_LOOK_AHEAD_MINUTES,
+    CO2_MIN_HOLD_MINUTES,
+    CO2_MIN_POINTS,
+    CO2_MIN_R2,
+    CO2_MIN_SLOPE_PPM_H,
+    CO2_PREDICTIVE_ENABLED,
+    CO2_RED_PPM,
+    CO2_WINDOW_MINUTES,
+    CO2_YELLOW_PPM,
+    SUPPORTED_TIMEZONES,
+)
 from storage import (
     get_user_tz,
     is_prana_rule_matching_profile,
@@ -311,7 +327,7 @@ def _render_control_tab(
     ov_badge = _format_override_badge(win_info, user_tz)
 
     on_badge = '<span class="badge on">ВКЛ</span>' if is_on else '<span class="badge">ВЫКЛ</span>'
-    auto_badge = '<span class="badge on">Авто CO₂: ВКЛ</span>' if auto_co2 else '<span class="badge">Авто CO₂: ВЫКЛ</span>'
+    auto_badge = '<span class="badge on">Авто CO₂: ВКЛ</span>' if auto_co2 else '<span class="badge vac">Авто CO₂: ВЫКЛ</span>'
     vac_badge = '<span class="badge vac">Отпуск: ВКЛ</span>' if vacation_mode else '<span class="badge">Отпуск: ВЫКЛ</span>'
 
     telemetry_ts_str = _fmt_local_ts(ls.get("updated_at") or dev.get("updated_at"), user_tz, fmt="%d.%m %H:%M")
@@ -541,17 +557,17 @@ def _render_device_params_tables(
         ("temperature / humidity", temp_hum, "Последние показания температуры и влажности", False),
         ("Пороги и скорости (prana_co2_regulation_rules)", "", "", True),
         ("profile_id", str(rule.get("profile_id") or "—"), "Идентификатор привязанного профиля комнаты", False),
-        ("yellow_ppm / red_ppm", f"{_fmt_num(rule.get('yellow_ppm', 700), digits=0)} / {_fmt_num(rule.get('red_ppm', 1100), digits=0)} ppm", "Пороги перехода в жёлтую и красную зоны", False),
-        ("hysteresis_ppm", _fmt_num(rule.get("hysteresis_ppm", 50), " ppm", digits=0), "Гистерезис при снижении CO₂", False),
-        ("speed_green / yellow / red", f"{rule.get('speed_green') or 'quiet'} / {rule.get('speed_yellow') or 'low'} / {rule.get('speed_red') or 'medium'}", "Целевые скорости для зон CO₂", False),
+        ("yellow_ppm / red_ppm", f"{_fmt_num(rule.get('yellow_ppm', CO2_YELLOW_PPM), digits=0)} / {_fmt_num(rule.get('red_ppm', CO2_RED_PPM), digits=0)} ppm", "Пороги перехода в жёлтую и красную зоны", False),
+        ("hysteresis_ppm", _fmt_num(rule.get("hysteresis_ppm", CO2_HYSTERESIS_PPM), " ppm", digits=0), "Гистерезис при снижении CO₂", False),
+        ("speed_green / yellow / red", f"{rule.get('speed_green') or AUTO_SPEED_GREEN} / {rule.get('speed_yellow') or AUTO_SPEED_YELLOW} / {rule.get('speed_red') or AUTO_SPEED_RED}", "Целевые скорости для зон CO₂", False),
         ("window_start / window_end", win_str, "Разрешённое окно работы (пустые поля = 24/7)", False),
         ("Предиктивное управление (OLS)", "", "", True),
-        ("predictive_enabled", _fmt_bool(rule.get("predictive_enabled", True)), "Упреждающее повышение скорости по тренду dCO₂/dt", False),
-        ("window_minutes", _fmt_num(rule.get("window_minutes", 45), " мин", digits=0), "Окно истории из prana_telemetry_points для расчёта тренда", False),
-        ("look_ahead_minutes", _fmt_num(rule.get("look_ahead_minutes", 30), " мин", digits=0), "Горизонт прогноза CO₂ вперёд", False),
-        ("min_r2 / min_slope_ppm_h", f"{_fmt_num(rule.get('min_r2', 0.65), digits=2)} / {_fmt_num(rule.get('min_slope_ppm_h', 60), ' ppm/ч', digits=0)}", "Мин. достоверность R² и мин. наклон тренда", False),
-        ("min_hold_minutes", _fmt_num(rule.get("min_hold_minutes", 30), " мин", digits=0), "Минимальное удержание повышенной скорости (и запас закрытия окна)", False),
-        ("min_points / ignore_neg", f"{_fmt_num(rule.get('min_points', 6), digits=0)} / {_fmt_bool(rule.get('ignore_negative_slope', True))}", "Мин. точек в окне и игнорирование падения CO₂", False),
+        ("predictive_enabled", _fmt_bool(rule.get("predictive_enabled", CO2_PREDICTIVE_ENABLED)), "Упреждающее повышение скорости по тренду dCO₂/dt", False),
+        ("window_minutes", _fmt_num(rule.get("window_minutes", CO2_WINDOW_MINUTES), " мин", digits=0), "Окно истории из prana_telemetry_points для расчёта тренда", False),
+        ("look_ahead_minutes", _fmt_num(rule.get("look_ahead_minutes", CO2_LOOK_AHEAD_MINUTES), " мин", digits=0), "Горизонт прогноза CO₂ вперёд", False),
+        ("min_r2 / min_slope_ppm_h", f"{_fmt_num(rule.get('min_r2', CO2_MIN_R2), digits=2)} / {_fmt_num(rule.get('min_slope_ppm_h', CO2_MIN_SLOPE_PPM_H), ' ppm/ч', digits=0)}", "Мин. достоверность R² и мин. наклон тренда", False),
+        ("min_hold_minutes", _fmt_num(rule.get("min_hold_minutes", CO2_MIN_HOLD_MINUTES), " мин", digits=0), "Минимальное удержание повышенной скорости (и запас закрытия окна)", False),
+        ("min_points / ignore_neg", f"{_fmt_num(rule.get('min_points', CO2_MIN_POINTS), digits=0)} / {_fmt_bool(rule.get('ignore_negative_slope', CO2_IGNORE_NEGATIVE_SLOPE))}", "Мин. точек в окне и игнорирование падения CO₂", False),
         ("Состояние предиктора (prana_co2_lookahead_state)", "", "", True),
         ("hold_until", _fmt_local_ts(lh.get("hold_until"), active_tz), "Время окончания активного удержания (hold)", False),
         ("last_slope_ppm_h", _fmt_num(lh.get("last_slope_ppm_h"), " ppm/ч", signed=True, digits=1), "Последняя оценённая скорость изменения CO₂", False),
@@ -944,4 +960,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261215T1000Z-7e4a9b12 | src/settings_ui.py | remove Pause button and pause status label
+# BUILD_END: bld-20261215T1009Z-9f2a4c18 | src/settings_ui.py | remove Pause button and keep config defaults

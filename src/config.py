@@ -1,13 +1,10 @@
-# FILE_BUILD: bld-20261215T0605Z-e2a1b904 | src/config.py
+# FILE_BUILD: bld-20261215T0710Z-7c3d9a12 | src/config.py
 import os
 from datetime import timedelta, timezone, tzinfo
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-SECRET_KEY = os.environ.get(
-    "SECRET_KEY",
-    "PranaSecretKey_DefaultFallbackKey_ChangeInProduction",
-)
+SECRET_KEY = os.environ.get("SECRET_KEY", "").strip()
 DEBUG_MODE = os.environ.get("DEBUG", "false").lower() in ("true", "1", "yes", "on")
 
 PRANA_API_BASE = os.environ.get("PRANA_API_BASE", "https://iot.sensesaytech.com").rstrip("/")
@@ -71,6 +68,8 @@ CO2_MIN_SLOPE_PPM_H = float(os.environ.get("CO2_MIN_SLOPE_PPM_H", "30.0"))
 CO2_MIN_HOLD_MINUTES = int(os.environ.get("CO2_MIN_HOLD_MINUTES", "30"))
 CO2_MIN_POINTS = int(os.environ.get("CO2_MIN_POINTS", "10"))
 CO2_IGNORE_NEGATIVE_SLOPE = os.environ.get("CO2_IGNORE_NEGATIVE_SLOPE", "true").lower() in ("true", "1", "yes", "on")
+CO2_SPIKE_DELTA_PPM = float(os.environ.get("CO2_SPIKE_DELTA_PPM", "100.0"))
+CO2_FRESHNESS_CUTOFF_SEC = float(os.environ.get("CO2_FRESHNESS_CUTOFF_SEC", "5.0"))
 
 PRESET_BUTTONS = {
     "quiet": [41, 31],
@@ -89,4 +88,4 @@ PRESET_COORDS = {
 }
 
 BUTTONS_TO_SPEED = {tuple(btns): speed for speed, btns in PRESET_BUTTONS.items()}
-# BUILD_END: bld-20261215T0605Z-e2a1b904 | src/config.py | remove TELEMETRY_COOLDOWN_SEC
+# BUILD_END: bld-20261215T0710Z-7c3d9a12 | src/config.py | remove predictable SECRET_KEY fallback and extract CO2 smoothing/freshness constants
