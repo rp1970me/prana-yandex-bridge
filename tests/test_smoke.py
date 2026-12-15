@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1135Z-7a4e1c90 | tests/test_smoke.py
+# FILE_BUILD: bld-20261215T1307Z-4c8a1e20 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -577,6 +577,26 @@ class SmokeBuildHygieneTest(unittest.TestCase):
             res2 = automation.run_cron_automation()
             self.assertEqual(res2["changed"], 1)
             self.assertEqual(cmds[0]["is_on"], False)
+
+    def test_pwa_layout_3_tabs_and_landscape_history(self) -> None:
+        cookie = yandex_oauth.pack_token({"user_id": "u-pwa", "email": "u@example.com", "password": "secret"})
+        headers = {"Cookie": f"prana_settings_auth={cookie}"}
+        with (
+            patch.object(yandex_oauth, "save_user_credentials", return_value=True),
+            patch.object(yandex_oauth, "load_device_configs", return_value={"email": "u@example.com", "password": "secret", "devices": []}),
+            patch.object(yandex_oauth, "get_user_tz_name", return_value="Europe/Podgorica"),
+            patch.object(yandex_oauth, "get_user_tz", return_value=ZoneInfo("Europe/Podgorica")),
+        ):
+            res = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "control"}})
+        self.assertEqual(res["statusCode"], 200)
+        body = res["body"]
+        self.assertIn("body.is-pwa", body)
+        self.assertIn("body.is-pwa.pwa-history", body)
+        self.assertIn("screen.orientation.lock('landscape')", body)
+        self.assertIn('class="logout-form"', body)
+        self.assertIn('class="tab pwa-hide" href="/settings?tab=params', body)
+        self.assertIn('class="tab pwa-hide" href="/settings?tab=profiles', body)
+        self.assertNotIn('pwa-hide" href="/settings?tab=history', body)
 
     def test_pwa_manifest_control_tab_and_empty_guard(self) -> None:
         m_res = yandex_oauth.handle_settings({"httpMethod": "GET", "queryStringParameters": {"manifest": "1"}})
@@ -1482,4 +1502,4 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261215T1135Z-7a4e1c90 | tests/test_smoke.py | verify declarative rule/profile schema fields against schema.yql
+# BUILD_END: bld-20261215T1307Z-4c8a1e20 | tests/test_smoke.py | verify PWA 3-tab layout and forced landscape history

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1135Z-7a4e1c90 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261215T1307Z-4c8a1e20 | src/yandex_oauth.py
 import base64
 import binascii
 import hashlib
@@ -839,10 +839,14 @@ def _render_settings_tabs_bar(active_tab: str, dev_suffix: str) -> str:
         ("history", "История", dev_suffix),
         ("settings", "Настройки", ""),
     )
-    links = [
-        f'<a class="tab {"active" if active_tab == tid else ""}" href="/settings?tab={tid}{sfx}">{lbl}</a>'
-        for tid, lbl, sfx in tabs
-    ]
+    links = []
+    for tid, lbl, sfx in tabs:
+        cls = "tab"
+        if active_tab == tid:
+            cls += " active"
+        if tid in ("params", "profiles"):
+            cls += " pwa-hide"
+        links.append(f'<a class="{cls}" href="/settings?tab={tid}{sfx}">{lbl}</a>')
     return '<div class="tabs">' + "".join(links) + "</div>"
 
 
@@ -894,9 +898,9 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 {_render_settings_tabs_bar(active_tab, dev_suffix)}
 {notice}
 {main_html}
-<form method="post" action="/settings">
+<form class="logout-form" method="post" action="/settings">
 <input type="hidden" name="action" value="logout">
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки устройств Prana", body, extra_headers)
-# BUILD_END: bld-20261215T1135Z-7a4e1c90 | src/yandex_oauth.py | narrow token, payload and timezone exceptions
+# BUILD_END: bld-20261215T1307Z-4c8a1e20 | src/yandex_oauth.py | mark desktop-only tabs and logout-form for PWA layout
