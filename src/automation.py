@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T1115Z-c8d9e104 | src/automation.py
+# FILE_BUILD: bld-20261215T0500Z-a1f4b820 | src/automation.py
 import math
 import time
 from datetime import datetime, timedelta, timezone
@@ -29,6 +29,81 @@ from storage import (
     save_lookahead_state,
     save_sensor_state,
 )
+
+
+PASSIVE_OUT_OF_WINDOW_POLL_INTERVAL_SEC = 600
+_PASSIVE_POLL_JITTER_SEC = 30
+
+
+def _should_passive_poll_out_of_window(
+    dev: dict[str, Any],
+    prev_sensor: dict[str, Any],
+    now_utc: datetime,
+) -> bool:
+    last_dt = _parse_utc_dt(prev_sensor.get("updated_at") or dev.get("updated_at"))
+    if last_dt is None:
+        return True
+    elapsed = (now_utc - last_dt).total_seconds()
+    return elapsed >= max(60, PASSIVE_OUT_OF_WINDOW_POLL_INTERVAL_SEC - _PASSIVE_POLL_JITTER_SEC)
+
+
+def _poll_out_of_window_tuya_sensor(
+    user_id: str,
+    email: str,
+    password: str,
+    dev: dict[str, Any],
+    dev_name: str,
+    rule: dict[str, Any],
+    prev_sensor: dict[str, Any],
+    state: dict[str, Any],
+    cur_on: bool,
+) -> None:
+    dev_id = str(dev.get("id") or "")
+    if not _should_passive_poll_out_of_window(dev, prev_sensor, datetime.now(timezone.utc)):
+        return
+    reading = poll_sensor_branch(dev, email, password)
+    if not reading.get("ok"):
+        append_log(
+            user_id,
+            "cron_sensor_poll_failed",
+            {"device_id": dev_id, "source": "tuya", "mode": "out_of_window_passive"},
+            level="warn",
+        )
+        return
+    raw_co2 = reading.get("co2_ppm")
+    fact_level = reading.get("co2_level")
+    try:
+        co2_num = float(raw_co2) if raw_co2 is not None and not isinstance(raw_co2, bool) else float("nan")
+    except (TypeError, ValueError):
+        co2_num = float("nan")
+    if math.isfinite(co2_num) and co2_num > 0:
+        fact_level = compute_co2_level(
+            co2_num,
+            prev_level=prev_sensor.get("co2_level"),
+            yellow_ppm=rule["yellow_ppm"],
+            red_ppm=rule["red_ppm"],
+            hysteresis_ppm=rule["hysteresis_ppm"],
+        )
+    clean_reading = {
+        "co2_ppm": raw_co2,
+        "co2_level": fact_level,
+        "temperature": reading.get("temperature"),
+        "humidity": reading.get("humidity"),
+    }
+    save_sensor_state(user_id, dev_id, clean_reading, prev_sensor=None)
+    append_analytics_row(user_id, {
+        "device_id": dev_id,
+        "device_name": dev_name,
+        "co2_ppm": clean_reading.get("co2_ppm") if clean_reading.get("co2_ppm") is not None else "",
+        "temperature_c": clean_reading.get("temperature") if clean_reading.get("temperature") is not None else "",
+        "humidity_pct": clean_reading.get("humidity") if clean_reading.get("humidity") is not None else "",
+        "target_speed": "",
+        "applied_speed": str(state.get("speed") or ""),
+        "is_on": cur_on,
+        "mini_heater": bool(state.get("mini_heater", False)),
+        "defrost": bool(state.get("defrost", False)),
+        "status": "out_of_window_passive",
+    })
 
 
 def _send_buttons_batch(
@@ -749,6 +824,8 @@ def _process_cron_device(
 
     if not win_info.get("in_window"):
         ch = _handle_out_of_window_device(user_id, email, password, dev, rule, lh_state, now_local, auto_enabled, cur_on)
+        if source == "tuya" and ch == 0:
+            _poll_out_of_window_tuya_sensor(user_id, email, password, dev, dev_name, rule, prev_sensor, state, cur_on)
         return 1, ch, 1, 0
 
     if source == "none":
@@ -836,4 +913,4 @@ def run_cron_automation() -> dict[str, Any]:
         "skipped_window": skipped_window,
         "skipped_points": skipped_points,
     }
-# BUILD_END: bld-20261214T1115Z-c8d9e104 | src/automation.py | decompose apply_prana_command and _process_cron_device
+# BUILD_END: bld-20261215T0500Z-a1f4b820 | src/automation.py | throttle out-of-window tuya polling to 10 min

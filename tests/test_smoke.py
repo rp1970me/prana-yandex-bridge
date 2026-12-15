@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T1115Z-c8d9e104 | tests/test_smoke.py
+# FILE_BUILD: bld-20261215T0500Z-a1f4b820 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -1239,6 +1239,68 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
         self.assertEqual(cleaned["nested"]["ok_field"], 42)
         self.assertEqual(cleaned["items"][0]["authorization"], "***")
 
+
+    def test_out_of_window_tuya_passive_poll_throttled_10m(self) -> None:
+        now_utc = datetime(2026, 12, 14, 12, 0, 0, tzinfo=timezone.utc)
+
+        class _FakeDT(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                if tz is None:
+                    return now_utc.replace(tzinfo=None)
+                return now_utc.astimezone(tz)
+
+        rule = {"window_start": "22:00", "window_end": "08:00", "min_hold_minutes": 30, "yellow_ppm": 800, "red_ppm": 1000, "hysteresis_ppm": 50}
+        dev_recent = {
+            "id": "p-tuya",
+            "name": "Спальня",
+            "co2_source": "tuya",
+            "sensor_id": "tuya-s1",
+            "auto_co2": True,
+            "vacation_mode": False,
+            "state": {"is_on": False, "speed": "quiet", "mini_heater": False, "defrost": False},
+            "last_sensor": {"updated_at": "2026-12-14T11:55:00Z", "co2_ppm": 550.0, "co2_level": "green"},
+        }
+        with (
+            patch.object(automation, "datetime", _FakeDT),
+            patch.object(automation, "list_all_user_configs", return_value=[("u-1", {"email": "a@b.c", "password": "pw", "devices": [dev_recent]})]),
+            patch.object(automation, "get_user_tz", return_value=ZoneInfo("UTC")),
+            patch.object(automation, "load_device_regulation_rule", return_value=rule),
+            patch.object(automation, "load_lookahead_state", return_value={"last_target_speed": "__OUT_OF_WINDOW__"}),
+            patch.object(automation, "save_lookahead_state"),
+            patch.object(automation, "poll_sensor_branch", side_effect=AssertionError("Must skip poll within 10m")),
+            patch.object(automation, "apply_prana_command", side_effect=AssertionError("Must stay passive")),
+            patch.object(automation, "append_log"),
+        ):
+            res_skip = automation.run_cron_automation()
+            self.assertEqual(res_skip["skipped_window"], 1)
+
+        dev_stale = {
+            **dev_recent,
+            "last_sensor": {"updated_at": "2026-12-14T11:50:00Z", "co2_ppm": 550.0, "co2_level": "green"},
+        }
+        saved_sensors = []
+        analytics_rows = []
+        with (
+            patch.object(automation, "datetime", _FakeDT),
+            patch.object(automation, "list_all_user_configs", return_value=[("u-1", {"email": "a@b.c", "password": "pw", "devices": [dev_stale]})]),
+            patch.object(automation, "get_user_tz", return_value=ZoneInfo("UTC")),
+            patch.object(automation, "load_device_regulation_rule", return_value=rule),
+            patch.object(automation, "load_lookahead_state", return_value={"last_target_speed": "__OUT_OF_WINDOW__"}),
+            patch.object(automation, "save_lookahead_state"),
+            patch.object(automation, "poll_sensor_branch", return_value={"ok": True, "co2_ppm": 560.0, "co2_level": "green", "temperature": 19.0, "humidity": 48.0}) as mock_poll,
+            patch.object(automation, "save_sensor_state", side_effect=lambda u, d, r, prev_sensor=None: saved_sensors.append((u, d, r, prev_sensor)) or {}),
+            patch.object(automation, "append_analytics_row", side_effect=lambda u, row: analytics_rows.append(row)),
+            patch.object(automation, "apply_prana_command", side_effect=AssertionError("Must stay passive")),
+            patch.object(automation, "append_log"),
+        ):
+            res_poll = automation.run_cron_automation()
+            self.assertEqual(res_poll["skipped_window"], 1)
+            mock_poll.assert_called_once()
+            self.assertEqual(len(saved_sensors), 1)
+            self.assertIsNone(saved_sensors[0][3])
+            self.assertEqual(analytics_rows[0]["status"], "out_of_window_passive")
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261214T1115Z-c8d9e104 | tests/test_smoke.py | add sanitize_for_log secret masking test
+# BUILD_END: bld-20261215T0500Z-a1f4b820 | tests/test_smoke.py | add out-of-window tuya 10m passive poll test
