@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T0500Z-a1f4b820 | tests/test_smoke.py
+# FILE_BUILD: bld-20261215T0605Z-e2a1b904 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -1301,6 +1301,59 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
             self.assertIsNone(saved_sensors[0][3])
             self.assertEqual(analytics_rows[0]["status"], "out_of_window_passive")
 
+    def test_telemetry_trigger_removed_and_optimistic_uya_flags(self) -> None:
+        self.assertFalse((SRC_DIR / "telemetry_trigger.py").exists())
+        idx_src = (SRC_DIR / "index.py").read_text(encoding="utf-8")
+        cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
+        self.assertNotIn("telemetry_trigger", idx_src)
+        self.assertFalse(hasattr(config, "TELEMETRY_COOLDOWN_SEC"))
+        self.assertNotIn("TELEMETRY_COOLDOWN_SEC =", cfg_src)
+
+        res_trig = index.handler({"trigger": "telemetry"}, None)
+        self.assertEqual(res_trig["statusCode"], 404)
+
+        dev_state = {"is_on": False, "speed": "quiet", "mini_heater": False, "defrost": False}
+        cfg = {
+            "email": "u@example.com",
+            "password": "pw",
+            "devices": [{"id": "prana-1", "name": "Спальня", "co2_source": "none", "state": dev_state}],
+        }
+
+        def fake_save_applied(uid, did, patch, mark_command=False, wait_timeout=2.0):
+            dev_state.update(patch)
+            return {"ok": True}
+
+        action_payload = {
+            "payload": {
+                "devices": [{
+                    "id": "prana-1",
+                    "capabilities": [
+                        {"type": "devices.capabilities.on_off", "state": {"instance": "on", "value": True}},
+                        {"type": "devices.capabilities.mode", "state": {"instance": "fan_speed", "value": "medium"}},
+                        {"type": "devices.capabilities.mode", "state": {"instance": "program", "value": "heat"}},
+                    ],
+                }]
+            }
+        }
+        with (
+            patch.object(yandex_ui_api, "load_device_configs", return_value=cfg),
+            patch.object(automation, "send_prana_button_with_diag", return_value=(True, {"button": 1, "status": 200})),
+            patch.object(automation, "save_applied_state", side_effect=fake_save_applied),
+            patch.object(automation, "load_device_regulation_rule", return_value={"min_hold_minutes": 30}),
+            patch.object(automation, "load_lookahead_state", return_value={}),
+            patch.object(automation, "save_lookahead_state"),
+            patch.object(automation, "append_log"),
+            patch.object(sensors, "fetch_prana_telemetry_with_diag", side_effect=AssertionError("Must not poll telemetry on action")),
+        ):
+            act_res = yandex_ui_api.handle_action("u-1", "req-act", action_payload)
+            self.assertEqual(act_res["payload"]["devices"][0]["capabilities"][0]["state"]["action_result"]["status"], "DONE")
+
+            q_res = yandex_ui_api.handle_query("u-1", "req-qry", {"payload": {"devices": [{"id": "prana-1"}]}})
+            caps = {c["state"]["instance"]: c["state"]["value"] for c in q_res["payload"]["devices"][0]["capabilities"]}
+            self.assertTrue(caps["on"])
+            self.assertEqual(caps["fan_speed"], "medium")
+            self.assertEqual(caps["program"], "heat")
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261215T0500Z-a1f4b820 | tests/test_smoke.py | add out-of-window tuya 10m passive poll test
+# BUILD_END: bld-20261215T0605Z-e2a1b904 | tests/test_smoke.py | verify telemetry trigger removal and optimistic UYA flags

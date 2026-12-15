@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261214T1115Z-c8d9e104 | src/storage.py
+# FILE_BUILD: bld-20261215T0605Z-e2a1b904 | src/storage.py
 import json
 import math
 import threading
@@ -72,7 +72,6 @@ def sanitize_for_log(obj: Any) -> Any:
 
 TRIGGER_START_EVENTS = {
     "cron_branch_entered",
-    "telemetry_trigger_started",
     "trigger_started",
 }
 
@@ -1958,4 +1957,4 @@ def is_prana_rule_matching_profile(
             except (TypeError, ValueError):
                 return False
     return True
-# BUILD_END: bld-20261214T1115Z-c8d9e104 | src/storage.py | add sanitize_for_log masking in append_log and remove silent pass
+# BUILD_END: bld-20261215T0605Z-e2a1b904 | src/storage.py | remove telemetry_trigger_started event

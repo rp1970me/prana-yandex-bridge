@@ -1,9 +1,8 @@
-# FILE_BUILD: bld-20261205T1015Z-44b60ba2 | src/index.py
+# FILE_BUILD: bld-20261215T0605Z-e2a1b904 | src/index.py
 import json
 from typing import Any
 
 from automation import run_cron_automation
-from telemetry_trigger import run_telemetry_poll_trigger
 from yandex_oauth import (
     handle_oauth_authorize,
     handle_oauth_authorize_post,
@@ -31,7 +30,7 @@ def _resolve_trigger(event: dict[str, Any], body_data: dict[str, Any]) -> str:
     for src in (body_data, event):
         if isinstance(src, dict):
             val = str(src.get("trigger") or src.get("request_type") or "").strip().lower()
-            if val in ("cron", "telemetry"):
+            if val == "cron":
                 return val
 
     messages = event.get("messages")
@@ -47,7 +46,7 @@ def _resolve_trigger(event: dict[str, Any], body_data: dict[str, Any]) -> str:
             for candidate_raw in (details.get("payload"), m.get("payload"), m.get("body")):
                 nested = _extract_dict(candidate_raw)
                 val = str(nested.get("trigger") or nested.get("request_type") or "").strip().lower()
-                if val in ("cron", "telemetry"):
+                if val == "cron":
                     return val
 
             if (
@@ -176,12 +175,6 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
             "headers": {"Content-Type": "application/json"},
             "body": json.dumps(run_cron_automation(), ensure_ascii=False),
         }
-    if trig == "telemetry":
-        return {
-            "statusCode": 200,
-            "headers": {"Content-Type": "application/json"},
-            "body": json.dumps(run_telemetry_poll_trigger(), ensure_ascii=False),
-        }
 
     if path == "/v1.0" and method == "GET":
         return {
@@ -209,4 +202,4 @@ def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
         "headers": {"Content-Type": "application/json"},
         "body": json.dumps({"error": "not_found"}),
     }
-# BUILD_END: bld-20261205T1015Z-44b60ba2 | src/index.py | delegate JSON body parsing to parse_request_payload
+# BUILD_END: bld-20261215T0605Z-e2a1b904 | src/index.py | remove telemetry trigger routing

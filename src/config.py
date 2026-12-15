@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261210T0848Z-7c4e9b21 | src/config.py
+# FILE_BUILD: bld-20261215T0605Z-e2a1b904 | src/config.py
 import os
 from datetime import timedelta, timezone, tzinfo
 from pathlib import Path
@@ -50,7 +50,6 @@ def resolve_timezone(tz_name: str = "") -> tzinfo:
 TZ = resolve_timezone(TZ_NAME)
 
 POWER_ON_STEP_DELAY_SEC = float(os.environ.get("POWER_ON_STEP_DELAY_SEC", "1.0"))
-TELEMETRY_COOLDOWN_SEC = float(os.environ.get("TELEMETRY_COOLDOWN_SEC", "120.0"))
 
 CO2_STEP = float(os.environ.get("CO2_STEP", "5.0"))
 TEMP_STEP = float(os.environ.get("TEMP_STEP", "0.25"))
@@ -90,4 +89,4 @@ PRESET_COORDS = {
 }
 
 BUTTONS_TO_SPEED = {tuple(btns): speed for speed, btns in PRESET_BUTTONS.items()}
-# BUILD_END: bld-20261210T0848Z-7c4e9b21 | src/config.py | switch TZ to ZoneInfo(Europe/Podgorica) with resolve_timezone
+# BUILD_END: bld-20261215T0605Z-e2a1b904 | src/config.py | remove TELEMETRY_COOLDOWN_SEC
