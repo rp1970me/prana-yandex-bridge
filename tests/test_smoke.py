@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261216T0855Z-4c8a9d10 | tests/test_smoke.py
+# FILE_BUILD: bld-20261216T0913Z-6a1b2c3d | tests/test_smoke.py
 import ast
 import json
 import os
@@ -297,6 +297,9 @@ class SmokeAutomationAndTimezoneTest(unittest.TestCase):
 
 
 class SmokeSettingsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        yandex_oauth._SETTINGS_TABLE_CACHE.clear()
+
     def test_settings_render_and_save_timezone(self) -> None:
         anon_res = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": {}})
         self.assertEqual(anon_res["statusCode"], 200)
@@ -423,6 +426,9 @@ class SmokeSettingsTest(unittest.TestCase):
 
 
 class SmokeBuildHygieneTest(unittest.TestCase):
+    def setUp(self) -> None:
+        yandex_oauth._SETTINGS_TABLE_CACHE.clear()
+
     def test_file_build_tags_paired(self) -> None:
         checked = 0
         for folder in ("src", "tests", "db"):
@@ -592,6 +598,9 @@ class SmokeBuildHygieneTest(unittest.TestCase):
         body = res["body"]
         self.assertIn("body.is-pwa", body)
         self.assertIn("histZoomOverlay", body)
+        self.assertIn('id="navSpinner"', body)
+        self.assertIn("sp.classList.add('show');},180)", body)
+        self.assertIn("window.addEventListener('pageshow',stopSpin)", body)
         self.assertNotIn("screen.orientation", body)
         self.assertNotIn("pwa-history", body)
         self.assertIn('class="logout-form"', body)
@@ -620,6 +629,30 @@ class SmokeBuildHygieneTest(unittest.TestCase):
             self.assertEqual(mock_tuya.call_count, 1)
             yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "settings", "refresh": "1"}})
             self.assertEqual(mock_tuya.call_count, 2)
+
+
+    def test_settings_table_cache_and_invalidation(self) -> None:
+        cookie = yandex_oauth.pack_token({"user_id": "u-cache", "email": "u@example.com", "password": "secret"})
+        headers = {"Cookie": f"prana_settings_auth={cookie}"}
+        cfg_val = {"email": "u@example.com", "password": "secret", "devices": [{"id": "d1", "name": "D1", "co2_source": "none", "sensor_id": ""}]}
+        with (
+            patch.object(yandex_oauth, "load_device_configs", return_value=cfg_val) as m_cfg,
+            patch.object(yandex_oauth, "load_device_regulation_rule", return_value={"device_id": "d1"}) as m_rule,
+            patch.object(yandex_oauth, "load_lookahead_state", return_value={}) as m_lh,
+            patch.object(yandex_oauth, "get_user_tz_name", return_value="Europe/Podgorica"),
+            patch.object(yandex_oauth, "get_user_tz", return_value=ZoneInfo("Europe/Podgorica")),
+        ):
+            r1 = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "control"}})
+            r2 = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "control"}})
+            self.assertEqual(r1["statusCode"], 200)
+            self.assertEqual(r2["statusCode"], 200)
+            self.assertEqual(m_cfg.call_count, 1)
+            self.assertEqual(m_rule.call_count, 1)
+            self.assertEqual(m_lh.call_count, 1)
+            r3 = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "control", "refresh": "1"}})
+            self.assertEqual(r3["statusCode"], 200)
+            self.assertEqual(m_cfg.call_count, 2)
+            self.assertEqual(m_rule.call_count, 2)
 
     def test_pwa_manifest_control_tab_and_empty_guard(self) -> None:
         m_res = yandex_oauth.handle_settings({"httpMethod": "GET", "queryStringParameters": {"manifest": "1"}})
@@ -749,6 +782,9 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
 
 class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
+    def setUp(self) -> None:
+        yandex_oauth._SETTINGS_TABLE_CACHE.clear()
+
     def test_settings_endpoint_availability(self) -> None:
         # 1. API Gateway spec defines GET and POST /settings
         gw_txt = (SRC_DIR / "prana-api-gw.yaml").read_text(encoding="utf-8")
@@ -1525,4 +1561,4 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261216T0855Z-4c8a9d10 | tests/test_smoke.py | PWA no autorotate, chart zoom overlay, GET cred/Tuya cache checks
+# BUILD_END: bld-20261216T0913Z-6a1b2c3d | tests/test_smoke.py | add tests for /settings 25s table cache and 180ms spinner
