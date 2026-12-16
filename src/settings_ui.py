@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261216T0913Z-6a1b2c3d | src/settings_ui.py
+# FILE_BUILD: bld-20261216T0932Z-1c2d3e4f | src/settings_ui.py
 import html
 import json
 import math
@@ -177,13 +177,26 @@ if('serviceWorker' in navigator){{navigator.serviceWorker.register('/settings?sw
     }});
   }}
 }})();
-document.querySelectorAll('.toast').forEach(function(t){{
-  var closeBtn=t.querySelector('.toast-close');
-  function dismiss(){{t.classList.add('hide');setTimeout(function(){{if(t.parentNode)t.parentNode.style.display='none';}},320);}}
-  if(closeBtn)closeBtn.addEventListener('click',function(e){{e.stopPropagation();dismiss();}});
-  t.addEventListener('click',dismiss);
-  if(t.getAttribute('data-toast-kind')==='ok'){{setTimeout(dismiss,3500);}}
-}});
+(function(){{
+  var wraps=document.querySelectorAll('.toast-wrap');
+  function clearToasts(){{
+    document.querySelectorAll('.toast-wrap').forEach(function(w){{if(w&&w.parentNode)w.parentNode.removeChild(w);}});
+  }}
+  window.addEventListener('pageshow',function(e){{if(e.persisted)clearToasts();}});
+  try{{
+    var nav=window.performance&&performance.getEntriesByType?performance.getEntriesByType('navigation')[0]:null;
+    if(nav&&nav.type==='back_forward'){{clearToasts();}}
+  }}catch(_e){{}}
+  wraps.forEach(function(w){{
+    var t=w.querySelector('.toast');
+    if(!t)return;
+    var closeBtn=t.querySelector('.toast-close');
+    function dismiss(){{t.classList.add('hide');setTimeout(function(){{if(w&&w.parentNode)w.parentNode.removeChild(w);}},320);}}
+    if(closeBtn)closeBtn.addEventListener('click',function(e){{e.stopPropagation();dismiss();}});
+    t.addEventListener('click',dismiss);
+    if(t.getAttribute('data-toast-kind')==='ok'){{setTimeout(dismiss,3500);}}
+  }});
+}})();
 document.querySelectorAll('form[data-dirty-guard="1"]').forEach(function(form){{
   var btn=form.querySelector('button[type="submit"]');
   if(!btn)return;
@@ -248,7 +261,7 @@ document.querySelectorAll('form[data-dirty-guard="1"]').forEach(function(form){{
 </script>
 </body>
 </html>"""
-    headers = {"Content-Type": "text/html; charset=utf-8", **(extra_headers or {})}
+    headers = {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", **(extra_headers or {})}
     return {"statusCode": 200, "headers": headers, "body": page}
 
 
@@ -1019,4 +1032,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261216T0913Z-6a1b2c3d | src/settings_ui.py | add 180ms delayed navigation spinner with pageshow reset
+# BUILD_END: bld-20261216T0932Z-1c2d3e4f | src/settings_ui.py | add no-store header and prevent stale toast replay on back/wake

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261216T0913Z-6a1b2c3d | tests/test_smoke.py
+# FILE_BUILD: bld-20261216T0932Z-1c2d3e4f | tests/test_smoke.py
 import ast
 import json
 import os
@@ -601,6 +601,9 @@ class SmokeBuildHygieneTest(unittest.TestCase):
         self.assertIn('id="navSpinner"', body)
         self.assertIn("sp.classList.add('show');},180)", body)
         self.assertIn("window.addEventListener('pageshow',stopSpin)", body)
+        self.assertEqual(res["headers"].get("Cache-Control"), "no-store")
+        self.assertIn("nav.type==='back_forward'", body)
+        self.assertIn("if(e.persisted)clearToasts()", body)
         self.assertNotIn("screen.orientation", body)
         self.assertNotIn("pwa-history", body)
         self.assertIn('class="logout-form"', body)
@@ -1561,4 +1564,4 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261216T0913Z-6a1b2c3d | tests/test_smoke.py | add tests for /settings 25s table cache and 180ms spinner
+# BUILD_END: bld-20261216T0932Z-1c2d3e4f | tests/test_smoke.py | verify no-store and stale toast cleanup
