@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1336Z-8c9d1e20 | src/settings_ui.py
+# FILE_BUILD: bld-20261216T0855Z-4c8a9d10 | src/settings_ui.py
 import html
 import json
 import math
@@ -118,15 +118,19 @@ body.is-pwa .tab{{flex:1 0 auto;text-align:center;padding:8px 10px}}
 body.is-pwa .row{{grid-template-columns:1fr}}
 body.is-pwa input[type=text],body.is-pwa input[type=password],body.is-pwa input[type=email],body.is-pwa input[type=number],body.is-pwa input[type=time],body.is-pwa input[type=date],body.is-pwa select{{font-size:16px;padding:10px 12px}}
 body.is-pwa:not(.pwa-tab-settings) .logout-form{{display:none}}
-body.is-pwa.pwa-history .row{{grid-template-columns:1fr 1fr}}
-body.is-pwa.pwa-history .hist-stats{{grid-template-columns:repeat(4,1fr)}}
+.hist-chart-wrap svg{{cursor:zoom-in}}
+.hist-zoom-ov{{display:none;position:fixed;inset:0;z-index:9998;background:rgba(15,23,42,.92);align-items:center;justify-content:center;padding:14px}}
+.hist-zoom-ov.open{{display:flex}}
+.hist-zoom-stage{{position:relative;background:#fff;border-radius:10px;padding:10px 12px;width:94vw;max-width:1100px;max-height:92vh;overflow:auto;box-shadow:0 12px 32px rgba(0,0,0,.35)}}
+.hist-zoom-stage svg{{width:100%;height:auto;display:block}}
+.hist-zoom-close{{position:fixed;top:12px;right:14px;z-index:9999;width:36px;height:36px;margin:0;padding:0;border-radius:999px;background:#fff;color:#1f2328;font-size:22px;line-height:1;font-weight:700;border:1px solid #d0d7de;box-shadow:0 4px 12px rgba(0,0,0,.22)}}
 @media (orientation:portrait){{
-  body.is-pwa.pwa-history{{position:fixed;top:0;left:100vw;width:100vh;height:100vw;max-width:none;overflow-y:auto;overflow-x:hidden;transform:rotate(90deg);transform-origin:0 0}}
-  body.is-pwa.pwa-history .card{{min-height:100vw}}
+  .hist-zoom-stage{{width:92vh;max-width:none;max-height:92vw;transform:rotate(90deg)}}
 }}
 </style>
 </head>
 <body><div class="card"><div id="pwaInstallWrap" class="pwa-bar"><span>Установить Prana как приложение</span><button type="button" id="pwaInstallBtn" class="pwa-btn">Установить</button></div><div id="pwaIosHint" class="pwa-bar"><span>Для установки на iPhone: <b>Поделиться</b> &rarr; <b>На экран &laquo;Домой&raquo;</b></span><button type="button" id="pwaIosClose" class="pwa-close" aria-label="Скрыть">&times;</button></div>{body_html}</div>
+<div id="histZoomOverlay" class="hist-zoom-ov" role="dialog" aria-modal="true" aria-label="Увеличенный график"><button type="button" id="histZoomClose" class="hist-zoom-close" aria-label="Закрыть">&times;</button><div id="histZoomStage" class="hist-zoom-stage"></div></div>
 <script>
 if('serviceWorker' in navigator){{navigator.serviceWorker.register('/settings?sw=1',{{scope:'/settings'}}).catch(function(){{}});}}
 (function(){{
@@ -135,30 +139,8 @@ if('serviceWorker' in navigator){{navigator.serviceWorker.register('/settings?sw
     document.body.classList.add('is-pwa');
     var activeTabLink=document.querySelector('.tabs .tab.active');
     var activeHref=activeTabLink?(activeTabLink.getAttribute('href')||''):'';
-    var isHistoryTab=activeHref.indexOf('tab=history')!==-1||window.location.search.indexOf('tab=history')!==-1;
     var isSettingsTab=activeTabLink&&(activeHref==='/settings'||activeHref.indexOf('tab=settings')!==-1);
-    if(isHistoryTab){{
-      document.body.classList.add('pwa-history');
-      if(screen.orientation&&screen.orientation.lock){{screen.orientation.lock('landscape').catch(function(){{}});}}
-    }}else{{
-      if(isSettingsTab){{document.body.classList.add('pwa-tab-settings');}}
-      if(screen.orientation){{
-        if(screen.orientation.unlock){{try{{screen.orientation.unlock();}}catch(_e){{}}}}
-        if(screen.orientation.lock){{screen.orientation.lock('portrait').catch(function(){{}});}}
-      }}
-    }}
-    document.querySelectorAll('.tabs .tab').forEach(function(tabLink){{
-      tabLink.addEventListener('click',function(){{
-        if(!screen.orientation)return;
-        var href=tabLink.getAttribute('href')||'';
-        if(href.indexOf('tab=history')!==-1){{
-          if(screen.orientation.lock){{screen.orientation.lock('landscape').catch(function(){{}});}}
-        }}else{{
-          if(screen.orientation.unlock){{try{{screen.orientation.unlock();}}catch(_e){{}}}}
-          if(screen.orientation.lock){{screen.orientation.lock('portrait').catch(function(){{}});}}
-        }}
-      }});
-    }});
+    if(isSettingsTab){{document.body.classList.add('pwa-tab-settings');}}
     return;
   }}
   var wrap=document.getElementById('pwaInstallWrap');
@@ -215,6 +197,23 @@ document.querySelectorAll('form[data-dirty-guard="1"]').forEach(function(form){{
   }});
   sync();
 }});
+(function(){{
+  var ov=document.getElementById('histZoomOverlay');
+  var st=document.getElementById('histZoomStage');
+  var cl=document.getElementById('histZoomClose');
+  if(!ov||!st)return;
+  function closeOv(){{ov.classList.remove('open');st.innerHTML='';}}
+  document.querySelectorAll('.hist-chart-wrap svg').forEach(function(svg){{
+    svg.addEventListener('click',function(){{
+      st.innerHTML='';
+      st.appendChild(svg.cloneNode(true));
+      ov.classList.add('open');
+    }});
+  }});
+  if(cl)cl.addEventListener('click',closeOv);
+  ov.addEventListener('click',function(e){{if(e.target===ov)closeOv();}});
+  document.addEventListener('keydown',function(e){{if(e.key==='Escape'&&ov.classList.contains('open'))closeOv();}});
+}})();
 </script>
 </body>
 </html>"""
@@ -866,6 +865,7 @@ def _render_history_tab(
     active_tz: ZoneInfo,
     load_bounds_fn: Any = None,
     load_range_fn: Any = None,
+    preloaded_bounds: tuple[Any, Any] | None = None,
 ) -> str:
     ordered, selected_dev, dev_id = _select_active_device(devices, str(q_params.get("device_id") or ""))
     if not selected_dev:
@@ -877,7 +877,7 @@ def _render_history_tab(
 
     bounds_loader = load_bounds_fn or load_co2_telemetry_bounds
     range_loader = load_range_fn or load_co2_telemetry_range
-    min_ts, max_ts = bounds_loader(user_id, dev_id, wait_timeout=1.5)
+    min_ts, max_ts = preloaded_bounds if preloaded_bounds is not None else bounds_loader(user_id, dev_id, wait_timeout=1.5)
     intervals = _build_available_intervals(min_ts, max_ts, win_start, win_end, active_tz, max_items=8)
     req_int = str(q_params.get("interval") or q_params.get("date") or "").strip()
     selected_int = next((it for it in intervals if it["key"] == req_int), intervals[0])
@@ -988,4 +988,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261215T1336Z-8c9d1e20 | src/settings_ui.py | use data-pwa-hide attribute selector in PWA CSS
+# BUILD_END: bld-20261216T0855Z-4c8a9d10 | src/settings_ui.py | PWA 3 tabs without autorotate, chart click landscape zoom overlay, preloaded_bounds

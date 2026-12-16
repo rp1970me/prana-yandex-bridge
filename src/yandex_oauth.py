@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1336Z-8c9d1e20 | src/yandex_oauth.py
+# FILE_BUILD: bld-20261216T0855Z-4c8a9d10 | src/yandex_oauth.py
 import base64
 import binascii
 import hashlib
@@ -8,7 +8,9 @@ import json
 import math
 import os
 import time
+import threading
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -743,6 +745,25 @@ def _dispatch_settings_post(
     return cfg, "", ""
 
 
+_TUYA_SENSORS_CACHE_TTL_SEC = 90.0
+_TUYA_SENSORS_CACHE: dict[str, Any] = {"ts": 0.0, "items": None}
+_TUYA_SENSORS_LOCK = threading.Lock()
+
+
+def _get_cached_tuya_co2_sensors(force_refresh: bool = False) -> list[dict[str, Any]]:
+    now = time.monotonic()
+    if not force_refresh:
+        with _TUYA_SENSORS_LOCK:
+            cached = _TUYA_SENSORS_CACHE.get("items")
+            if cached is not None and (now - float(_TUYA_SENSORS_CACHE.get("ts") or 0.0)) < _TUYA_SENSORS_CACHE_TTL_SEC:
+                return list(cached)
+    items = list_tuya_co2_sensors()
+    with _TUYA_SENSORS_LOCK:
+        _TUYA_SENSORS_CACHE["items"] = list(items)
+        _TUYA_SENSORS_CACHE["ts"] = time.monotonic()
+    return items
+
+
 def _render_active_settings_tab(
     active_tab: str,
     user_id: str,
@@ -758,18 +779,32 @@ def _render_active_settings_tab(
             return _render_no_devices_notice()
         _, active_dev, active_dev_id = _select_active_device(devices_list, req_dev_id)
         dname = str((active_dev or {}).get("name") or active_dev_id)
-        rules_by_id = {active_dev_id: load_device_regulation_rule(user_id, active_dev_id, device_name=dname, ensure_row=False)} if active_dev_id else {}
         if active_tab == "profiles":
-            return _render_profiles_tab(devices_list, rules_by_id, user_id, req_dev_id, active_tz, load_profiles_fn=load_prana_room_profiles)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_rule = pool.submit(load_device_regulation_rule, user_id, active_dev_id, device_name=dname, ensure_row=False) if active_dev_id else None
+                f_prof = pool.submit(load_prana_room_profiles, user_id, wait_timeout=1.5)
+                rules_by_id = {active_dev_id: f_rule.result()} if f_rule else {}
+                profiles_pre = f_prof.result()
+            return _render_profiles_tab(devices_list, rules_by_id, user_id, req_dev_id, active_tz, load_profiles_fn=lambda *_a, **_kw: profiles_pre)
         if active_tab == "history":
-            return _render_history_tab(user_id, devices_list, rules_by_id, q_params, active_tz, load_bounds_fn=load_co2_telemetry_bounds, load_range_fn=load_co2_telemetry_range)
-        lookahead_by_id = {active_dev_id: load_lookahead_state(user_id, active_dev_id, wait_timeout=1.5)} if active_dev_id else {}
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f_rule = pool.submit(load_device_regulation_rule, user_id, active_dev_id, device_name=dname, ensure_row=False) if active_dev_id else None
+                f_bounds = pool.submit(load_co2_telemetry_bounds, user_id, active_dev_id, wait_timeout=1.5) if active_dev_id else None
+                rules_by_id = {active_dev_id: f_rule.result()} if f_rule else {}
+                pre_bounds = f_bounds.result() if f_bounds else (None, None)
+            return _render_history_tab(user_id, devices_list, rules_by_id, q_params, active_tz, load_bounds_fn=load_co2_telemetry_bounds, load_range_fn=load_co2_telemetry_range, preloaded_bounds=pre_bounds)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_rule = pool.submit(load_device_regulation_rule, user_id, active_dev_id, device_name=dname, ensure_row=False) if active_dev_id else None
+            f_lh = pool.submit(load_lookahead_state, user_id, active_dev_id, wait_timeout=1.5) if active_dev_id else None
+            rules_by_id = {active_dev_id: f_rule.result()} if f_rule else {}
+            lookahead_by_id = {active_dev_id: f_lh.result()} if f_lh else {}
         if active_tab == "control":
             return _render_control_tab(devices_list, rules_by_id, lookahead_by_id, req_dev_id)
         return _render_device_params_tables(devices_list, rules_by_id, lookahead_by_id, active_tz, req_dev_id=req_dev_id)
 
     tz_options_html = _render_timezone_select(active_tz_name)
-    tuya_sensors = list_tuya_co2_sensors()
+    force_tuya_refresh = str(q_params.get("refresh") or "").strip() == "1"
+    tuya_sensors = _get_cached_tuya_co2_sensors(force_refresh=force_tuya_refresh)
     blocks = []
     for idx, dev in enumerate(devices_list):
         dev_id = str(dev.get("id") or "").strip()
@@ -862,11 +897,16 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
     user_id = str(auth_cookie["user_id"])
     cookie_email = str(auth_cookie.get("email") or "").strip()
     cookie_pass = str(auth_cookie.get("password") or "")
-    if cookie_email and cookie_pass:
+    if login_devices and cookie_email and cookie_pass:
         save_user_credentials(user_id, cookie_email, cookie_pass, wait_timeout=1.5)
 
+    known_creds = (cookie_email, cookie_pass) if (cookie_email and cookie_pass) else None
+    try:
+        raw_cfg = load_device_configs(user_id, wait_timeout=2.5, known_credentials=known_creds)
+    except TypeError:
+        raw_cfg = load_device_configs(user_id, wait_timeout=2.5)
     cfg = _bootstrap_login_devices(
-        user_id, load_device_configs(user_id, wait_timeout=2.5), login_devices, cookie_email, cookie_pass
+        user_id, raw_cfg, login_devices, cookie_email, cookie_pass
     )
     post_action = str(form.get("action") or "").strip() if method == "POST" else ""
     req_dev_id = str(q_params.get("device_id") or form.get("device_id") or "").strip()
@@ -900,4 +940,4 @@ def handle_settings(event: dict[str, Any]) -> dict[str, Any]:
 <button type="submit" class="sec">Выйти</button>
 </form>"""
     return _html_page("Настройки устройств Prana", body, extra_headers)
-# BUILD_END: bld-20261215T1336Z-8c9d1e20 | src/yandex_oauth.py | move pwa-hide to data-pwa-hide to preserve class=tab active
+# BUILD_END: bld-20261216T0855Z-4c8a9d10 | src/yandex_oauth.py | parallel YDB tab reads, Tuya sensors TTL cache, skip redundant credential writes on GET

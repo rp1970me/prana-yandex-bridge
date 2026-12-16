@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1035Z-a4c2e190 | src/automation.py
+# FILE_BUILD: bld-20261216T0855Z-4c8a9d10 | src/automation.py
 import math
 import time
 from datetime import datetime, timedelta, timezone
@@ -28,7 +28,6 @@ from storage import (
     load_lookahead_state,
     resolve_effective_window,
     load_recent_co2_points,
-    normalize_hhmm,
     save_applied_state,
     save_lookahead_state,
     save_sensor_state,
@@ -901,4 +900,4 @@ def run_cron_automation() -> dict[str, Any]:
         "skipped_window": skipped_window,
         "skipped_points": skipped_points,
     }
-# BUILD_END: bld-20261215T1035Z-a4c2e190 | src/automation.py | use shared utils and PASSIVE_OUT_OF_WINDOW_POLL_INTERVAL_SEC from config
+# BUILD_END: bld-20261216T0855Z-4c8a9d10 | src/automation.py | remove unused normalize_hhmm import

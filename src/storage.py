@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1135Z-7a4e1c90 | src/storage.py
+# FILE_BUILD: bld-20261216T0855Z-4c8a9d10 | src/storage.py
 import json
 import math
 import threading
@@ -735,11 +735,18 @@ def list_all_user_configs() -> list[tuple[str, dict[str, Any]]]:
         return []
 
 
-def load_device_configs(user_id: str, wait_timeout: float = 1.5) -> dict[str, Any]:
+def load_device_configs(
+    user_id: str,
+    wait_timeout: float = 1.5,
+    known_credentials: tuple[str, str] | None = None,
+) -> dict[str, Any]:
     uid = str(user_id or "").strip()
     if not uid:
         return {"user_id": "", "email": PRANA_EMAIL, "password": PRANA_PASSWORD, "devices": []}
-    creds = load_user_credentials(uid, wait_timeout=wait_timeout)
+    if known_credentials and str(known_credentials[0] or "").strip() and str(known_credentials[1] or ""):
+        creds = (str(known_credentials[0]).strip(), str(known_credentials[1]))
+    else:
+        creds = load_user_credentials(uid, wait_timeout=wait_timeout)
     try:
         _ensure_device_states_auto_co2(wait_timeout=wait_timeout)
         query = """
@@ -1910,4 +1917,4 @@ def is_prana_rule_matching_profile(
             except (TypeError, ValueError):
                 return False
     return True
-# BUILD_END: bld-20261215T1135Z-7a4e1c90 | src/storage.py | unify regulation rules/profiles YQL builder and narrow exceptions
+# BUILD_END: bld-20261216T0855Z-4c8a9d10 | src/storage.py | skip redundant base_secrets read when known_credentials passed

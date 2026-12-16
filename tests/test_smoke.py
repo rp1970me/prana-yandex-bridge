@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1336Z-8c9d1e20 | tests/test_smoke.py
+# FILE_BUILD: bld-20261216T0855Z-4c8a9d10 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -578,11 +578,11 @@ class SmokeBuildHygieneTest(unittest.TestCase):
             self.assertEqual(res2["changed"], 1)
             self.assertEqual(cmds[0]["is_on"], False)
 
-    def test_pwa_layout_3_tabs_and_landscape_history(self) -> None:
+    def test_pwa_layout_3_tabs_no_autorotate_and_chart_zoom(self) -> None:
         cookie = yandex_oauth.pack_token({"user_id": "u-pwa", "email": "u@example.com", "password": "secret"})
         headers = {"Cookie": f"prana_settings_auth={cookie}"}
         with (
-            patch.object(yandex_oauth, "save_user_credentials", return_value=True),
+            patch.object(yandex_oauth, "save_user_credentials", side_effect=AssertionError("Should not write creds on GET")),
             patch.object(yandex_oauth, "load_device_configs", return_value={"email": "u@example.com", "password": "secret", "devices": []}),
             patch.object(yandex_oauth, "get_user_tz_name", return_value="Europe/Podgorica"),
             patch.object(yandex_oauth, "get_user_tz", return_value=ZoneInfo("Europe/Podgorica")),
@@ -591,17 +591,14 @@ class SmokeBuildHygieneTest(unittest.TestCase):
         self.assertEqual(res["statusCode"], 200)
         body = res["body"]
         self.assertIn("body.is-pwa", body)
-        self.assertIn("body.is-pwa.pwa-history", body)
-        self.assertIn("screen.orientation.lock('landscape')", body)
-        self.assertIn("screen.orientation.unlock()", body)
-        self.assertIn("screen.orientation.lock('portrait')", body)
-        self.assertIn("querySelectorAll('.tabs .tab')", body)
+        self.assertIn("histZoomOverlay", body)
+        self.assertNotIn("screen.orientation", body)
+        self.assertNotIn("pwa-history", body)
         self.assertIn('class="logout-form"', body)
         self.assertIn('class="tab" data-pwa-hide="1" href="/settings?tab=params', body)
         self.assertIn('class="tab" data-pwa-hide="1" href="/settings?tab=profiles', body)
         self.assertNotIn('data-pwa-hide="1" href="/settings?tab=history', body)
         with (
-            patch.object(yandex_oauth, "save_user_credentials", return_value=True),
             patch.object(yandex_oauth, "load_device_configs", return_value={"email": "u@example.com", "password": "secret", "devices": []}),
             patch.object(yandex_oauth, "get_user_tz_name", return_value="Europe/Podgorica"),
             patch.object(yandex_oauth, "get_user_tz", return_value=ZoneInfo("Europe/Podgorica")),
@@ -610,6 +607,19 @@ class SmokeBuildHygieneTest(unittest.TestCase):
                 t_res = yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": hidden_tab}})
                 self.assertEqual(t_res["statusCode"], 200)
                 self.assertIn('class="tab active"', t_res["body"])
+        yandex_oauth._TUYA_SENSORS_CACHE["items"] = None
+        yandex_oauth._TUYA_SENSORS_CACHE["ts"] = 0.0
+        with (
+            patch.object(yandex_oauth, "list_tuya_co2_sensors", return_value=[{"id": "s1", "name": "S1"}]) as mock_tuya,
+            patch.object(yandex_oauth, "load_device_configs", return_value={"email": "u@example.com", "password": "secret", "devices": []}),
+            patch.object(yandex_oauth, "get_user_tz_name", return_value="Europe/Podgorica"),
+            patch.object(yandex_oauth, "get_user_tz", return_value=ZoneInfo("Europe/Podgorica")),
+        ):
+            yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "settings"}})
+            yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "settings"}})
+            self.assertEqual(mock_tuya.call_count, 1)
+            yandex_oauth.handle_settings({"httpMethod": "GET", "headers": headers, "queryStringParameters": {"tab": "settings", "refresh": "1"}})
+            self.assertEqual(mock_tuya.call_count, 2)
 
     def test_pwa_manifest_control_tab_and_empty_guard(self) -> None:
         m_res = yandex_oauth.handle_settings({"httpMethod": "GET", "queryStringParameters": {"manifest": "1"}})
@@ -1515,4 +1525,4 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261215T1336Z-8c9d1e20 | tests/test_smoke.py | verify data-pwa-hide and exact class=tab active marker
+# BUILD_END: bld-20261216T0855Z-4c8a9d10 | tests/test_smoke.py | PWA no autorotate, chart zoom overlay, GET cred/Tuya cache checks
