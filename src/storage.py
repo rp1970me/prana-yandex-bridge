@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261216T0855Z-4c8a9d10 | src/storage.py
+# FILE_BUILD: bld-20261216T0952Z-2a3b4c5d | src/storage.py
 import json
 import math
 import threading
@@ -1887,34 +1887,82 @@ def save_prana_room_profile(
         return False, str(exc), ""
 
 
+def diff_prana_rule_from_profile(
+    rule: dict[str, Any] | None,
+    prof: dict[str, Any] | None,
+) -> list[dict[str, str]]:
+    if not isinstance(prof, dict) or not prof:
+        return []
+    r = rule if isinstance(rule, dict) else {}
+    diffs: list[dict[str, str]] = []
+    labels = {
+        "predictive_enabled": "OLS-предиктор",
+        "ignore_negative_slope": "Игнор отр. наклона",
+        "window_start": "Начало окна",
+        "window_end": "Конец окна",
+        "speed_green": "Скорость green",
+        "speed_yellow": "Скорость yellow",
+        "speed_red": "Скорость red",
+        "yellow_ppm": "Порог yellow (ppm)",
+        "red_ppm": "Порог red (ppm)",
+        "hysteresis_ppm": "Гистерезис (ppm)",
+        "min_r2": "Мин. R²",
+        "min_slope_ppm_h": "Мин. наклон (ppm/ч)",
+        "window_minutes": "Окно OLS (мин)",
+        "look_ahead_minutes": "Горизонт (мин)",
+        "min_hold_minutes": "Мин. удержание (мин)",
+        "min_points": "Мин. точек",
+    }
+    for k in ("predictive_enabled", "ignore_negative_slope"):
+        if prof.get(k) is not None and bool(r.get(k, True)) != bool(prof[k]):
+            diffs.append({
+                "field": k,
+                "label": labels.get(k, k),
+                "old": "вкл" if bool(prof[k]) else "выкл",
+                "new": "вкл" if bool(r.get(k, True)) else "выкл",
+            })
+    for k in ("window_start", "window_end"):
+        if prof.get(k) is not None:
+            p_v = normalize_hhmm(prof.get(k))
+            r_v = normalize_hhmm(r.get(k))
+            if r_v != p_v:
+                diffs.append({"field": k, "label": labels.get(k, k), "old": p_v or "—", "new": r_v or "—"})
+    for k in ("speed_green", "speed_yellow", "speed_red"):
+        if prof.get(k) is not None:
+            p_v = str(prof.get(k) or "").strip()
+            r_v = str(r.get(k) or "").strip()
+            if r_v != p_v:
+                diffs.append({"field": k, "label": labels.get(k, k), "old": p_v or "—", "new": r_v or "—"})
+    for k in ("yellow_ppm", "red_ppm", "hysteresis_ppm", "min_r2", "min_slope_ppm_h"):
+        pv = _opt_double(prof.get(k))
+        if pv is not None:
+            rv = _opt_double(r.get(k))
+            if rv is None or abs(rv - pv) > 1e-3:
+                diffs.append({
+                    "field": k,
+                    "label": labels.get(k, k),
+                    "old": f"{pv:g}",
+                    "new": f"{rv:g}" if rv is not None else "—",
+                })
+    for k in ("window_minutes", "look_ahead_minutes", "min_hold_minutes", "min_points"):
+        if prof.get(k) is not None:
+            p_raw = prof[k]
+            r_raw = r.get(k)
+            try:
+                p_i = int(p_raw)
+                r_i = int(r_raw) if r_raw is not None else None
+                if r_i != p_i:
+                    diffs.append({"field": k, "label": labels.get(k, k), "old": str(p_i), "new": str(r_i) if r_i is not None else "—"})
+            except (TypeError, ValueError):
+                diffs.append({"field": k, "label": labels.get(k, k), "old": str(p_raw), "new": str(r_raw)})
+    return diffs
+
+
 def is_prana_rule_matching_profile(
     rule: dict[str, Any] | None,
     prof: dict[str, Any] | None,
 ) -> bool:
     if not isinstance(prof, dict) or not prof:
         return False
-    r = rule if isinstance(rule, dict) else {}
-    for k in ("predictive_enabled", "ignore_negative_slope"):
-        if prof.get(k) is not None and bool(r.get(k, True)) != bool(prof[k]):
-            return False
-    for k in ("window_start", "window_end"):
-        if prof.get(k) is not None and normalize_hhmm(r.get(k)) != normalize_hhmm(prof.get(k)):
-            return False
-    for k in ("speed_green", "speed_yellow", "speed_red"):
-        if prof.get(k) is not None and str(r.get(k) or "").strip() != str(prof.get(k) or "").strip():
-            return False
-    for k in ("yellow_ppm", "red_ppm", "hysteresis_ppm", "min_r2", "min_slope_ppm_h"):
-        pv = _opt_double(prof.get(k))
-        if pv is not None:
-            rv = _opt_double(r.get(k))
-            if rv is None or abs(rv - pv) > 1e-3:
-                return False
-    for k in ("window_minutes", "look_ahead_minutes", "min_hold_minutes", "min_points"):
-        if prof.get(k) is not None:
-            try:
-                if int(r.get(k) if r.get(k) is not None else -999999) != int(prof[k]):
-                    return False
-            except (TypeError, ValueError):
-                return False
-    return True
-# BUILD_END: bld-20261216T0855Z-4c8a9d10 | src/storage.py | skip redundant base_secrets read when known_credentials passed
+    return len(diff_prana_rule_from_profile(rule, prof)) == 0
+# BUILD_END: bld-20261216T0952Z-2a3b4c5d | src/storage.py | add diff_prana_rule_from_profile for profile diff popover

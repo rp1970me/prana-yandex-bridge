@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261216T0932Z-1c2d3e4f | tests/test_smoke.py
+# FILE_BUILD: bld-20261216T0952Z-2a3b4c5d | tests/test_smoke.py
 import ast
 import json
 import os
@@ -1004,6 +1004,9 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
         self.assertIn("control_params", prof_res["body"])
         self.assertIn('<option value="bedroom" selected>Спальня</option>', prof_res["body"])
         self.assertIn("Настройки изменены вручную", prof_res["body"])
+        self.assertIn("profDiffPop", prof_res["body"])
+        self.assertIn("red_ppm", prof_res["body"])
+        self.assertIn("1200", prof_res["body"])
 
         # POST cycle_start must not raise NameError for save_lookahead_state
         with (
@@ -1564,4 +1567,4 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261216T0932Z-1c2d3e4f | tests/test_smoke.py | verify no-store and stale toast cleanup
+# BUILD_END: bld-20261216T0952Z-2a3b4c5d | tests/test_smoke.py | verify clickable profile diff popover in smoke tests
