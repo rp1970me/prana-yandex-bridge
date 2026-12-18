@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1235Z-5e6f7a8b | src/local_auth.py
+# FILE_BUILD: bld-20261218T1330Z-9c0d1e2f | src/local_auth.py
 import base64
 import hashlib
 import hmac
@@ -8,6 +8,7 @@ import secrets
 import time
 from typing import Any
 
+from utils import apply_ingress_prefix
 from config import SECRET_KEY, SETTINGS_COOKIE_NAME, SETTINGS_PIN, SETTINGS_TOKEN_TTL_SEC
 
 _EPHEMERAL_SECRET = secrets.token_hex(32)
@@ -92,7 +93,7 @@ def build_logout_cookie_header() -> str:
     return f"{SETTINGS_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"
 
 
-def render_pin_login_page(error_msg: str = "", next_url: str = "/settings") -> str:
+def render_pin_login_page(error_msg: str = "", next_url: str = "/settings", base_path: str = "") -> str:
     err_html = (
         f'<div style="background:#ffebe9;border:1px solid #ff8182;color:#a40e26;padding:10px 12px;'
         f'border-radius:8px;margin-bottom:14px;font-size:13px;">{html.escape(error_msg)}</div>'
@@ -100,7 +101,7 @@ def render_pin_login_page(error_msg: str = "", next_url: str = "/settings") -> s
         else ""
     )
     safe_next = html.escape(next_url or "/settings", quote=True)
-    return f"""<!DOCTYPE html>
+    page_html = f"""<!DOCTYPE html>
 <html lang="ru">
 <head>
 <meta charset="utf-8">
@@ -137,4 +138,5 @@ def render_pin_login_page(error_msg: str = "", next_url: str = "/settings") -> s
   </div>
 </body>
 </html>"""
-# BUILD_END: bld-20261218T1235Z-5e6f7a8b | src/local_auth.py | switch PIN login page to unified light theme
+    return apply_ingress_prefix(page_html, base_path)
+# BUILD_END: bld-20261218T1330Z-9c0d1e2f | src/local_auth.py | support HA Ingress base_path on PIN login page

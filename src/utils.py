@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1210Z-2b3c4d5e | src/utils.py
+# FILE_BUILD: bld-20261218T1330Z-9c0d1e2f | src/utils.py
 import math
 from datetime import datetime, timezone
 
@@ -127,4 +127,41 @@ def sanitize_for_log(obj: object) -> object:
     if isinstance(obj, tuple):
         return [sanitize_for_log(x) for x in obj]
     return obj
-# BUILD_END: bld-20261218T1210Z-2b3c4d5e | src/utils.py | add sanitize_for_log, normalize_hhmm, compute_co2_level and remove unused imports
+
+def extract_ingress_path(headers: dict[str, str] | None) -> str:
+    if not headers:
+        return ""
+    raw = ""
+    for k, v in headers.items():
+        if str(k).lower() == "x-ingress-path":
+            raw = str(v or "").strip()
+            break
+    if not raw or not raw.startswith("/") or "//" in raw or ".." in raw:
+        return ""
+    if any(c in raw for c in (" ", "\t", "\r", "\n", '"', "'", "<", ">", ";", "\\")):
+        return ""
+    return raw.rstrip("/")
+
+
+def apply_ingress_prefix(html_text: str, base_path: str) -> str:
+    bp = str(base_path or "").strip().rstrip("/")
+    if not bp or not html_text:
+        return html_text
+    out = html_text
+    for attr in ("href=", "action=", "src="):
+        for q in ('"', "'"):
+            for target in (
+                "/settings",
+                "/manifest.json",
+                "/favicon.ico",
+                "/prana.ico",
+                "/prana-192.png",
+                "/prana-512.png",
+                "/sw.js",
+            ):
+                out = out.replace(f"{attr}{q}{target}", f"{attr}{q}{bp}{target}")
+    out = out.replace("register('/sw.js'", f"register('{bp}/sw.js'")
+    out = out.replace("scope:'/'", f"scope:'{bp}/'")
+    return out
+
+# BUILD_END: bld-20261218T1330Z-9c0d1e2f | src/utils.py | add extract_ingress_path and apply_ingress_prefix for HA Ingress

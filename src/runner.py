@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1235Z-5e6f7a8b | src/runner.py
+# FILE_BUILD: bld-20261218T1330Z-9c0d1e2f | src/runner.py
 import base64
 import json
 import argparse
@@ -14,25 +14,28 @@ from config import CRON_INTERVAL_SEC, LOCAL_DB_PATH, LOCAL_HTTP_HOST, LOCAL_HTTP
 from ha_client import DeviceGateway
 from local_auth import is_request_authenticated
 from local_storage import StateStore, append_log, device_row_to_ui_dict
+from utils import extract_ingress_path
 from web_ui import handle_settings_get, handle_settings_post
 
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 
-_MANIFEST_JSON = json.dumps(
-    {
-        "name": "Prana Local",
-        "short_name": "Prana",
-        "start_url": "/settings?tab=control",
-        "display": "standalone",
-        "background_color": "#f7f8fa",
-        "theme_color": "#1f6feb",
-        "icons": [
-            {"src": "/prana-192.png", "sizes": "192x192", "type": "image/png"},
-            {"src": "/prana-512.png", "sizes": "512x512", "type": "image/png"},
-        ],
-    },
-    ensure_ascii=False,
-)
+def _build_manifest_json(base_path: str = "") -> str:
+    bp = str(base_path or "").strip().rstrip("/")
+    return json.dumps(
+        {
+            "name": "Prana Local",
+            "short_name": "Prana",
+            "start_url": f"{bp}/settings?tab=control",
+            "display": "standalone",
+            "background_color": "#f7f8fa",
+            "theme_color": "#1f6feb",
+            "icons": [
+                {"src": f"{bp}/prana-192.png", "sizes": "192x192", "type": "image/png"},
+                {"src": f"{bp}/prana-512.png", "sizes": "512x512", "type": "image/png"},
+            ],
+        },
+        ensure_ascii=False,
+    )
 
 _SW_JS = (
     "self.addEventListener('install', () => self.skipWaiting());\n"
@@ -75,11 +78,12 @@ def dispatch_http_request(
     clean_path = "/" + str(path or "/").strip().lstrip("/")
     q = query_params or {}
     hdrs = headers or {}
+    base_path = extract_ingress_path(hdrs)
 
     if clean_path == "/":
         return {
             "statusCode": 302,
-            "headers": {"Location": "/settings", "Content-Type": "text/plain; charset=utf-8"},
+            "headers": {"Location": f"{base_path}/settings", "Content-Type": "text/plain; charset=utf-8"},
             "body": "",
         }
 
@@ -105,7 +109,7 @@ def dispatch_http_request(
         )
 
     if clean_path == "/manifest.json":
-        return {"statusCode": 200, "headers": {"Content-Type": "application/manifest+json; charset=utf-8"}, "body": _MANIFEST_JSON}
+        return {"statusCode": 200, "headers": {"Content-Type": "application/manifest+json; charset=utf-8"}, "body": _build_manifest_json(base_path)}
     if clean_path == "/sw.js":
         return {"statusCode": 200, "headers": {"Content-Type": "application/javascript; charset=utf-8"}, "body": _SW_JS}
     if clean_path in ("/favicon.ico", "/prana.ico"):
@@ -269,4 +273,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261218T1235Z-5e6f7a8b | src/runner.py | add --once CLI mode, POST /api/v1/cron/run and light manifest theme
+# BUILD_END: bld-20261218T1330Z-9c0d1e2f | src/runner.py | support X-Ingress-Path in root redirect and PWA manifest

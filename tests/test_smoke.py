@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1320Z-8b9c0d1e | tests/test_smoke.py
+# FILE_BUILD: bld-20261218T1330Z-9c0d1e2f | tests/test_smoke.py
 import base64
 import json
 import os
@@ -457,7 +457,75 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
             finally:
                 store.close()
 
+    def test_ingress_prefix_and_ha_addon_files(self) -> None:
+        df = (ROOT_DIR / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("tzdata", df)
+        self.assertIn("COPY src/ /app/src/", df)
+        self.assertIn("run.sh", df)
+        rsh = (ROOT_DIR / "run.sh").read_text(encoding="utf-8")
+        self.assertIn("/data/options.json", rsh)
+        self.assertIn("/app/src/runner.py", rsh)
+
+        # Sanitization rejects unsafe X-Ingress-Path values
+        self.assertEqual(utils.extract_ingress_path({"X-Ingress-Path": "https://evil.com"}), "")
+        self.assertEqual(utils.extract_ingress_path({"X-Ingress-Path": "/api/../etc"}), "")
+        self.assertEqual(utils.extract_ingress_path({"x-ingress-path": "/api/hassio_ingress/tok123/"}), "/api/hassio_ingress/tok123")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = local_storage.StateStore(Path(tmpdir) / "ing.db")
+            gw = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok")
+            ing_hdrs = {"X-Ingress-Path": "/api/hassio_ingress/tok123"}
+            try:
+                root_res = runner.dispatch_http_request(store, gw, "GET", "/", headers=ing_hdrs)
+                self.assertEqual(root_res["statusCode"], 302)
+                self.assertEqual(root_res["headers"]["Location"], "/api/hassio_ingress/tok123/settings")
+
+                man_res = runner.dispatch_http_request(store, gw, "GET", "/manifest.json", headers=ing_hdrs)
+                self.assertEqual(man_res["statusCode"], 200)
+                man_data = json.loads(man_res["body"])
+                self.assertEqual(man_data["start_url"], "/api/hassio_ingress/tok123/settings?tab=control")
+                self.assertEqual(man_data["icons"][0]["src"], "/api/hassio_ingress/tok123/prana-192.png")
+
+                unauth_res = runner.dispatch_http_request(store, gw, "GET", "/settings", headers=ing_hdrs)
+                self.assertEqual(unauth_res["statusCode"], 200)
+                self.assertIn('action="/api/hassio_ingress/tok123/settings"', unauth_res["body"])
+                self.assertIn('href="/api/hassio_ingress/tok123/favicon.ico"', unauth_res["body"])
+
+                pin_res = runner.dispatch_http_request(
+                    store,
+                    gw,
+                    "POST",
+                    "/settings",
+                    headers=ing_hdrs,
+                    body_text=f"action=pin_login&pin={config.SETTINGS_PIN}",
+                )
+                self.assertEqual(pin_res["statusCode"], 303)
+                self.assertEqual(pin_res["headers"]["Location"], "/api/hassio_ingress/tok123/settings")
+                cookie_hdr = pin_res["headers"]["Set-Cookie"].split(";", 1)[0]
+                auth_ing_hdrs = {**ing_hdrs, "Cookie": cookie_hdr}
+
+                ctrl_res = runner.dispatch_http_request(
+                    store, gw, "GET", "/settings", query_params={"tab": "control"}, headers=auth_ing_hdrs
+                )
+                self.assertEqual(ctrl_res["statusCode"], 200)
+                self.assertIn('href="/api/hassio_ingress/tok123/settings?tab=profiles"', ctrl_res["body"])
+                self.assertIn('src="/api/hassio_ingress/tok123/prana-192.png"', ctrl_res["body"])
+                self.assertIn('href="/api/hassio_ingress/tok123/manifest.json"', ctrl_res["body"])
+
+                tz_res = runner.dispatch_http_request(
+                    store,
+                    gw,
+                    "POST",
+                    "/settings",
+                    headers=auth_ing_hdrs,
+                    body_text="action=save_timezone&tz_name=Europe%2FMoscow",
+                )
+                self.assertEqual(tz_res["statusCode"], 303)
+                self.assertTrue(tz_res["headers"]["Location"].startswith("/api/hassio_ingress/tok123/settings?"))
+            finally:
+                store.close()
+
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261218T1320Z-8b9c0d1e | tests/test_smoke.py | verify all-pairs default view and unlinked devices in __new__ mode
+# BUILD_END: bld-20261218T1330Z-9c0d1e2f | tests/test_smoke.py | add HA Ingress X-Ingress-Path and add-on Dockerfile/run.sh tests

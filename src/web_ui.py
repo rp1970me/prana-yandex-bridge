@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1320Z-8b9c0d1e | src/web_ui.py
+# FILE_BUILD: bld-20261218T1330Z-9c0d1e2f | src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -30,7 +30,7 @@ from settings_ui import (
     _select_active_device,
     _toast_html,
 )
-from utils import normalize_hhmm, safe_float, safe_int
+from utils import apply_ingress_prefix, extract_ingress_path, normalize_hhmm, safe_float, safe_int
 
 _PAIR_ROLES = (
     ("supply_fan", "Приточный вентилятор (supply_fan)", "prana", ("fan",)),
@@ -369,6 +369,7 @@ def _wrap_local_page(
     inner_html: str,
     toast_html: str = "",
     extra_headers: dict[str, str] | None = None,
+    base_path: str = "",
 ) -> dict[str, Any]:
     nav = _render_nav_header(tab, req_dev_id)
     extra_css = """
@@ -405,7 +406,10 @@ def _wrap_local_page(
       .banner-warn{padding:10px 12px;border-radius:8px;background:#fff8c5;border:1px solid #d4a72c;color:#6e4900;margin-bottom:12px;font-size:12.5px;}
     </style>
     """
-    return _html_page("Prana Local", extra_css + toast_html + nav + inner_html, extra_headers=extra_headers)
+    res = _html_page("Prana Local", extra_css + toast_html + nav + inner_html, extra_headers=extra_headers)
+    if base_path and isinstance(res.get("body"), str):
+        res["body"] = apply_ingress_prefix(res["body"], base_path)
+    return res
 
 
 def handle_settings_get(
@@ -414,11 +418,12 @@ def handle_settings_get(
     query_params: dict[str, str],
     headers: dict[str, str],
 ) -> dict[str, Any]:
+    base_path = extract_ingress_path(headers)
     if not is_request_authenticated(headers):
         return {
             "statusCode": 200,
             "headers": {"Content-Type": "text/html; charset=utf-8"},
-            "body": render_pin_login_page(),
+            "body": render_pin_login_page(base_path=base_path),
         }
 
     tab = str(query_params.get("tab") or "control").strip().lower()
@@ -460,11 +465,15 @@ def handle_settings_get(
     else:
         inner = _render_control_tab(devices, rules_by_id, lookahead_by_id, req_dev_id, active_tz=active_tz)
 
-    return _wrap_local_page(tab, devices, req_dev_id, inner, toast_html=toast)
+    return _wrap_local_page(tab, devices, req_dev_id, inner, toast_html=toast, base_path=base_path)
 
 
-def _redirect(location: str, extra_headers: dict[str, str] | None = None) -> dict[str, Any]:
-    hdrs = {"Location": location, "Content-Type": "text/plain; charset=utf-8"}
+def _redirect(location: str, extra_headers: dict[str, str] | None = None, base_path: str = "") -> dict[str, Any]:
+    loc = str(location or "/settings")
+    bp = str(base_path or "").strip().rstrip("/")
+    if bp and loc.startswith("/") and not (loc == bp or loc.startswith(bp + "/")):
+        loc = f"{bp}{loc}"
+    hdrs = {"Location": loc, "Content-Type": "text/plain; charset=utf-8"}
     if extra_headers:
         hdrs.update(extra_headers)
     return {"statusCode": 303, "headers": hdrs, "body": ""}
@@ -477,6 +486,9 @@ def handle_settings_post(
     query_params: dict[str, str],
     headers: dict[str, str],
 ) -> dict[str, Any]:
+    base_path = extract_ingress_path(headers)
+    def _redir(loc: str, extra: dict[str, str] | None = None) -> dict[str, Any]:
+        return _redirect(loc, extra_headers=extra, base_path=base_path)
     form = {k: v[0] if v else "" for k, v in urllib.parse.parse_qs(body_text or "", keep_blank_values=True).items()}
     action = str(form.get("action") or "").strip()
 
@@ -487,18 +499,18 @@ def handle_settings_post(
             next_url = "/settings"
         if verify_pin(pin_val):
             tok = create_session_token()
-            return _redirect(next_url, {"Set-Cookie": build_auth_cookie_header(tok)})
+            return _redir(next_url, {"Set-Cookie": build_auth_cookie_header(tok)})
         return {
             "statusCode": 401,
             "headers": {"Content-Type": "text/html; charset=utf-8"},
-            "body": render_pin_login_page(error_msg="Неверный PIN-код", next_url=next_url),
+            "body": render_pin_login_page(error_msg="Неверный PIN-код", next_url=next_url, base_path=base_path),
         }
 
     if not is_request_authenticated(headers):
         return {
             "statusCode": 401,
             "headers": {"Content-Type": "text/html; charset=utf-8"},
-            "body": render_pin_login_page(error_msg="Требуется авторизация"),
+            "body": render_pin_login_page(error_msg="Требуется авторизация", base_path=base_path),
         }
 
     tab = str(query_params.get("tab") or form.get("tab") or "control").strip().lower()
@@ -508,8 +520,8 @@ def handle_settings_post(
         tz_val = str(form.get("tz_name") or "").strip()
         if tz_val in SUPPORTED_TIMEZONES:
             store.set_tz_name(tz_val)
-            return _redirect(f"/settings?tab=settings&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Часовой пояс сохранён')}")
-        return _redirect(f"/settings?tab=settings&kind=err&msg={urllib.parse.quote('Некорректный часовой пояс')}")
+            return _redir(f"/settings?tab=settings&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Часовой пояс сохранён')}")
+        return _redir(f"/settings?tab=settings&kind=err&msg={urllib.parse.quote('Некорректный часовой пояс')}")
 
     if action == "save_pair":
         prana_ha_id = str(form.get("prana_ha_device_id") or "").strip()
@@ -556,16 +568,16 @@ def handle_settings_post(
             },
         )
         store.get_or_default_rule(dev_id, device_name=eff_name, ensure_row=True)
-        return _redirect(f"/settings?tab=settings&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Пара устройств сохранена')}")
+        return _redir(f"/settings?tab=settings&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Пара устройств сохранена')}")
 
     if action == "delete_pair" and dev_id:
         store.delete_device_state(dev_id)
-        return _redirect(f"/settings?tab=settings&kind=ok&msg={urllib.parse.quote('Комната удалена')}")
+        return _redir(f"/settings?tab=settings&kind=ok&msg={urllib.parse.quote('Комната удалена')}")
 
     if action == "control_cmd" and dev_id:
         dev_row = store.get_device_state(dev_id)
         if dev_row is None:
-            return _redirect("/settings?tab=control&kind=err&msg=Комната%20не%20найдена")
+            return _redir("/settings?tab=control&kind=err&msg=Комната%20не%20найдена")
         power_raw = str(form.get("power_cmd") or form.get("is_on") or "").strip().lower()
         is_on_val: bool | None = (
             True if power_raw in ("1", "true", "on")
@@ -597,13 +609,13 @@ def handle_settings_post(
         if is_on_val is not None or speed_val is not None or heater_val is not None:
             res = apply_prana_command(store, gateway, dev_id, is_on=is_on_val, speed=speed_val, mini_heater=heater_val, manual=True)
             if not res.get("ok"):
-                return _redirect(f"/settings?tab=control&device_id={urllib.parse.quote(dev_id)}&kind=err&msg={urllib.parse.quote('Ошибка отправки команды в HA')}")
-        return _redirect(f"/settings?tab=control&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Команда применена')}")
+                return _redir(f"/settings?tab=control&device_id={urllib.parse.quote(dev_id)}&kind=err&msg={urllib.parse.quote('Ошибка отправки команды в HA')}")
+        return _redir(f"/settings?tab=control&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Команда применена')}")
 
     if action == "control_modes" and dev_id:
         dev_row = store.get_device_state(dev_id)
         if dev_row is None:
-            return _redirect("/settings?tab=control&kind=err&msg=Комната%20не%20найдена")
+            return _redir("/settings?tab=control&kind=err&msg=Комната%20не%20найдена")
         mode_cmd = str(form.get("mode_cmd") or "").strip().lower()
         if mode_cmd in ("vac_on", "vac_off"):
             vac_next = mode_cmd == "vac_on"
@@ -611,7 +623,7 @@ def handle_settings_post(
             if vac_next and bool(dev_row.get("is_on")):
                 apply_prana_command(store, gateway, dev_id, is_on=False, manual=False)
             msg_txt = "Режим отпуска включён" if vac_next else "Режим отпуска выключен"
-            return _redirect(f"/settings?tab=control&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote(msg_txt)}")
+            return _redir(f"/settings?tab=control&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote(msg_txt)}")
         if mode_cmd in ("cycle_start", "cycle_stop"):
             ov_mode = "force_in" if mode_cmd == "cycle_start" else "force_out"
             target_b = "end" if mode_cmd == "cycle_start" else "start"
@@ -634,8 +646,8 @@ def handle_settings_post(
             elif mode_cmd == "cycle_stop" and bool(dev_row.get("is_on")):
                 apply_prana_command(store, gateway, dev_id, is_on=False, manual=False)
             msg_txt = "Цикл запущен досрочно" if mode_cmd == "cycle_start" else "Цикл завершён досрочно"
-            return _redirect(f"/settings?tab=control&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote(msg_txt)}")
-        return _redirect(f"/settings?tab=control&device_id={urllib.parse.quote(dev_id)}")
+            return _redir(f"/settings?tab=control&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote(msg_txt)}")
+        return _redir(f"/settings?tab=control&device_id={urllib.parse.quote(dev_id)}")
 
     if action == "window_override" and dev_id:
         mode = str(form.get("override_mode") or "").strip().lower()
@@ -657,7 +669,7 @@ def handle_settings_post(
             )
         else:
             store.upsert_lookahead_state(dev_id, {**lh, "window_override_mode": "", "window_override_until": None})
-        return _redirect(f"/settings?tab=control&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Режим окна обновлён')}")
+        return _redir(f"/settings?tab=control&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Режим окна обновлён')}")
 
     if action in ("save_device_rules", "control_params") and dev_id:
         cur_rule = store.get_or_default_rule(dev_id, ensure_row=False)
@@ -683,28 +695,28 @@ def handle_settings_post(
         cur_rule["window_start"] = normalize_hhmm(ws_raw)
         cur_rule["window_end"] = normalize_hhmm(we_raw)
         store.upsert_rule(dev_id, cur_rule)
-        return _redirect(f"/settings?tab=profiles&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Правила сохранены')}")
+        return _redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Правила сохранены')}")
 
     if action in ("apply_room_profile", "control_apply_profile") and dev_id:
         pid = str(form.get("profile_id") or "").strip()
         if pid and store.apply_room_profile(dev_id, pid) is not None:
-            return _redirect(f"/settings?tab=profiles&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Профиль применён')}")
-        return _redirect(f"/settings?tab=profiles&device_id={urllib.parse.quote(dev_id)}&kind=err&msg={urllib.parse.quote('Профиль не найден')}")
+            return _redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Профиль применён')}")
+        return _redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(dev_id)}&kind=err&msg={urllib.parse.quote('Профиль не найден')}")
 
     if action in ("save_room_profile", "profile_save") and dev_id:
         pname = str(form.get("profile_name") or "").strip()
         pdesc = str(form.get("description") or "").strip()
         pid = str(form.get("profile_id") or "").strip()
         if not pname:
-            return _redirect(f"/settings?tab=profiles&device_id={urllib.parse.quote(dev_id)}&kind=err&msg={urllib.parse.quote('Укажите имя профиля')}")
+            return _redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(dev_id)}&kind=err&msg={urllib.parse.quote('Укажите имя профиля')}")
         store.save_room_profile_from_device(dev_id, pname, description=pdesc, profile_id=pid)
-        return _redirect(f"/settings?tab=profiles&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Профиль сохранён')}")
+        return _redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Профиль сохранён')}")
 
     if action == "delete_room_profile":
         pid = str(form.get("profile_id") or "").strip()
         if pid:
             store.delete_profile(pid)
-        return _redirect(f"/settings?tab=profiles&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Профиль удалён')}")
+        return _redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Профиль удалён')}")
 
-    return _redirect(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261218T1320Z-8b9c0d1e | src/web_ui.py | default all-pairs list on settings tab, unlinked filter on new pair, drop manual room name input
+    return _redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
+# BUILD_END: bld-20261218T1330Z-9c0d1e2f | src/web_ui.py | support X-Ingress-Path in HTML links, forms and redirects

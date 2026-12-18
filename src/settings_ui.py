@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1258Z-6f7a8b9c | src/settings_ui.py
+# FILE_BUILD: bld-20261218T1330Z-9c0d1e2f | src/settings_ui.py
 import html
 import json
 import math
@@ -59,10 +59,10 @@ def _html_page(title: str, body_html: str, extra_headers: dict[str, str] | None 
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Prana">
-<link rel="manifest" href="/settings?manifest=1">
-<link rel="icon" type="image/x-icon" href="/settings?icon=ico">
-<link rel="shortcut icon" type="image/x-icon" href="/settings?icon=ico">
-<link rel="apple-touch-icon" href="/settings?icon=192">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
+<link rel="shortcut icon" type="image/x-icon" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/prana-192.png">
 <title>{html.escape(title)}</title>
 <style>
 body{{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;max-width:600px;margin:24px auto;padding:0 16px;background:#f7f8fa;color:#1f2328}}
@@ -154,7 +154,7 @@ body.is-pwa input[type=text],body.is-pwa input[type=password],body.is-pwa input[
 <div id="histZoomOverlay" class="hist-zoom-ov" role="dialog" aria-modal="true" aria-label="Увеличенный график"><button type="button" id="histZoomClose" class="hist-zoom-close" aria-label="Закрыть">&times;</button><div id="histZoomStage" class="hist-zoom-stage"></div></div>
 <div id="navSpinner" class="nav-spin-ov" aria-hidden="true"><div class="nav-spin-ring"></div></div>
 <script>
-if('serviceWorker' in navigator){{navigator.serviceWorker.register('/settings?sw=1',{{scope:'/settings'}}).catch(function(){{}});}}
+if('serviceWorker' in navigator){{navigator.serviceWorker.register('/sw.js',{{scope:'/'}}).catch(function(){{}});}}
 (function(){{
   var isStandalone=(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)||window.navigator.standalone===true;
   if(isStandalone){{
@@ -1124,4 +1124,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261218T1258Z-6f7a8b9c | src/settings_ui.py | add last24h rolling history interval, auto-fallback when window is empty, highlight sparse points
+# BUILD_END: bld-20261218T1330Z-9c0d1e2f | src/settings_ui.py | use standard asset and manifest paths compatible with HA Ingress
