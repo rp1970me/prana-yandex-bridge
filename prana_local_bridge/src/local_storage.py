@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1930Z-e1f2a3b4 | src/local_storage.py
+# FILE_BUILD: bld-20261218T1940Z-a3b4c5d6 | src/local_storage.py
 import json
 import math
 import os
@@ -1000,24 +1000,66 @@ def resolve_effective_window(
     }
 
 
-def diff_prana_rule_from_profile(rule: dict[str, Any], prof: dict[str, Any]) -> list[str]:
-    diffs: list[str] = []
+_RULE_FIELD_LABELS: dict[str, str] = {
+    "predictive_enabled": "Предиктор OLS",
+    "yellow_ppm": "Жёлтый порог CO₂",
+    "red_ppm": "Красный порог CO₂",
+    "hysteresis_ppm": "Гистерезис CO₂",
+    "window_minutes": "Окно OLS (мин)",
+    "look_ahead_minutes": "Горизонт прогноза (мин)",
+    "min_r2": "Мин. R²",
+    "min_slope_ppm_h": "Мин. наклон (ppm/ч)",
+    "min_hold_minutes": "Мин. удержание (мин)",
+    "min_points": "Мин. точек OLS",
+    "ignore_negative_slope": "Игнорировать спад",
+    "speed_green": "Скорость (зелёная)",
+    "speed_yellow": "Скорость (жёлтая)",
+    "speed_red": "Скорость (красная)",
+    "window_start": "Начало окна",
+    "window_end": "Конец окна",
+}
+
+
+def _fmt_rule_diff_val(key: str, val: Any) -> str:
+    if key in ("predictive_enabled", "ignore_negative_slope"):
+        return "вкл" if bool(val) else "выкл"
+    if key in ("window_start", "window_end", "speed_green", "speed_yellow", "speed_red"):
+        return str(val or "").strip() or "—"
+    if val is None:
+        return "—"
+    try:
+        num = float(val)
+        if key == "min_r2":
+            return f"{num:.2f}"
+        if key == "min_slope_ppm_h":
+            return f"{num:.1f}"
+        return str(int(round(num))) if num.is_integer() else f"{num:.2f}"
+    except (TypeError, ValueError):
+        return str(val)
+
+
+def diff_prana_rule_from_profile(rule: dict[str, Any], prof: dict[str, Any]) -> list[dict[str, str]]:
+    diffs: list[dict[str, str]] = []
     for k in _RULE_PROFILE_KEYS:
         rv = rule.get(k)
         pv = prof.get(k)
+        changed = False
         if k in ("window_start", "window_end", "speed_green", "speed_yellow", "speed_red"):
-            if str(rv or "").strip() != str(pv or "").strip():
-                diffs.append(k)
+            changed = str(rv or "").strip() != str(pv or "").strip()
         elif k in ("predictive_enabled", "ignore_negative_slope"):
-            if bool(rv) != bool(pv):
-                diffs.append(k)
+            changed = bool(rv) != bool(pv)
         else:
             try:
-                if abs(float(rv) - float(pv)) > 1e-6:
-                    diffs.append(k)
+                changed = abs(float(rv) - float(pv)) > 1e-6
             except (TypeError, ValueError):
-                if rv != pv:
-                    diffs.append(k)
+                changed = rv != pv
+        if changed:
+            diffs.append({
+                "field": k,
+                "label": _RULE_FIELD_LABELS.get(k, k),
+                "old": _fmt_rule_diff_val(k, pv),
+                "new": _fmt_rule_diff_val(k, rv),
+            })
     return diffs
 
 
@@ -1098,4 +1140,4 @@ def read_recent_logs(tail: int = 200) -> list[dict[str, Any]]:
             out.append({"ts": "", "level": "raw", "event": ln, "details": {}})
     return out
 
-# BUILD_END: bld-20261218T1930Z-e1f2a3b4 | src/local_storage.py | include has_window in resolve_effective_window return dict
+# BUILD_END: bld-20261218T1940Z-a3b4c5d6 | src/local_storage.py | return structured diff dicts in diff_prana_rule_from_profile

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1930Z-e1f2a3b4 | tests/test_smoke.py
+# FILE_BUILD: bld-20261218T1940Z-a3b4c5d6 | tests/test_smoke.py
 import base64
 import json
 import os
@@ -569,6 +569,44 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                     self.assertFalse(cab_adv2["predictive_enabled"])
                     self.assertTrue(cab_adv2["ignore_negative_slope"])
 
+                    # Save profile and modify rule -> profiles tab must render diff popup without TypeError
+                    psave = runner.dispatch_http_request(
+                        store,
+                        gw,
+                        "POST",
+                        "/settings",
+                        headers=auth_hdrs,
+                        body_text="action=profile_save&device_id=cabinet&profile_name=%D0%9A%D0%B0%D0%B1%D0%B8%D0%BD%D0%B5%D1%82+%D0%B1%D0%B0%D0%B7%D0%B0",
+                    )
+                    self.assertEqual(psave["statusCode"], 303)
+                    profs = store.list_profiles()
+                    self.assertTrue(len(profs) >= 1)
+                    papply = runner.dispatch_http_request(
+                        store,
+                        gw,
+                        "POST",
+                        "/settings",
+                        headers=auth_hdrs,
+                        body_text=f"action=control_apply_profile&device_id=cabinet&profile_id={profs[0]['profile_id']}",
+                    )
+                    self.assertEqual(papply["statusCode"], 303)
+                    pmod = runner.dispatch_http_request(
+                        store,
+                        gw,
+                        "POST",
+                        "/settings",
+                        headers=auth_hdrs,
+                        body_text="action=control_params&device_id=cabinet&yellow_ppm=800",
+                    )
+                    self.assertEqual(pmod["statusCode"], 303)
+                    prof_diff_res = runner.dispatch_http_request(
+                        store, gw, "GET", "/settings", query_params={"tab": "profiles", "device_id": "cabinet"}, headers=auth_hdrs
+                    )
+                    self.assertEqual(prof_diff_res["statusCode"], 200)
+                    self.assertIn("Настройки изменены вручную (1)", prof_diff_res["body"])
+                    self.assertIn("profDiffPop", prof_diff_res["body"])
+                    self.assertIn("yellow_ppm", prof_diff_res["body"])
+
                     unauth_logs = runner.dispatch_http_request(store, gw, "GET", "/api/v1/logs")
                     self.assertEqual(unauth_logs["statusCode"], 401)
                     api_logs = runner.dispatch_http_request(store, gw, "GET", "/api/v1/logs", query_params={"tail": "20"}, headers=auth_hdrs)
@@ -689,4 +727,4 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261218T1930Z-e1f2a3b4 | tests/test_smoke.py | test Advanced settings, unconditional telemetry, cycle buttons and command logging
+# BUILD_END: bld-20261218T1940Z-a3b4c5d6 | tests/test_smoke.py | test profile diff popup when rule differs from profile
