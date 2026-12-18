@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261216T0952Z-2a3b4c5d | tests/test_smoke.py
+# FILE_BUILD: bld-20261218T1008Z-c4a1e8b2 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -1314,13 +1314,15 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
         self.assertNotIn("device_states_backup", schema_txt)
 
         sync_txt = (ROOT_DIR / ".github" / "workflows" / "sync-notebook-snapshot.yml").read_text(encoding="utf-8")
-        self.assertIn("prana_release_snapshot.md", sync_txt)
-        self.assertIn("prana-release-snapshot", sync_txt)
+        self.assertIn("prana_release_snapshot_${BRANCH_SAFE}.md", sync_txt)
+        self.assertIn("prana-release-snapshot-${BRANCH_SAFE}", sync_txt)
 
         dump_txt = (ROOT_DIR / "dump-state.ps1").read_text(encoding="utf-8")
         self.assertIn("FROM prana_device_states", dump_txt)
         self.assertIn("FROM prana_telemetry_points", dump_txt)
         self.assertIn("ydb_prana_telemetry_points_", dump_txt)
+        self.assertIn("[string]$Branch", dump_txt)
+        self.assertIn("${Day}_${BranchSafe}", dump_txt)
 
         # Verify base_secrets caching and get_secret in sensors/oauth
         storage._SECRETS_CACHE.clear()
@@ -1567,4 +1569,4 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261216T0952Z-2a3b4c5d | tests/test_smoke.py | verify clickable profile diff popover in smoke tests
+# BUILD_END: bld-20261218T1008Z-c4a1e8b2 | tests/test_smoke.py | verify branch-suffixed snapshot and dump-state directory names
