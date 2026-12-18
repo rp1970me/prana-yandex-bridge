@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1310Z-7a8b9c0d | tests/test_smoke.py
+# FILE_BUILD: bld-20261218T1320Z-8b9c0d1e | tests/test_smoke.py
 import base64
 import json
 import os
@@ -355,9 +355,17 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                         self.assertNotIn("#0f172a", t_res["body"])
                         if tab == "settings":
                             self.assertIn('<select name="tz_name"', t_res["body"])
-                            self.assertIn('id="pair_save_form"', t_res["body"])
-                            self.assertIn('class="actions-row"', t_res["body"])
+                            self.assertIn('value="__all__" selected', t_res["body"])
+                            self.assertIn('class="pair-list"', t_res["body"])
                             self.assertNotIn('<table class="ptbl">', t_res["body"])
+                            new_res = runner.dispatch_http_request(
+                                store, gw, "GET", "/settings", query_params={"tab": "settings", "device_id": "__new__"}, headers=auth_hdrs
+                            )
+                            self.assertEqual(new_res["statusCode"], 200)
+                            self.assertIn('id="pair_save_form"', new_res["body"])
+                            self.assertIn('class="actions-row"', new_res["body"])
+                            self.assertNotIn('name="device_name"', new_res["body"])
+                            self.assertNotIn('value="ha-dev-prana-cab"', new_res["body"])
                         if tab == "params":
                             self.assertIn('<table class="ptbl">', t_res["body"])
                         if tab == "history":
@@ -452,4 +460,4 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261218T1310Z-7a8b9c0d | tests/test_smoke.py | verify settings room/area grid and pair actions row
+# BUILD_END: bld-20261218T1320Z-8b9c0d1e | tests/test_smoke.py | verify all-pairs default view and unlinked devices in __new__ mode

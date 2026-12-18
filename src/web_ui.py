@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1310Z-7a8b9c0d | src/web_ui.py
+# FILE_BUILD: bld-20261218T1320Z-8b9c0d1e | src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -102,179 +102,257 @@ def _render_ha_pair_settings_tab(
     co2_devs = list(catalog.get("co2_devices") or [])
     areas = list(catalog.get("areas") or [])
 
-    if area_filter == "__no_area__":
-        filtered_prana = [d for d in prana_devs if not d.get("area_id")]
-        filtered_co2 = [d for d in co2_devs if not d.get("area_id")]
-    elif area_filter:
-        filtered_prana = [d for d in prana_devs if d.get("area_id") == area_filter]
-        filtered_co2 = [d for d in co2_devs if d.get("area_id") == area_filter]
-    else:
-        filtered_prana = prana_devs
-        filtered_co2 = co2_devs
-
     ordered, active_dev, selected_id = _select_active_device(devices, req_dev_id)
 
-    # Options for existing rooms + "Add new"
-    room_opts = ['<option value="__new__">+ Новая комната (пара)</option>']
+    req_clean = str(req_dev_id or "").strip()
+    if req_clean == "__new__":
+        view_mode = "new"
+        editing_dev = None
+    elif req_clean and req_clean != "__all__" and active_dev and str(active_dev.get("id") or "") == req_clean:
+        view_mode = "edit"
+        editing_dev = active_dev
+    else:
+        view_mode = "all"
+        editing_dev = None
+
+    room_opts = [
+        f'<option value="__all__"{" selected" if view_mode == "all" else ""}>Все настроенные пары ({len(ordered)})</option>',
+        f'<option value="__new__"{" selected" if view_mode == "new" else ""}>+ Новая пара</option>',
+    ]
     for d in ordered:
         did = str(d["id"])
-        sel = " selected" if did == selected_id and req_dev_id != "__new__" else ""
+        sel = " selected" if view_mode == "edit" and editing_dev and did == str(editing_dev["id"]) else ""
         room_opts.append(f'<option value="{html.escape(did, quote=True)}"{sel}>{html.escape(str(d.get("name") or did))}</option>')
 
-    editing_dev = None if req_dev_id == "__new__" else active_dev
-    cur_room_id = str(editing_dev["id"]) if editing_dev else ""
-    cur_room_name = str(editing_dev.get("name") or "") if editing_dev else ""
-    cur_prana_ha_id = str(editing_dev.get("prana_ha_device_id") or "") if editing_dev else ""
-    cur_sensor_ha_id = str(editing_dev.get("sensor_ha_device_id") or "") if editing_dev else ""
-    cur_mapping = dict(editing_dev.get("entity_mapping") or {}) if editing_dev else {}
+    err_banner = f'<div class="banner-warn">{html.escape(ha_error)}</div>' if ha_error else ""
 
-    area_opts = ['<option value="">Все комнаты (Area)</option>']
-    area_opts.append(
-        f'<option value="__no_area__"{" selected" if area_filter == "__no_area__" else ""}>Без комнаты (No area)</option>'
-    )
-    for a in areas:
-        aid = str(a.get("area_id") or "")
-        aname = str(a.get("name") or aid)
-        sel = " selected" if area_filter == aid else ""
-        area_opts.append(f'<option value="{html.escape(aid, quote=True)}"{sel}>{html.escape(aname)}</option>')
+    if view_mode == "all":
+        if ordered:
+            pair_rows = []
+            for d in ordered:
+                did = str(d["id"])
+                dname = str(d.get("name") or did)
+                p_name = str(d.get("prana_ha_device_name") or d.get("prana_ha_device_id") or "—")
+                s_name = str(d.get("sensor_ha_device_name") or d.get("sensor_ha_device_id") or "Не привязан")
+                pair_rows.append(
+                    '<div class="pair-item">'
+                    '<div class="pair-info">'
+                    f'<div class="pair-title">{html.escape(dname)}</div>'
+                    f'<div class="pair-meta">Prana: <code>{html.escape(p_name)}</code> · CO₂: <code>{html.escape(s_name)}</code></div>'
+                    '</div>'
+                    '<div class="pair-acts">'
+                    f'<a class="btn-link" href="/settings?tab=settings&device_id={urllib.parse.quote(did)}">Настроить</a>'
+                    f'<form method="post" action="/settings?tab=settings" style="margin:0;" onsubmit="return confirm(\'Удалить пару и её историю?\');">'
+                    '<input type="hidden" name="action" value="delete_pair">'
+                    f'<input type="hidden" name="device_id" value="{html.escape(did, quote=True)}">'
+                    '<button type="submit" class="btn-danger btn-sm">Удалить</button>'
+                    '</form>'
+                    '</div>'
+                    '</div>'
+                )
+            body_html = (
+                f'<div class="pair-list">{"".join(pair_rows)}</div>'
+                '<div class="actions-row">'
+                '<a class="btn-primary-link" href="/settings?tab=settings&device_id=__new__">+ Новая пара</a>'
+                '</div>'
+            )
+        else:
+            body_html = (
+                '<p class="hint">Настроенных пар пока нет. Добавьте первую пару устройств Home Assistant.</p>'
+                '<div class="actions-row">'
+                '<a class="btn-primary-link" href="/settings?tab=settings&device_id=__new__">+ Новая пара</a>'
+                '</div>'
+            )
 
-    # Ensure currently selected HA devices stay visible even if area filter hides them
-    prana_choices = list(filtered_prana)
-    if cur_prana_ha_id and not any(d.get("ha_device_id") == cur_prana_ha_id for d in prana_choices):
-        match = next((d for d in prana_devs if d.get("ha_device_id") == cur_prana_ha_id), None)
-        if match:
-            prana_choices.insert(0, match)
+        pair_card = f"""
+        <div class="card">
+          <h2>Пары: Рекуператор Prana + Датчик CO2</h2>
+          {err_banner}
+          <form method="get" action="/settings" style="margin-bottom:12px;">
+            <input type="hidden" name="tab" value="settings">
+            <div class="field-row">
+              <label>Пара для настройки</label>
+              <select name="device_id" onchange="this.form.submit()">{"".join(room_opts)}</select>
+            </div>
+          </form>
+          {body_html}
+        </div>
+        """
+    else:
+        cur_room_id = str(editing_dev["id"]) if editing_dev else ""
+        cur_prana_ha_id = str(editing_dev.get("prana_ha_device_id") or "") if editing_dev else ""
+        cur_sensor_ha_id = str(editing_dev.get("sensor_ha_device_id") or "") if editing_dev else ""
+        cur_mapping = dict(editing_dev.get("entity_mapping") or {}) if editing_dev else {}
 
-    co2_choices = list(filtered_co2)
-    if cur_sensor_ha_id and not any(d.get("ha_device_id") == cur_sensor_ha_id for d in co2_choices):
-        match = next((d for d in co2_devs if d.get("ha_device_id") == cur_sensor_ha_id), None)
-        if match:
-            co2_choices.insert(0, match)
+        linked_prana_ids = {
+            str(d.get("prana_ha_device_id") or "")
+            for d in devices
+            if d.get("prana_ha_device_id") and str(d.get("id") or "") != cur_room_id
+        }
+        linked_sensor_ids = {
+            str(d.get("sensor_ha_device_id") or "")
+            for d in devices
+            if d.get("sensor_ha_device_id") and str(d.get("id") or "") != cur_room_id
+        }
 
-    prana_opts = ['<option value="">— Выберите рекуператор HA —</option>']
-    for d in prana_choices:
-        hid = str(d.get("ha_device_id") or "")
-        lbl = str(d.get("name") or hid)
-        if d.get("area_name"):
-            lbl = f"{lbl} ({d['area_name']})"
-        sel = " selected" if hid == cur_prana_ha_id else ""
-        prana_opts.append(f'<option value="{html.escape(hid, quote=True)}"{sel}>{html.escape(lbl)}</option>')
+        avail_prana = [d for d in prana_devs if str(d.get("ha_device_id") or "") not in linked_prana_ids]
+        avail_co2 = [d for d in co2_devs if str(d.get("ha_device_id") or "") not in linked_sensor_ids]
 
-    co2_opts = ['<option value="">— Без датчика CO2 —</option>']
-    for d in co2_choices:
-        hid = str(d.get("ha_device_id") or "")
-        lbl = str(d.get("name") or hid)
-        if d.get("co2_ppm") is not None:
-            lbl = f"{lbl} — {d['co2_ppm']:.0f} ppm"
-        if d.get("area_name"):
-            lbl = f"{lbl} ({d['area_name']})"
-        sel = " selected" if hid == cur_sensor_ha_id else ""
-        co2_opts.append(f'<option value="{html.escape(hid, quote=True)}"{sel}>{html.escape(lbl)}</option>')
+        if area_filter == "__no_area__":
+            filtered_prana = [d for d in avail_prana if not d.get("area_id")]
+            filtered_co2 = [d for d in avail_co2 if not d.get("area_id")]
+        elif area_filter:
+            filtered_prana = [d for d in avail_prana if d.get("area_id") == area_filter]
+            filtered_co2 = [d for d in avail_co2 if d.get("area_id") == area_filter]
+        else:
+            filtered_prana = avail_prana
+            filtered_co2 = avail_co2
 
-    sel_prana_obj = next((d for d in prana_devs if d.get("ha_device_id") == cur_prana_ha_id), None)
-    sel_co2_obj = next((d for d in co2_devs if d.get("ha_device_id") == cur_sensor_ha_id), None)
-    needs_mapping = bool(
-        (sel_prana_obj and sel_prana_obj.get("needs_mapping"))
-        or (sel_co2_obj and sel_co2_obj.get("needs_mapping"))
-    )
-    auto_roles = gateway.resolve_pair_entities(cur_prana_ha_id, cur_sensor_ha_id, catalog=catalog)
-    prana_all_ents = list((sel_prana_obj or {}).get("all_entities") or [])
-    sensor_all_ents = list((sel_co2_obj or {}).get("all_entities") or [])
+        area_opts = ['<option value="">Все комнаты (Area)</option>']
+        area_opts.append(
+            f'<option value="__no_area__"{" selected" if area_filter == "__no_area__" else ""}>Без комнаты (No area)</option>'
+        )
+        for a in areas:
+            aid = str(a.get("area_id") or "")
+            aname = str(a.get("name") or aid)
+            sel = " selected" if area_filter == aid else ""
+            area_opts.append(f'<option value="{html.escape(aid, quote=True)}"{sel}>{html.escape(aname)}</option>')
 
-    role_rows_html = []
-    for role_key, role_label, side, domains in _PAIR_ROLES:
-        pool = prana_all_ents if side == "prana" else sensor_all_ents
-        filtered_pool = [e for e in pool if not domains or e.get("domain") in domains]
-        auto_eid = auto_roles.get(role_key, "")
-        explicit_eid = cur_mapping.get(role_key, "")
-        opts = [f'<option value="">Авто ({html.escape(auto_eid) if auto_eid else "не найден"})</option>']
-        seen_eids = set()
-        for ent in filtered_pool:
-            eid = str(ent.get("entity_id") or "")
-            seen_eids.add(eid)
-            sel = " selected" if explicit_eid == eid else ""
-            opts.append(f'<option value="{html.escape(eid, quote=True)}"{sel}>{html.escape(eid)} — {html.escape(str(ent.get("name") or ""))}</option>')
-        if explicit_eid and explicit_eid not in seen_eids:
-            opts.append(f'<option value="{html.escape(explicit_eid, quote=True)}" selected>{html.escape(explicit_eid)}</option>')
-        role_rows_html.append(
-            f'<div class="field-row"><label>{html.escape(role_label)}</label>'
-            f'<select name="map_{html.escape(role_key, quote=True)}">{"".join(opts)}</select></div>'
+        prana_choices = list(filtered_prana)
+        if cur_prana_ha_id and not any(d.get("ha_device_id") == cur_prana_ha_id for d in prana_choices):
+            match = next((d for d in prana_devs if d.get("ha_device_id") == cur_prana_ha_id), None)
+            if match:
+                prana_choices.insert(0, match)
+
+        co2_choices = list(filtered_co2)
+        if cur_sensor_ha_id and not any(d.get("ha_device_id") == cur_sensor_ha_id for d in co2_choices):
+            match = next((d for d in co2_devs if d.get("ha_device_id") == cur_sensor_ha_id), None)
+            if match:
+                co2_choices.insert(0, match)
+
+        prana_opts = ['<option value="">— Выберите рекуператор HA —</option>']
+        for d in prana_choices:
+            hid = str(d.get("ha_device_id") or "")
+            lbl = str(d.get("name") or hid)
+            if d.get("area_name"):
+                lbl = f"{lbl} ({d['area_name']})"
+            sel = " selected" if hid == cur_prana_ha_id else ""
+            prana_opts.append(f'<option value="{html.escape(hid, quote=True)}"{sel}>{html.escape(lbl)}</option>')
+
+        co2_opts = ['<option value="">— Без датчика CO2 —</option>']
+        for d in co2_choices:
+            hid = str(d.get("ha_device_id") or "")
+            lbl = str(d.get("name") or hid)
+            if d.get("co2_ppm") is not None:
+                lbl = f"{lbl} — {d['co2_ppm']:.0f} ppm"
+            if d.get("area_name"):
+                lbl = f"{lbl} ({d['area_name']})"
+            sel = " selected" if hid == cur_sensor_ha_id else ""
+            co2_opts.append(f'<option value="{html.escape(hid, quote=True)}"{sel}>{html.escape(lbl)}</option>')
+
+        sel_prana_obj = next((d for d in prana_devs if d.get("ha_device_id") == cur_prana_ha_id), None)
+        sel_co2_obj = next((d for d in co2_devs if d.get("ha_device_id") == cur_sensor_ha_id), None)
+        needs_mapping = bool(
+            (sel_prana_obj and sel_prana_obj.get("needs_mapping"))
+            or (sel_co2_obj and sel_co2_obj.get("needs_mapping"))
+        )
+        auto_roles = gateway.resolve_pair_entities(cur_prana_ha_id, cur_sensor_ha_id, catalog=catalog)
+        prana_all_ents = list((sel_prana_obj or {}).get("all_entities") or [])
+        sensor_all_ents = list((sel_co2_obj or {}).get("all_entities") or [])
+
+        role_rows_html = []
+        for role_key, role_label, side, domains in _PAIR_ROLES:
+            pool = prana_all_ents if side == "prana" else sensor_all_ents
+            filtered_pool = [e for e in pool if not domains or e.get("domain") in domains]
+            auto_eid = auto_roles.get(role_key, "")
+            explicit_eid = cur_mapping.get(role_key, "")
+            opts = [f'<option value="">Авто ({html.escape(auto_eid) if auto_eid else "не найден"})</option>']
+            seen_eids = set()
+            for ent in filtered_pool:
+                eid = str(ent.get("entity_id") or "")
+                seen_eids.add(eid)
+                sel = " selected" if explicit_eid == eid else ""
+                opts.append(f'<option value="{html.escape(eid, quote=True)}"{sel}>{html.escape(eid)} — {html.escape(str(ent.get("name") or ""))}</option>')
+            if explicit_eid and explicit_eid not in seen_eids:
+                opts.append(f'<option value="{html.escape(explicit_eid, quote=True)}" selected>{html.escape(explicit_eid)}</option>')
+            role_rows_html.append(
+                f'<div class="field-row"><label>{html.escape(role_label)}</label>'
+                f'<select name="map_{html.escape(role_key, quote=True)}">{"".join(opts)}</select></div>'
+            )
+
+        mapping_open = " open" if needs_mapping else ""
+        mapping_hint = (
+            '<p class="hint warn-txt">У выбранного устройства обнаружены нестандартные или множественные сущности — проверьте сопоставление ролей.</p>'
+            if needs_mapping
+            else '<p class="hint">По умолчанию роли определяются автоматически. Раскройте при смене драйвера или нестандартных сущностях.</p>'
         )
 
-    mapping_open = " open" if needs_mapping else ""
-    mapping_hint = (
-        '<p class="hint warn-txt">У выбранного устройства обнаружены нестандартные или множественные сущности — проверьте сопоставление ролей.</p>'
-        if needs_mapping
-        else '<p class="hint">По умолчанию роли определяются автоматически. Раскройте при смене драйвера или нестандартных сущностях.</p>'
-    )
+        no_free_banner = ""
+        if view_mode == "new" and not prana_choices:
+            no_free_banner = '<div class="banner-warn">Свободных (несвязанных) рекуператоров Prana не найдено. Сбросьте фильтр Area или выберите существующую пару.</div>'
 
-    err_banner = (
-        f'<div class="banner-warn">{html.escape(ha_error)}</div>' if ha_error else ""
-    )
+        delete_btn = ""
+        if editing_dev:
+            delete_btn = (
+                f'<form method="post" action="/settings?tab=settings" style="margin:0;" '
+                f'onsubmit="return confirm(\'Удалить пару и её историю?\');">'
+                f'<input type="hidden" name="action" value="delete_pair">'
+                f'<input type="hidden" name="device_id" value="{html.escape(cur_room_id, quote=True)}">'
+                f'<button type="submit" class="btn-danger">Удалить</button></form>'
+            )
 
-    delete_btn = ""
-    if editing_dev:
-        delete_btn = (
-            f'<form method="post" action="/settings?tab=settings" style="margin:0;" '
-            f'onsubmit="return confirm(\'Удалить комнату и её историю?\');">'
-            f'<input type="hidden" name="action" value="delete_pair">'
-            f'<input type="hidden" name="device_id" value="{html.escape(cur_room_id, quote=True)}">'
-            f'<button type="submit" class="btn-danger">Удалить</button></form>'
-        )
-
-    pair_card = f"""
-    <div class="card">
-      <h2>Пара: Рекуператор Prana + Датчик CO2</h2>
-      {err_banner}
-      <form method="get" action="/settings" style="margin-bottom:12px;">
-        <input type="hidden" name="tab" value="settings">
-        <div class="grid2">
-          <div class="field-row">
-            <label>Комната для настройки</label>
-            <select name="device_id" onchange="this.form.submit()">{"".join(room_opts)}</select>
-          </div>
-          <div class="field-row">
-            <label>Фильтр по Area (HA)</label>
-            <select name="area_id" onchange="this.form.submit()">{"".join(area_opts)}</select>
+        save_disabled = " disabled" if (view_mode == "new" and not prana_choices) else ""
+        pair_card = f"""
+        <div class="card">
+          <h2>{"Новая пара: Prana + Датчик CO2" if view_mode == "new" else "Редактирование пары: Prana + Датчик CO2"}</h2>
+          {err_banner}
+          {no_free_banner}
+          <form method="get" action="/settings" style="margin-bottom:12px;">
+            <input type="hidden" name="tab" value="settings">
+            <div class="grid2">
+              <div class="field-row">
+                <label>Пара для настройки</label>
+                <select name="device_id" onchange="this.form.submit()">{"".join(room_opts)}</select>
+              </div>
+              <div class="field-row">
+                <label>Фильтр по Area (HA)</label>
+                <select name="area_id" onchange="this.form.submit()">{"".join(area_opts)}</select>
+              </div>
+            </div>
+          </form>
+          <form id="pair_save_form" method="post" action="/settings?tab=settings">
+            <input type="hidden" name="action" value="save_pair">
+            <input type="hidden" name="device_id" value="{html.escape(cur_room_id, quote=True)}">
+            <div class="grid2">
+              <div class="field-row">
+                <label>Устройство Prana (HA device name)</label>
+                <select name="prana_ha_device_id" required>{"".join(prana_opts)}</select>
+              </div>
+              <div class="field-row">
+                <label>Устройство CO2 / климата (HA device name)</label>
+                <select name="sensor_ha_device_id">{"".join(co2_opts)}</select>
+              </div>
+            </div>
+            <details class="mapping-box"{mapping_open}>
+              <summary>Сопоставление сущностей (маппинг ролей)</summary>
+              {mapping_hint}
+              <div class="mapping-grid">{"".join(role_rows_html)}</div>
+            </details>
+          </form>
+          <div class="actions-row">
+            <button type="submit" form="pair_save_form" class="btn-primary"{save_disabled}>Сохранить пару</button>
+            {delete_btn}
+            <a class="btn-link" href="/settings?tab=settings&device_id=__all__">К списку пар</a>
           </div>
         </div>
-      </form>
-      <form id="pair_save_form" method="post" action="/settings?tab=settings">
-        <input type="hidden" name="action" value="save_pair">
-        <input type="hidden" name="device_id" value="{html.escape(cur_room_id, quote=True)}">
-        <div class="grid2">
-          <div class="field-row">
-            <label>Название комнаты (в интерфейсе)</label>
-            <input type="text" name="device_name" value="{html.escape(cur_room_name, quote=True)}" placeholder="Например: Кабинет">
-          </div>
-          <div class="field-row">
-            <label>Устройство Prana (HA device name)</label>
-            <select name="prana_ha_device_id" required>{"".join(prana_opts)}</select>
-          </div>
-          <div class="field-row">
-            <label>Устройство CO2 / климата (HA device name)</label>
-            <select name="sensor_ha_device_id">{"".join(co2_opts)}</select>
-          </div>
-        </div>
-        <details class="mapping-box"{mapping_open}>
-          <summary>Сопоставление сущностей (маппинг ролей)</summary>
-          {mapping_hint}
-          <div class="mapping-grid">{"".join(role_rows_html)}</div>
-        </details>
-      </form>
-      <div class="actions-row">
-        <button type="submit" form="pair_save_form" class="btn-primary">Сохранить пару</button>
-        {delete_btn}
-      </div>
-    </div>
-    """
+        """
 
     tz_card = f"""
     <div class="card" style="margin-top:12px;">
       <h2>Часовой пояс</h2>
       <form method="post" action="/settings?tab=settings" class="inline-form">
         <input type="hidden" name="action" value="save_timezone">
-        <input type="hidden" name="device_id" value="{html.escape(selected_id, quote=True)}">
+        <input type="hidden" name="device_id" value="{html.escape(req_clean or '__all__', quote=True)}">
         <select name="tz_name" aria-label="Часовой пояс">{_render_timezone_select(tz_name)}</select>
         <button type="submit" class="btn-primary">Сохранить пояс</button>
       </form>
@@ -303,6 +381,15 @@ def _wrap_local_page(
       .btn-danger{padding:8px 14px;border-radius:8px;border:0;background:#cf222e;color:#fff;font-weight:600;cursor:pointer;font-size:13.5px;width:auto;margin-top:0;}
       .inline-form{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
       .actions-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px;}
+      .pair-list{display:flex;flex-direction:column;gap:8px;}
+      .pair-item{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid #d0d7de;border-radius:8px;background:#f6f8fa;}
+      .pair-info{min-width:0;flex:1;}
+      .pair-title{font-size:14px;font-weight:700;color:#1f2328;}
+      .pair-meta{font-size:12px;color:#57606a;margin-top:2px;word-break:break-word;}
+      .pair-acts{display:flex;gap:6px;align-items:center;flex-shrink:0;}
+      .btn-link{display:inline-block;padding:7px 11px;border-radius:8px;border:1px solid #d0d7de;background:#ffffff;color:#1f2328;text-decoration:none;font-size:12.5px;font-weight:600;}
+      .btn-primary-link{display:inline-block;padding:8px 14px;border-radius:8px;border:0;background:#1f6feb;color:#fff;text-decoration:none;font-size:13.5px;font-weight:600;}
+      .btn-sm{padding:7px 11px;font-size:12.5px;}
       .inline-form select{width:auto;flex:1;min-width:180px;}
       .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;align-items:end;}
       .field-row{display:flex;flex-direction:column;gap:4px;min-width:0;}
@@ -437,7 +524,8 @@ def handle_settings_post(
         co2_obj = next((d for d in catalog.get("co2_devices", []) if d.get("ha_device_id") == sensor_ha_id), None)
         prana_ha_name = str((prana_obj or {}).get("name") or prana_ha_id)
         sensor_ha_name = str((co2_obj or {}).get("name") or sensor_ha_id)
-        eff_name = room_name or prana_ha_name or "Prana Room"
+        prana_area_name = str((prana_obj or {}).get("area_name") or "").strip()
+        eff_name = room_name or prana_area_name or prana_ha_name or "Prana Room"
 
         if not dev_id:
             slug = re.sub(r"[^a-z0-9_-]+", "_", eff_name.lower()).strip("_")
@@ -619,4 +707,4 @@ def handle_settings_post(
         return _redirect(f"/settings?tab=profiles&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Профиль удалён')}")
 
     return _redirect(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261218T1310Z-7a8b9c0d | src/web_ui.py | align settings room/area filter grid and pair action buttons
+# BUILD_END: bld-20261218T1320Z-8b9c0d1e | src/web_ui.py | default all-pairs list on settings tab, unlinked filter on new pair, drop manual room name input
