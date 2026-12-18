@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1450Z-cf32e4a5 | src/web_ui.py
+# FILE_BUILD: bld-20261218T1530Z-da43f5b6 | src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -361,9 +361,10 @@ def _render_ha_pair_settings_tab(
 
     logs_card = """
     <div class="card" style="margin-top:12px;">
-      <h2>Журнал событий</h2>
+      <h2>Отчёт и телеметрия (.md)</h2>
       <div class="actions-row" style="margin-top:0;">
-        <a class="btn-link" href="/api/v1/logs?download=1" download="prana.jsonl">Download</a>
+        <a class="btn-primary-link" href="/api/v1/report" target="_blank" rel="noopener">Открыть отчёт (.md)</a>
+        <a class="btn-link" href="/api/v1/report?download=1">Скачать .md</a>
       </div>
     </div>
     """
@@ -729,4 +730,4 @@ def handle_settings_post(
         return _redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Профиль удалён')}")
 
     return _redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261218T1450Z-cf32e4a5 | src/web_ui.py | replace verbose logs viewer with quiet Download button in settings tab
+# BUILD_END: bld-20261218T1530Z-da43f5b6 | src/web_ui.py | replace jsonl download with markdown report open/download buttons

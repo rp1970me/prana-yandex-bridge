@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1450Z-cf32e4a5 | tests/test_smoke.py
+# FILE_BUILD: bld-20261218T1530Z-da43f5b6 | tests/test_smoke.py
 import base64
 import json
 import os
@@ -518,6 +518,26 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                     self.assertEqual(dl_logs["statusCode"], 200)
                     self.assertIn("prana.jsonl", dl_logs["headers"]["Content-Disposition"])
 
+                    unauth_rep = runner.dispatch_http_request(store, gw, "GET", "/api/v1/report")
+                    self.assertEqual(unauth_rep["statusCode"], 401)
+                    rep_inline = runner.dispatch_http_request(store, gw, "GET", "/api/v1/report", headers=auth_hdrs)
+                    self.assertEqual(rep_inline["statusCode"], 200)
+                    self.assertEqual(rep_inline["headers"]["Content-Type"], "text/plain; charset=utf-8")
+                    self.assertIn("inline; filename=\"prana-yandex-bridge_local_", rep_inline["headers"]["Content-Disposition"])
+                    self.assertIn("_telemetry.md\"", rep_inline["headers"]["Content-Disposition"])
+                    body_md = rep_inline["body"]
+                    self.assertIn("## 1. Сводка метрик", body_md)
+                    self.assertIn("## 2. Настройки и параметры пар", body_md)
+                    self.assertIn("## 3. Журнал событий", body_md)
+                    self.assertIn("## 4. Телеметрия", body_md)
+                    self.assertLess(body_md.index("## 1. Сводка метрик"), body_md.index("## 4. Телеметрия"))
+                    self.assertNotIn("уставк", body_md.lower())
+
+                    rep_dl = runner.dispatch_http_request(store, gw, "GET", "/api/v1/report", query_params={"download": "1"}, headers=auth_hdrs)
+                    self.assertEqual(rep_dl["statusCode"], 200)
+                    self.assertEqual(rep_dl["headers"]["Content-Type"], "text/markdown; charset=utf-8")
+                    self.assertIn("attachment; filename=\"prana-yandex-bridge_local_", rep_dl["headers"]["Content-Disposition"])
+
                 ico_res = runner.dispatch_http_request(store, gw, "GET", "/favicon.ico")
                 self.assertEqual(ico_res["statusCode"], 200)
                 self.assertTrue(base64.b64decode(ico_res["body"]).startswith(b"\x00\x00\x01\x00"))
@@ -601,11 +621,12 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                     store, gw, "GET", "/settings", query_params={"tab": "settings"}, headers=auth_ing_hdrs
                 )
                 self.assertEqual(set_ing["statusCode"], 200)
-                self.assertIn('href="/api/hassio_ingress/tok123/api/v1/logs?download=1"', set_ing["body"])
+                self.assertIn('href="/api/hassio_ingress/tok123/api/v1/report"', set_ing["body"])
+                self.assertIn('href="/api/hassio_ingress/tok123/api/v1/report?download=1"', set_ing["body"])
             finally:
                 store.close()
 
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261218T1450Z-cf32e4a5 | tests/test_smoke.py | test telemetry recording when device is on out-of-window or manual
+# BUILD_END: bld-20261218T1530Z-da43f5b6 | tests/test_smoke.py | test markdown telemetry report endpoint and ingress links

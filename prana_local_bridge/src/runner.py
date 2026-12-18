@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1415Z-be21d3f4 | src/runner.py
+# FILE_BUILD: bld-20261218T1530Z-da43f5b6 | src/runner.py
 import base64
 import json
 import argparse
@@ -14,6 +14,7 @@ from config import CRON_INTERVAL_SEC, LOCAL_DB_PATH, LOCAL_HTTP_HOST, LOCAL_HTTP
 from ha_client import DeviceGateway
 from local_auth import is_request_authenticated
 from local_storage import StateStore, append_log, device_row_to_ui_dict, read_raw_log_text, read_recent_logs
+from report import build_markdown_report, build_report_filename
 from utils import extract_ingress_path
 from web_ui import handle_settings_get, handle_settings_post
 
@@ -162,6 +163,35 @@ def dispatch_http_request(
                 cron_status["last_cron_at"] = res.get("ts")
                 cron_status["last_cron_ok"] = bool(res.get("ok"))
             return _json_response(res, status_code=200 if res.get("ok") else 500)
+        if clean_path == "/api/v1/report" and m == "GET":
+            dl = str(q.get("download") or "").strip().lower()
+            try:
+                hours_n = int(q.get("hours") or 24)
+            except (TypeError, ValueError):
+                hours_n = 24
+            try:
+                tail_n = int(q.get("tail") or 200)
+            except (TypeError, ValueError):
+                tail_n = 200
+            fname = build_report_filename(store)
+            md_body = build_markdown_report(store, hours=hours_n, log_tail=tail_n)
+            if dl in ("1", "true", "yes"):
+                return {
+                    "statusCode": 200,
+                    "headers": {
+                        "Content-Type": "text/markdown; charset=utf-8",
+                        "Content-Disposition": f'attachment; filename="{fname}"',
+                    },
+                    "body": md_body,
+                }
+            return {
+                "statusCode": 200,
+                "headers": {
+                    "Content-Type": "text/plain; charset=utf-8",
+                    "Content-Disposition": f'inline; filename="{fname}"',
+                },
+                "body": md_body,
+            }
         if clean_path == "/api/v1/logs" and m == "GET":
             dl = str(q.get("download") or "").strip().lower()
             if dl in ("1", "true", "yes"):
@@ -290,4 +320,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261218T1415Z-be21d3f4 | src/runner.py | add GET /api/v1/logs endpoint for viewing and downloading prana.jsonl
+# BUILD_END: bld-20261218T1530Z-da43f5b6 | src/runner.py | add GET /api/v1/report endpoint for markdown telemetry report
