@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1415Z-be21d3f4 | src/automation.py
+# FILE_BUILD: bld-20261218T1450Z-cf32e4a5 | src/automation.py
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -502,7 +502,7 @@ def _process_cron_device(
                 dev_id,
                 {**lh_state, "hold_until": None, "window_reset_at": None, "last_target_speed": "__OUT_OF_WINDOW__"},
             )
-        if ch == 0 and _should_passive_poll_out_of_window(dev_row, now_utc):
+        if ch == 0 and (cur_on or _should_passive_poll_out_of_window(dev_row, now_utc)):
             co2_val = ha_tel.get("co2_ppm")
             fact_lvl = (
                 compute_co2_level(co2_val, prev_level=prev_sensor_level, yellow_ppm=rule["yellow_ppm"], red_ppm=rule["red_ppm"], hysteresis_ppm=rule["hysteresis_ppm"])
@@ -533,7 +533,7 @@ def _process_cron_device(
                     "is_on": cur_on,
                     "mini_heater": cur_heater,
                     "defrost": bool(dev_row.get("defrost", False)),
-                    "status": "out_of_window_passive",
+                    "status": "out_of_window_on" if cur_on else "out_of_window_passive",
                 },
                 ttl_days=TELEMETRY_TTL_DAYS,
             )
@@ -591,6 +591,24 @@ def _process_cron_device(
                     ttl_days=TELEMETRY_TTL_DAYS,
                 )
                 return 1, 1, 0, 0
+        if cur_on:
+            store.append_telemetry_point(
+                dev_id,
+                {
+                    "device_name": dev_name,
+                    "co2_ppm": co2_val,
+                    "temperature_c": ha_tel.get("temperature"),
+                    "humidity_pct": ha_tel.get("humidity"),
+                    "target_speed": "",
+                    "applied_speed": cur_speed,
+                    "is_on": True,
+                    "mini_heater": cur_heater,
+                    "defrost": bool(dev_row.get("defrost", False)),
+                    "status": "manual",
+                },
+                ttl_days=TELEMETRY_TTL_DAYS,
+            )
+            return 1, 0, 0, 0
         return 1, 0, 0, 1
 
     pred_res = _evaluate_predictive_control(
@@ -734,4 +752,4 @@ def run_cron_cycle(
         "passive": passive,
         "ts": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
-# BUILD_END: bld-20261218T1415Z-be21d3f4 | src/automation.py | pass nullable bound telemetry to ha_client
+# BUILD_END: bld-20261218T1450Z-cf32e4a5 | src/automation.py | always record telemetry when device is on regardless of window or auto_co2

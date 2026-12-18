@@ -1,6 +1,5 @@
-# FILE_BUILD: bld-20261218T1415Z-be21d3f4 | src/web_ui.py
+# FILE_BUILD: bld-20261218T1450Z-cf32e4a5 | src/web_ui.py
 import html
-import json
 import re
 import urllib.parse
 from datetime import datetime, timezone
@@ -17,7 +16,6 @@ from local_auth import (
     verify_pin,
 )
 from local_storage import (
-    read_recent_logs,
     StateStore,
     compute_next_window_boundary_utc,
     device_row_to_ui_dict,
@@ -361,27 +359,12 @@ def _render_ha_pair_settings_tab(
     </div>
     """
 
-    recent_logs = list(reversed(read_recent_logs(tail=50)))
-    if recent_logs:
-        log_lines: list[str] = []
-        for entry in recent_logs:
-            ts = html.escape(str(entry.get("ts") or ""))
-            lvl = html.escape(str(entry.get("level") or "info").upper())
-            ev = html.escape(str(entry.get("event") or ""))
-            det = html.escape(json.dumps(entry.get("details") or {}, ensure_ascii=False))
-            log_lines.append(f"[{ts}] {lvl} {ev} {det}")
-        logs_body = f'<pre class="log-box">{"\n".join(log_lines)}</pre>'
-    else:
-        logs_body = '<p class="hint">Записей в журнале пока нет.</p>'
-
-    logs_card = f"""
+    logs_card = """
     <div class="card" style="margin-top:12px;">
-      <h2>Журнал событий (логи)</h2>
-      <div class="actions-row" style="margin-top:0;margin-bottom:8px;">
-        <a class="btn-primary-link" href="/api/v1/logs?download=1" download="prana.jsonl">Скачать prana.jsonl</a>
-        <a class="btn-link" href="/settings?tab=settings&device_id={html.escape(req_clean or '__all__', quote=True)}">Обновить логи</a>
+      <h2>Журнал событий</h2>
+      <div class="actions-row" style="margin-top:0;">
+        <a class="btn-link" href="/api/v1/logs?download=1" download="prana.jsonl">Download</a>
       </div>
-      {logs_body}
     </div>
     """
 
@@ -746,4 +729,4 @@ def handle_settings_post(
         return _redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Профиль удалён')}")
 
     return _redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261218T1415Z-be21d3f4 | src/web_ui.py | add logs viewer and prana.jsonl download card in settings tab
+# BUILD_END: bld-20261218T1450Z-cf32e4a5 | src/web_ui.py | replace verbose logs viewer with quiet Download button in settings tab

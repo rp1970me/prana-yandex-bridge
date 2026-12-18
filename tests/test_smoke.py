@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1415Z-be21d3f4 | tests/test_smoke.py
+# FILE_BUILD: bld-20261218T1450Z-cf32e4a5 | tests/test_smoke.py
 import base64
 import json
 import os
@@ -275,6 +275,55 @@ class SmokeLocalAutomationTest(unittest.TestCase):
                     self.assertEqual(res["changed"], 1)
                     updated = store.get_device_state("cabinet")
                     self.assertEqual(updated["speed"], "medium")
+            finally:
+                store.close()
+
+
+
+    def test_telemetry_always_recorded_when_on_outside_window_or_manual(self) -> None:
+        devs, ents, areas, states = _sample_ha_registries()
+        gw = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = local_storage.StateStore(Path(tmpdir) / "telem.db")
+            try:
+                store.upsert_device_state(
+                    "cabinet",
+                    {
+                        "device_name": "Кабинет",
+                        "prana_ha_device_id": "ha-dev-prana-cab",
+                        "sensor_ha_device_id": "ha-dev-air-bed",
+                        "auto_co2": False,
+                        "is_on": True,
+                        "speed": "medium",
+                    },
+                )
+                # Set narrow 1-minute window in the past so current time is always out-of-window
+                from datetime import datetime, timedelta, timezone
+                now_loc = datetime.now(timezone.utc)
+                past = now_loc - timedelta(hours=3)
+                rule = store.get_or_default_rule("cabinet", device_name="Кабинет", ensure_row=True)
+                rule["window_start"] = past.strftime("%H:%M")
+                rule["window_end"] = (past + timedelta(minutes=5)).strftime("%H:%M")
+                store.upsert_rule("cabinet", rule)
+
+                with patch.object(gw, "fetch_registries", return_value=(devs, ents, areas)), patch.object(
+                    gw, "get_states", return_value=states
+                ):
+                    res1 = automation.run_cron_cycle(store, gw)
+                    self.assertTrue(res1["ok"])
+                    pts1 = store.load_telemetry_range("cabinet", now_loc - timedelta(minutes=5), now_loc + timedelta(minutes=5))
+                    self.assertEqual(len(pts1), 1)
+                    self.assertEqual(pts1[0]["status"], "out_of_window_on")
+
+                    # Switch to in-window (empty window) with auto_co2=False -> must record manual point
+                    rule["window_start"] = ""
+                    rule["window_end"] = ""
+                    store.upsert_rule("cabinet", rule)
+                    res2 = automation.run_cron_cycle(store, gw)
+                    self.assertTrue(res2["ok"])
+                    pts2 = store.load_telemetry_range("cabinet", now_loc - timedelta(minutes=5), now_loc + timedelta(minutes=5))
+                    self.assertGreaterEqual(len(pts2), 1)
+                    self.assertTrue(any(p["status"] == "manual" for p in pts2))
             finally:
                 store.close()
 
@@ -559,4 +608,4 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261218T1415Z-be21d3f4 | tests/test_smoke.py | test auto bound=false, asymmetric PRESET_HA_PERCENTS and /api/v1/logs
+# BUILD_END: bld-20261218T1450Z-cf32e4a5 | tests/test_smoke.py | test telemetry recording when device is on out-of-window or manual
