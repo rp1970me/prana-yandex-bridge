@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1035Z-7a2e4c19 | .github/workflows/deploy.yml
+# FILE_BUILD: bld-20261218T1400Z-ad10c2e3 | .github/workflows/deploy.yml
 name: Local CI Gate (prana)
 
 on:
@@ -6,7 +6,7 @@ on:
     branches:
       - local
     paths:
-      - 'src/**'
+      - 'prana_local_bridge/src/**'
       - 'tests/**'
       - '.github/workflows/deploy.yml'
   workflow_dispatch:
@@ -25,7 +25,7 @@ jobs:
           python-version: '3.12'
 
       - name: Validate Python syntax
-        run: python3 -m py_compile src/*.py tests/*.py
+        run: python3 -m py_compile prana_local_bridge/src/*.py tests/*.py
 
       - name: Check undefined names and unused imports
         run: |
@@ -146,7 +146,7 @@ jobs:
 
           undef_cnt = 0
           unused_cnt = 0
-          for p in sorted(Path("src").glob("*.py")):
+          for p in sorted(Path("prana_local_bridge/src").glob("*.py")):
               tree = ast.parse(p.read_text(encoding="utf-8"), filename=str(p))
               _, undef, unused = check_scope(tree.body, BUILTIN_NAMES)
               for ln, nm in undef:
@@ -167,8 +167,8 @@ jobs:
 
       - name: Run offline smoke tests
         env:
-          PYTHONPATH: src
+          PYTHONPATH: prana_local_bridge/src
           DEBUG: 'false'
           TZ_NAME: 'Europe/Podgorica'
         run: python3 -m unittest discover -s tests -v
-# BUILD_END: bld-20261218T1035Z-7a2e4c19 | .github/workflows/deploy.yml | sanitize local branch CI gate without Yandex Cloud deployment
+# BUILD_END: bld-20261218T1400Z-ad10c2e3 | .github/workflows/deploy.yml | CI gate for custom add-on repository structure

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1330Z-9c0d1e2f | tests/test_smoke.py
+# FILE_BUILD: bld-20261218T1400Z-ad10c2e3 | tests/test_smoke.py
 import base64
 import json
 import os
@@ -11,7 +11,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-SRC_DIR = ROOT_DIR / "src"
+ADDON_DIR = ROOT_DIR / "prana_local_bridge"
+SRC_DIR = ADDON_DIR / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
@@ -60,12 +61,11 @@ def _sample_ha_registries() -> tuple[list[dict], list[dict], list[dict], list[di
 class SmokeBuildHygieneTest(unittest.TestCase):
     def test_file_build_tags_paired(self) -> None:
         checked = 0
-        for folder in ("src", "tests"):
-            p_dir = ROOT_DIR / folder
-            if not p_dir.exists():
-                continue
-            for fp in p_dir.iterdir():
-                if fp.suffix in (".py", ".yaml"):
+        targets = list((ADDON_DIR / "src").glob("*.py")) + list((ROOT_DIR / "tests").glob("*.py"))
+        targets.extend([ROOT_DIR / "repository.yaml", ADDON_DIR / "config.yaml"])
+        for fp in targets:
+            if True:
+                if fp.exists():
                     lines = fp.read_text(encoding="utf-8").splitlines()
                     if not lines:
                         continue
@@ -458,11 +458,15 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                 store.close()
 
     def test_ingress_prefix_and_ha_addon_files(self) -> None:
-        df = (ROOT_DIR / "Dockerfile").read_text(encoding="utf-8")
+        repo_yml = (ROOT_DIR / "repository.yaml").read_text(encoding="utf-8")
+        self.assertIn("name:", repo_yml)
+        cfg_yml = (ADDON_DIR / "config.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("image:", cfg_yml)
+        df = (ADDON_DIR / "Dockerfile").read_text(encoding="utf-8")
         self.assertIn("tzdata", df)
         self.assertIn("COPY src/ /app/src/", df)
         self.assertIn("run.sh", df)
-        rsh = (ROOT_DIR / "run.sh").read_text(encoding="utf-8")
+        rsh = (ADDON_DIR / "run.sh").read_text(encoding="utf-8")
         self.assertIn("/data/options.json", rsh)
         self.assertIn("/app/src/runner.py", rsh)
 
@@ -528,4 +532,4 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261218T1330Z-9c0d1e2f | tests/test_smoke.py | add HA Ingress X-Ingress-Path and add-on Dockerfile/run.sh tests
+# BUILD_END: bld-20261218T1400Z-ad10c2e3 | tests/test_smoke.py | smoke tests for HA custom add-on repository structure
