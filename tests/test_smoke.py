@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1530Z-da43f5b6 | tests/test_smoke.py
+# FILE_BUILD: bld-20261218T1930Z-e1f2a3b4 | tests/test_smoke.py
 import base64
 import json
 import os
@@ -324,6 +324,29 @@ class SmokeLocalAutomationTest(unittest.TestCase):
                     pts2 = store.load_telemetry_range("cabinet", now_loc - timedelta(minutes=5), now_loc + timedelta(minutes=5))
                     self.assertGreaterEqual(len(pts2), 1)
                     self.assertTrue(any(p["status"] == "manual" for p in pts2))
+
+                    # Out-of-window & off -> still records telemetry when sensor present
+                    off_states = [dict(s) for s in states]
+                    for s in off_states:
+                        if s["entity_id"] in ("fan.cabinet_cabinet_supply_fan", "fan.cabinet_cabinet_extract_fan"):
+                            s["state"] = "off"
+                    rule["window_start"] = past.strftime("%H:%M")
+                    rule["window_end"] = (past + timedelta(minutes=5)).strftime("%H:%M")
+                    store.upsert_rule("cabinet", rule)
+                    store.upsert_device_state("cabinet", {"is_on": False, "auto_co2": True, "vacation_mode": False})
+                    with patch.object(gw, "get_states", return_value=off_states):
+                        res3 = automation.run_cron_cycle(store, gw)
+                        self.assertTrue(res3["ok"])
+                    pts3 = store.load_telemetry_range("cabinet", now_loc - timedelta(minutes=5), now_loc + timedelta(minutes=5))
+                    self.assertTrue(any(p["status"] == "out_of_window_passive" for p in pts3))
+
+                    # Vacation mode -> still records telemetry when sensor present
+                    store.upsert_device_state("cabinet", {"vacation_mode": True})
+                    with patch.object(gw, "get_states", return_value=off_states):
+                        res4 = automation.run_cron_cycle(store, gw)
+                        self.assertTrue(res4["ok"])
+                    pts4 = store.load_telemetry_range("cabinet", now_loc - timedelta(minutes=5), now_loc + timedelta(minutes=5))
+                    self.assertTrue(any(p["status"] == "vacation" for p in pts4))
             finally:
                 store.close()
 
@@ -509,6 +532,43 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                     self.assertEqual(api_rooms["statusCode"], 200)
                     self.assertEqual(len(json.loads(api_rooms["body"])["rooms"]), 1)
 
+                    # Control tab renders cycle_start / cycle_stop when window is set
+                    ctrl_win = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "control", "device_id": "cabinet"}, headers=auth_hdrs)
+                    self.assertEqual(ctrl_win["statusCode"], 200)
+                    self.assertIn('name="mode_cmd"', ctrl_win["body"])
+                    self.assertTrue('value="cycle_start"' in ctrl_win["body"] or 'value="cycle_stop"' in ctrl_win["body"])
+
+                    # Profiles tab renders Advanced block and toggles predictive_enabled + zone speeds
+                    prof_res = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "profiles", "device_id": "cabinet"}, headers=auth_hdrs)
+                    self.assertEqual(prof_res["statusCode"], 200)
+                    self.assertIn("Advanced: предиктор и скорости по зонам", prof_res["body"])
+                    adv_on = runner.dispatch_http_request(
+                        store,
+                        gw,
+                        "POST",
+                        "/settings",
+                        headers=auth_hdrs,
+                        body_text="action=control_params&device_id=cabinet&has_advanced=1&predictive_enabled=1&speed_green=quiet&speed_yellow=low&speed_red=medium&window_minutes=45&look_ahead_minutes=30&min_r2=0.65&min_slope_ppm_h=60&min_hold_minutes=30&min_points=6",
+                    )
+                    self.assertEqual(adv_on["statusCode"], 303)
+                    cab_adv = store.get_rule("cabinet")
+                    self.assertTrue(cab_adv["predictive_enabled"])
+                    self.assertFalse(cab_adv["ignore_negative_slope"])
+                    self.assertEqual(cab_adv["speed_green"], "quiet")
+                    self.assertEqual(cab_adv["window_minutes"], 45)
+                    adv_off = runner.dispatch_http_request(
+                        store,
+                        gw,
+                        "POST",
+                        "/settings",
+                        headers=auth_hdrs,
+                        body_text="action=control_params&device_id=cabinet&has_advanced=1&ignore_negative_slope=1",
+                    )
+                    self.assertEqual(adv_off["statusCode"], 303)
+                    cab_adv2 = store.get_rule("cabinet")
+                    self.assertFalse(cab_adv2["predictive_enabled"])
+                    self.assertTrue(cab_adv2["ignore_negative_slope"])
+
                     unauth_logs = runner.dispatch_http_request(store, gw, "GET", "/api/v1/logs")
                     self.assertEqual(unauth_logs["statusCode"], 401)
                     api_logs = runner.dispatch_http_request(store, gw, "GET", "/api/v1/logs", query_params={"tail": "20"}, headers=auth_hdrs)
@@ -621,7 +681,7 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                     store, gw, "GET", "/settings", query_params={"tab": "settings"}, headers=auth_ing_hdrs
                 )
                 self.assertEqual(set_ing["statusCode"], 200)
-                self.assertIn('href="/api/hassio_ingress/tok123/api/v1/report"', set_ing["body"])
+                self.assertNotIn('target="_blank"', set_ing["body"])
                 self.assertIn('href="/api/hassio_ingress/tok123/api/v1/report?download=1"', set_ing["body"])
             finally:
                 store.close()
@@ -629,4 +689,4 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261218T1530Z-da43f5b6 | tests/test_smoke.py | test markdown telemetry report endpoint and ingress links
+# BUILD_END: bld-20261218T1930Z-e1f2a3b4 | tests/test_smoke.py | test Advanced settings, unconditional telemetry, cycle buttons and command logging

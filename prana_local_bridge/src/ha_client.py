@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1415Z-be21d3f4 | src/ha_client.py
+# FILE_BUILD: bld-20261218T1930Z-e1f2a3b4 | src/ha_client.py
 import base64
 import json
 import math
@@ -239,13 +239,15 @@ class DeviceGateway:
         service: str,
         data: dict[str, Any],
     ) -> tuple[bool, dict[str, Any]]:
+        t0 = time.monotonic()
         status, resp = self._rest_json(
             f"/api/services/{domain}/{service}",
             method="POST",
             body=data,
         )
+        elapsed_ms = round((time.monotonic() - t0) * 1000.0, 1)
         ok = status in (200, 201)
-        return ok, {"status": status, "resp": resp}
+        return ok, {"status": status, "elapsed_ms": elapsed_ms, "resp": resp}
 
     def _ws_url_parts(self) -> tuple[bool, str, int, str]:
         parsed = urllib.parse.urlparse(self.ha_url)
@@ -661,4 +663,4 @@ class DeviceGateway:
             actions.append({"service": f"switch.{srv}", "entity_id": heater_eid, "ok": ok, **res})
 
         return all_ok, {"ok": all_ok, "actions": actions}
-# BUILD_END: bld-20261218T1415Z-be21d3f4 | src/ha_client.py | auto bound=false and asymmetric PRESET_HA_PERCENTS
+# BUILD_END: bld-20261218T1930Z-e1f2a3b4 | src/ha_client.py | measure elapsed_ms in call_service

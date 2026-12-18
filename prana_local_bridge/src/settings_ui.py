@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1330Z-9c0d1e2f | src/settings_ui.py
+# FILE_BUILD: bld-20261218T1930Z-e1f2a3b4 | src/settings_ui.py
 import html
 import json
 import math
@@ -578,6 +578,29 @@ def _render_profiles_tab(
     yellow_ppm = int(round(float(rule.get("yellow_ppm") if rule.get("yellow_ppm") is not None else CO2_YELLOW_PPM)))
     red_ppm = int(round(float(rule.get("red_ppm") if rule.get("red_ppm") is not None else CO2_RED_PPM)))
     hyst_ppm = int(round(float(rule.get("hysteresis_ppm") if rule.get("hysteresis_ppm") is not None else CO2_HYSTERESIS_PPM)))
+    pred_on = bool(rule.get("predictive_enabled") if rule.get("predictive_enabled") is not None else CO2_PREDICTIVE_ENABLED)
+    ign_neg = bool(rule.get("ignore_negative_slope") if rule.get("ignore_negative_slope") is not None else CO2_IGNORE_NEGATIVE_SLOPE)
+    win_min = int(rule.get("window_minutes") or CO2_WINDOW_MINUTES)
+    la_min = int(rule.get("look_ahead_minutes") or CO2_LOOK_AHEAD_MINUTES)
+    min_r2_val = float(rule.get("min_r2") if rule.get("min_r2") is not None else CO2_MIN_R2)
+    min_slope_val = float(rule.get("min_slope_ppm_h") if rule.get("min_slope_ppm_h") is not None else CO2_MIN_SLOPE_PPM_H)
+    min_hold_val = int(rule.get("min_hold_minutes") if rule.get("min_hold_minutes") is not None else CO2_MIN_HOLD_MINUTES)
+    min_pts_val = int(rule.get("min_points") or CO2_MIN_POINTS)
+    sp_g = str(rule.get("speed_green") or AUTO_SPEED_GREEN).strip()
+    sp_y = str(rule.get("speed_yellow") or AUTO_SPEED_YELLOW).strip()
+    sp_r = str(rule.get("speed_red") or AUTO_SPEED_RED).strip()
+
+    def _sp_opts(selected: str) -> str:
+        return "".join(
+            f'<option value="{v}" {"selected" if selected == v else ""}>{lbl}</option>'
+            for v, lbl in (
+                ("quiet", "Тихая (quiet)"),
+                ("low", "Низкая (low)"),
+                ("medium", "Средняя (medium)"),
+                ("high", "Высокая (high)"),
+                ("turbo", "Турбо (turbo)"),
+            )
+        )
 
     save_html = f"""<div class="dev">
 <h2 style="margin-top:0">Сохранить текущие настройки как профиль</h2>
@@ -623,6 +646,66 @@ def _render_profiles_tab(
   <label for="ctrl_hyst">Гистерезис CO₂ (ppm)</label>
   <input id="ctrl_hyst" type="number" name="hysteresis_ppm" min="10" max="300" step="5" value="{hyst_ppm}">
 </div>
+<details class="mapping-box">
+  <summary>Advanced: предиктор и скорости по зонам</summary>
+  <input type="hidden" name="has_advanced" value="1">
+  <div style="margin-top:8px">
+    <label style="display:flex;align-items:center;gap:8px;margin:6px 0;font-weight:600;cursor:pointer">
+      <input type="checkbox" name="predictive_enabled" value="1" style="width:auto" {'checked' if pred_on else ''}>
+      Включить OLS-предиктор роста CO₂
+    </label>
+  </div>
+  <div class="row">
+    <div>
+      <label for="ctrl_sp_green">Скорость: зелёная зона</label>
+      <select id="ctrl_sp_green" name="speed_green">{_sp_opts(sp_g)}</select>
+    </div>
+    <div>
+      <label for="ctrl_sp_yellow">Скорость: жёлтая зона</label>
+      <select id="ctrl_sp_yellow" name="speed_yellow">{_sp_opts(sp_y)}</select>
+    </div>
+  </div>
+  <div>
+    <label for="ctrl_sp_red">Скорость: красная зона</label>
+    <select id="ctrl_sp_red" name="speed_red">{_sp_opts(sp_r)}</select>
+  </div>
+  <div class="row">
+    <div>
+      <label for="ctrl_win_min">Окно регрессии (мин)</label>
+      <input id="ctrl_win_min" type="number" name="window_minutes" min="5" max="240" step="5" value="{win_min}">
+    </div>
+    <div>
+      <label for="ctrl_la_min">Горизонт прогноза (мин)</label>
+      <input id="ctrl_la_min" type="number" name="look_ahead_minutes" min="5" max="240" step="5" value="{la_min}">
+    </div>
+  </div>
+  <div class="row">
+    <div>
+      <label for="ctrl_min_r2">Мин. достоверность R²</label>
+      <input id="ctrl_min_r2" type="number" name="min_r2" min="0" max="1" step="0.05" value="{min_r2_val:.2f}">
+    </div>
+    <div>
+      <label for="ctrl_min_slope">Мин. наклон (ppm/ч)</label>
+      <input id="ctrl_min_slope" type="number" name="min_slope_ppm_h" min="0" max="500" step="5" value="{min_slope_val:.1f}">
+    </div>
+  </div>
+  <div class="row">
+    <div>
+      <label for="ctrl_min_hold">Удержание (мин)</label>
+      <input id="ctrl_min_hold" type="number" name="min_hold_minutes" min="0" max="240" step="5" value="{min_hold_val}">
+    </div>
+    <div>
+      <label for="ctrl_min_pts">Мин. точек OLS</label>
+      <input id="ctrl_min_pts" type="number" name="min_points" min="3" max="100" step="1" value="{min_pts_val}">
+    </div>
+  </div>
+  <div style="margin-top:6px">
+    <label style="display:flex;align-items:center;gap:8px;margin:4px 0;font-weight:600;cursor:pointer">
+      <input type="checkbox" name="ignore_negative_slope" value="1" style="width:auto" {'checked' if ign_neg else ''}>
+      Игнорировать отрицательный наклон тренда
+    </label>
+  </div>
+</details>
 <button type="submit">Сохранить параметры контура</button>
 </form>
 </div>"""
@@ -1124,4 +1207,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261218T1330Z-9c0d1e2f | src/settings_ui.py | use standard asset and manifest paths compatible with HA Ingress
+# BUILD_END: bld-20261218T1930Z-e1f2a3b4 | src/settings_ui.py | add Advanced predictor and zone speed settings on profiles tab

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1415Z-be21d3f4 | src/local_storage.py
+# FILE_BUILD: bld-20261218T1930Z-e1f2a3b4 | src/local_storage.py
 import json
 import math
 import os
@@ -988,7 +988,9 @@ def resolve_effective_window(
     else:
         in_window = schedule_in_window
 
+    has_window = s_parsed is not None and e_parsed is not None and s_parsed != e_parsed
     return {
+        "has_window": has_window,
         "in_window": in_window,
         "schedule_in_window": schedule_in_window,
         "override_active": override_active,
@@ -1096,4 +1098,4 @@ def read_recent_logs(tail: int = 200) -> list[dict[str, Any]]:
             out.append({"ts": "", "level": "raw", "event": ln, "details": {}})
     return out
 
-# BUILD_END: bld-20261218T1415Z-be21d3f4 | src/local_storage.py | add read_recent_logs and read_raw_log_text helpers
+# BUILD_END: bld-20261218T1930Z-e1f2a3b4 | src/local_storage.py | include has_window in resolve_effective_window return dict

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1530Z-da43f5b6 | src/web_ui.py
+# FILE_BUILD: bld-20261218T1930Z-e1f2a3b4 | src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -363,8 +363,7 @@ def _render_ha_pair_settings_tab(
     <div class="card" style="margin-top:12px;">
       <h2>Отчёт и телеметрия (.md)</h2>
       <div class="actions-row" style="margin-top:0;">
-        <a class="btn-primary-link" href="/api/v1/report" target="_blank" rel="noopener">Открыть отчёт (.md)</a>
-        <a class="btn-link" href="/api/v1/report?download=1">Скачать .md</a>
+        <a class="btn-primary-link" href="/api/v1/report?download=1">Скачать .md</a>
       </div>
     </div>
     """
@@ -693,10 +692,14 @@ def handle_settings_post(
         cur_rule["min_slope_ppm_h"] = max(0.0, safe_float(form.get("min_slope_ppm_h"), cur_rule["min_slope_ppm_h"]))
         cur_rule["min_hold_minutes"] = max(0, safe_int(form.get("min_hold_minutes"), cur_rule["min_hold_minutes"]))
         cur_rule["min_points"] = max(3, safe_int(form.get("min_points"), cur_rule["min_points"]))
-        if "predictive_enabled" in form:
+        if form.get("has_advanced") == "1":
             cur_rule["predictive_enabled"] = str(form.get("predictive_enabled") or "").lower() in ("1", "true", "on")
-        if "ignore_negative_slope" in form:
             cur_rule["ignore_negative_slope"] = str(form.get("ignore_negative_slope") or "").lower() in ("1", "true", "on")
+        else:
+            if "predictive_enabled" in form:
+                cur_rule["predictive_enabled"] = str(form.get("predictive_enabled") or "").lower() in ("1", "true", "on")
+            if "ignore_negative_slope" in form:
+                cur_rule["ignore_negative_slope"] = str(form.get("ignore_negative_slope") or "").lower() in ("1", "true", "on")
         for sk in ("speed_green", "speed_yellow", "speed_red"):
             sv = str(form.get(sk) or "").strip()
             if sv:
@@ -730,4 +733,4 @@ def handle_settings_post(
         return _redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Профиль удалён')}")
 
     return _redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261218T1530Z-da43f5b6 | src/web_ui.py | replace jsonl download with markdown report open/download buttons
+# BUILD_END: bld-20261218T1930Z-e1f2a3b4 | src/web_ui.py | remove md browser preview button and handle has_advanced checkboxes

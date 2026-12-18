@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1450Z-cf32e4a5 | src/automation.py
+# FILE_BUILD: bld-20261218T1930Z-e1f2a3b4 | src/automation.py
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -174,12 +174,25 @@ def apply_prana_command(
         )
         if manual and target_on and (speed is not None or is_on is True):
             _save_manual_hold_state(store, device_id, str(dev_row.get("device_name") or device_id), target_speed)
-        if DEBUG_MODE:
-            append_log(
-                "prana_command_trace",
-                {"device_id": device_id, "target": patch, "diag": diag},
-                level="debug",
-            )
+        append_log(
+            "prana_command_applied",
+            {
+                "device_id": device_id,
+                "manual": manual,
+                "target": patch,
+                "actions": [
+                    {
+                        "service": a.get("service"),
+                        "entity_id": a.get("entity_id"),
+                        "percentage": a.get("percentage"),
+                        "status": a.get("status"),
+                        "elapsed_ms": a.get("elapsed_ms"),
+                        "ok": a.get("ok"),
+                    }
+                    for a in (diag.get("actions") or [])
+                ],
+            },
+        )
     else:
         append_log(
             "prana_command_failed",
@@ -472,6 +485,44 @@ def _process_cron_device(
             if off_res.get("ok"):
                 ch = 1
             append_log("vacation_forced_off", {"device_id": dev_id, "ok": bool(off_res.get("ok"))})
+        if pair_entities.get("co2_sensor") and (
+            ha_tel.get("co2_ppm") is not None or ha_tel.get("temperature") is not None or ha_tel.get("humidity") is not None
+        ):
+            co2_val = ha_tel.get("co2_ppm")
+            rule_v = store.get_or_default_rule(dev_id, device_name=dev_name, ensure_row=False)
+            fact_lvl = (
+                compute_co2_level(co2_val, prev_level=prev_sensor_level, yellow_ppm=rule_v["yellow_ppm"], red_ppm=rule_v["red_ppm"], hysteresis_ppm=rule_v["hysteresis_ppm"])
+                if co2_val is not None and co2_val > 0
+                else prev_sensor_level
+            )
+            store.upsert_device_state(
+                dev_id,
+                {
+                    "is_on": False if ch else cur_on,
+                    "speed": cur_speed,
+                    "mini_heater": False if ch else cur_heater,
+                    "co2_ppm": co2_val,
+                    "co2_level": fact_lvl,
+                    "temperature": ha_tel.get("temperature"),
+                    "humidity": ha_tel.get("humidity"),
+                },
+            )
+            store.append_telemetry_point(
+                dev_id,
+                {
+                    "device_name": dev_name,
+                    "co2_ppm": co2_val,
+                    "temperature_c": ha_tel.get("temperature"),
+                    "humidity_pct": ha_tel.get("humidity"),
+                    "target_speed": "",
+                    "applied_speed": cur_speed,
+                    "is_on": False if ch else cur_on,
+                    "mini_heater": False if ch else cur_heater,
+                    "defrost": bool(dev_row.get("defrost", False)),
+                    "status": "vacation",
+                },
+                ttl_days=TELEMETRY_TTL_DAYS,
+            )
         return 1, ch, 0, 0
 
     rule = store.get_or_default_rule(dev_id, device_name=dev_name, ensure_row=False)
@@ -502,8 +553,11 @@ def _process_cron_device(
                 dev_id,
                 {**lh_state, "hold_until": None, "window_reset_at": None, "last_target_speed": "__OUT_OF_WINDOW__"},
             )
-        if ch == 0 and (cur_on or _should_passive_poll_out_of_window(dev_row, now_utc)):
+        if pair_entities.get("co2_sensor") and (
+            ha_tel.get("co2_ppm") is not None or ha_tel.get("temperature") is not None or ha_tel.get("humidity") is not None
+        ):
             co2_val = ha_tel.get("co2_ppm")
+            eff_on = False if ch == 1 else cur_on
             fact_lvl = (
                 compute_co2_level(co2_val, prev_level=prev_sensor_level, yellow_ppm=rule["yellow_ppm"], red_ppm=rule["red_ppm"], hysteresis_ppm=rule["hysteresis_ppm"])
                 if co2_val is not None and co2_val > 0
@@ -512,9 +566,9 @@ def _process_cron_device(
             store.upsert_device_state(
                 dev_id,
                 {
-                    "is_on": cur_on,
+                    "is_on": eff_on,
                     "speed": cur_speed,
-                    "mini_heater": cur_heater,
+                    "mini_heater": False if ch == 1 else cur_heater,
                     "co2_ppm": co2_val,
                     "co2_level": fact_lvl,
                     "temperature": ha_tel.get("temperature"),
@@ -530,10 +584,10 @@ def _process_cron_device(
                     "humidity_pct": ha_tel.get("humidity"),
                     "target_speed": "",
                     "applied_speed": cur_speed,
-                    "is_on": cur_on,
-                    "mini_heater": cur_heater,
+                    "is_on": eff_on,
+                    "mini_heater": False if ch == 1 else cur_heater,
                     "defrost": bool(dev_row.get("defrost", False)),
-                    "status": "out_of_window_on" if cur_on else "out_of_window_passive",
+                    "status": "out_of_window_forced_off" if ch == 1 else ("out_of_window_on" if cur_on else "out_of_window_passive"),
                 },
                 ttl_days=TELEMETRY_TTL_DAYS,
             )
@@ -591,25 +645,23 @@ def _process_cron_device(
                     ttl_days=TELEMETRY_TTL_DAYS,
                 )
                 return 1, 1, 0, 0
-        if cur_on:
-            store.append_telemetry_point(
-                dev_id,
-                {
-                    "device_name": dev_name,
-                    "co2_ppm": co2_val,
-                    "temperature_c": ha_tel.get("temperature"),
-                    "humidity_pct": ha_tel.get("humidity"),
-                    "target_speed": "",
-                    "applied_speed": cur_speed,
-                    "is_on": True,
-                    "mini_heater": cur_heater,
-                    "defrost": bool(dev_row.get("defrost", False)),
-                    "status": "manual",
-                },
-                ttl_days=TELEMETRY_TTL_DAYS,
-            )
-            return 1, 0, 0, 0
-        return 1, 0, 0, 1
+        store.append_telemetry_point(
+            dev_id,
+            {
+                "device_name": dev_name,
+                "co2_ppm": co2_val,
+                "temperature_c": ha_tel.get("temperature"),
+                "humidity_pct": ha_tel.get("humidity"),
+                "target_speed": "",
+                "applied_speed": cur_speed,
+                "is_on": cur_on,
+                "mini_heater": cur_heater,
+                "defrost": bool(dev_row.get("defrost", False)),
+                "status": "manual" if cur_on else "manual_off",
+            },
+            ttl_days=TELEMETRY_TTL_DAYS,
+        )
+        return 1, 0, 0, 0
 
     pred_res = _evaluate_predictive_control(
         store=store,
@@ -752,4 +804,4 @@ def run_cron_cycle(
         "passive": passive,
         "ts": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
-# BUILD_END: bld-20261218T1450Z-cf32e4a5 | src/automation.py | always record telemetry when device is on regardless of window or auto_co2
+# BUILD_END: bld-20261218T1930Z-e1f2a3b4 | src/automation.py | unconditional telemetry when sensor present and log prana_command_applied
