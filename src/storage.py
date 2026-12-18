@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1020Z-a7e3c912 | src/storage.py
+# FILE_BUILD: bld-20261218T1026Z-9c4e7a15 | src/storage.py
 import json
 import math
 import threading
@@ -320,25 +320,6 @@ def get_secret(scope: str, key: str, default: str = "") -> str:
     return val if val is not None else default
 
 
-
-    now_utc = _to_utc_iso()
-    try:
-        q = """
-        DECLARE $sc AS Utf8;
-        DECLARE $sk AS Utf8;
-        DECLARE $sv AS Utf8;
-        DECLARE $now_ts AS Utf8;
-        UPSERT INTO base_secrets (scope, secret_key, secret_value, updated_at)
-        VALUES ($sc, $sk, $sv, CAST($now_ts AS Timestamp));
-        """
-        _ydb_exec(q, params={"$sc": sc, "$sk": sk, "$sv": sv, "$now_ts": now_utc}, wait_timeout=wait_timeout)
-        with _SECRETS_LOCK:
-            _SECRETS_CACHE[(sc, sk)] = sv
-            _SECRETS_CACHE_TS = time.monotonic()
-        return True
-    except Exception as exc:
-        append_log("system", "base_secrets_write_error", {"scope": sc, "key": sk, "error": str(exc)}, level="warn")
-        return False
 
 
 def _to_utc_iso(val: Any = None) -> str:
@@ -1952,4 +1933,4 @@ def is_prana_rule_matching_profile(
     if not isinstance(prof, dict) or not prof:
         return False
     return len(diff_prana_rule_from_profile(rule, prof)) == 0
-# BUILD_END: bld-20261218T1020Z-a7e3c912 | src/storage.py | remove unused set_secret, _yql_int, and _opt_str
+# BUILD_END: bld-20261218T1026Z-9c4e7a15 | src/storage.py | remove unused set_secret, _yql_int, _opt_str cleanly

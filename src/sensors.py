@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1020Z-a7e3c912 | src/sensors.py
+# FILE_BUILD: bld-20261218T1026Z-9c4e7a15 | src/sensors.py
 import base64
 import binascii
 import hashlib
@@ -18,7 +18,6 @@ from config import (
     CO2_YELLOW_PPM,
     HUM_STEP,
     PRANA_API_BASE,
-    PRESET_COORDS,
     TEMP_STEP,
     TUYA_CO2_SENSOR_CATEGORIES,
     TUYA_CO2_SENSOR_KEYWORDS,
@@ -602,4 +601,4 @@ def poll_sensor_branch(
         "humidity": q_hum,
         "ok": True,
     }
-# BUILD_END: bld-20261218T1020Z-a7e3c912 | src/sensors.py | remove unused parse_prana_full_telemetry
+# BUILD_END: bld-20261218T1026Z-9c4e7a15 | src/sensors.py | remove unused parse_prana_full_telemetry and PRESET_COORDS import
