@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1930Z-e1f2a3b4 | src/ha_client.py
+# FILE_BUILD: bld-20261218T1935Z-f2a3b4c5 | src/ha_client.py
 import base64
 import json
 import math
@@ -6,6 +6,7 @@ import os
 import socket
 import ssl
 import struct
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -663,4 +664,4 @@ class DeviceGateway:
             actions.append({"service": f"switch.{srv}", "entity_id": heater_eid, "ok": ok, **res})
 
         return all_ok, {"ok": all_ok, "actions": actions}
-# BUILD_END: bld-20261218T1930Z-e1f2a3b4 | src/ha_client.py | measure elapsed_ms in call_service
+# BUILD_END: bld-20261218T1935Z-f2a3b4c5 | src/ha_client.py | add missing time import for call_service elapsed_ms
