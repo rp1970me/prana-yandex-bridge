@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1210Z-2b3c4d5e | src/automation.py
+# FILE_BUILD: bld-20261218T1415Z-be21d3f4 | src/automation.py
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -109,7 +109,7 @@ def apply_prana_command(
     defrost: bool | None = None,
     manual: bool = False,
     catalog: dict[str, Any] | None = None,
-    bound_active: bool = True,
+    bound_active: bool | None = None,
 ) -> dict[str, Any]:
     dev_row = store.get_device_state(device_id)
     if dev_row is None:
@@ -463,7 +463,7 @@ def _process_cron_device(
     cur_on = bool(ha_tel["is_on"]) if ha_tel.get("is_on") is not None else bool(dev_row.get("is_on", False))
     cur_speed = str(ha_tel.get("speed") or dev_row.get("speed") or "low")
     cur_heater = bool(ha_tel["mini_heater"]) if ha_tel.get("mini_heater") is not None else bool(dev_row.get("mini_heater", False))
-    bound_active = bool(ha_tel["bound"]) if ha_tel.get("bound") is not None else True
+    bound_active = ha_tel.get("bound")
 
     if bool(dev_row.get("vacation_mode", False)):
         ch = 0
@@ -734,4 +734,4 @@ def run_cron_cycle(
         "passive": passive,
         "ts": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
-# BUILD_END: bld-20261218T1210Z-2b3c4d5e | src/automation.py | adapt predictive CO2 automation core to StateStore and HA DeviceGateway
+# BUILD_END: bld-20261218T1415Z-be21d3f4 | src/automation.py | pass nullable bound telemetry to ha_client

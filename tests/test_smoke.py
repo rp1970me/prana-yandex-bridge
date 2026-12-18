@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1400Z-ad10c2e3 | tests/test_smoke.py
+# FILE_BUILD: bld-20261218T1415Z-be21d3f4 | tests/test_smoke.py
 import base64
 import json
 import os
@@ -202,11 +202,23 @@ class SmokeLocalFoundationTest(unittest.TestCase):
             calls.append((domain, service, data))
             return True, {"status": 200, "resp": []}
 
+        self.assertEqual(ha_client.percent_to_speed(20, extract_pct=30), "low")
+        self.assertEqual(ha_client.percent_to_speed(50, extract_pct=60), "medium")
+        self.assertEqual(ha_client.percent_to_speed(70, extract_pct=80), "high")
+
         with patch.object(gw, "call_service", side_effect=fake_call):
             ok, _ = gw.apply_prana_command(roles_default, is_on=True, speed="high", mini_heater=True, bound_active=True)
             self.assertTrue(ok)
-            self.assertEqual(calls[0], ("fan", "turn_on", {"entity_id": "fan.cabinet_cabinet_supply_fan", "percentage": 70}))
-            self.assertEqual(calls[1], ("switch", "turn_on", {"entity_id": "switch.cabinet_cabinet_heater"}))
+            self.assertEqual(calls[0], ("switch", "turn_off", {"entity_id": "switch.cabinet_cabinet_bound"}))
+            self.assertEqual(calls[1], ("fan", "turn_on", {"entity_id": "fan.cabinet_cabinet_supply_fan", "percentage": 70}))
+            self.assertEqual(calls[2], ("fan", "turn_on", {"entity_id": "fan.cabinet_cabinet_extract_fan", "percentage": 80}))
+            self.assertEqual(calls[3], ("switch", "turn_on", {"entity_id": "switch.cabinet_cabinet_heater"}))
+
+            calls.clear()
+            ok2, _ = gw.apply_prana_command(roles_default, is_on=True, speed="low", bound_active=False)
+            self.assertTrue(ok2)
+            self.assertEqual(calls[0], ("fan", "turn_on", {"entity_id": "fan.cabinet_cabinet_supply_fan", "percentage": 20}))
+            self.assertEqual(calls[1], ("fan", "turn_on", {"entity_id": "fan.cabinet_cabinet_extract_fan", "percentage": 30}))
 
 
 class SmokeLocalAutomationTest(unittest.TestCase):
@@ -448,6 +460,15 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                     self.assertEqual(api_rooms["statusCode"], 200)
                     self.assertEqual(len(json.loads(api_rooms["body"])["rooms"]), 1)
 
+                    unauth_logs = runner.dispatch_http_request(store, gw, "GET", "/api/v1/logs")
+                    self.assertEqual(unauth_logs["statusCode"], 401)
+                    api_logs = runner.dispatch_http_request(store, gw, "GET", "/api/v1/logs", query_params={"tail": "20"}, headers=auth_hdrs)
+                    self.assertEqual(api_logs["statusCode"], 200)
+                    self.assertTrue(json.loads(api_logs["body"])["ok"])
+                    dl_logs = runner.dispatch_http_request(store, gw, "GET", "/api/v1/logs", query_params={"download": "1"}, headers=auth_hdrs)
+                    self.assertEqual(dl_logs["statusCode"], 200)
+                    self.assertIn("prana.jsonl", dl_logs["headers"]["Content-Disposition"])
+
                 ico_res = runner.dispatch_http_request(store, gw, "GET", "/favicon.ico")
                 self.assertEqual(ico_res["statusCode"], 200)
                 self.assertTrue(base64.b64decode(ico_res["body"]).startswith(b"\x00\x00\x01\x00"))
@@ -526,10 +547,16 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                 )
                 self.assertEqual(tz_res["statusCode"], 303)
                 self.assertTrue(tz_res["headers"]["Location"].startswith("/api/hassio_ingress/tok123/settings?"))
+
+                set_ing = runner.dispatch_http_request(
+                    store, gw, "GET", "/settings", query_params={"tab": "settings"}, headers=auth_ing_hdrs
+                )
+                self.assertEqual(set_ing["statusCode"], 200)
+                self.assertIn('href="/api/hassio_ingress/tok123/api/v1/logs?download=1"', set_ing["body"])
             finally:
                 store.close()
 
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261218T1400Z-ad10c2e3 | tests/test_smoke.py | smoke tests for HA custom add-on repository structure
+# BUILD_END: bld-20261218T1415Z-be21d3f4 | tests/test_smoke.py | test auto bound=false, asymmetric PRESET_HA_PERCENTS and /api/v1/logs

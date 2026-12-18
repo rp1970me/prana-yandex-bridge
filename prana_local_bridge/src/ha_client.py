@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1210Z-2b3c4d5e | src/ha_client.py
+# FILE_BUILD: bld-20261218T1415Z-be21d3f4 | src/ha_client.py
 import base64
 import json
 import math
@@ -11,18 +11,27 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+PRESET_HA_PERCENTS: dict[str, tuple[int, int]] = {
+    "quiet": (10, 10),
+    "low": (20, 30),
+    "medium": (50, 60),
+    "high": (70, 80),
+    "turbo": (100, 100),
+}
+
 SPEED_TO_HA_PERCENT: dict[str, int] = {
-    "quiet": 10,
-    "low": 30,
-    "medium": 50,
-    "high": 70,
-    "turbo": 100,
+    name: pair[0] for name, pair in PRESET_HA_PERCENTS.items()
 }
 
 HA_PRESET_TO_SPEED: dict[str, str] = {
     "night": "quiet",
     "boost": "turbo",
 }
+
+
+def speed_to_percents(speed: str | None) -> tuple[int, int] | None:
+    key = str(speed or "").strip().lower()
+    return PRESET_HA_PERCENTS.get(key)
 
 
 def speed_to_percent(speed: str | None) -> int | None:
@@ -32,22 +41,38 @@ def speed_to_percent(speed: str | None) -> int | None:
     return None
 
 
-def percent_to_speed(pct: Any, preset_mode: str | None = None) -> str | None:
+def percent_to_speed(
+    pct: Any,
+    preset_mode: str | None = None,
+    extract_pct: Any = None,
+) -> str | None:
     preset_key = str(preset_mode or "").strip().lower()
     if preset_key in HA_PRESET_TO_SPEED:
         return HA_PRESET_TO_SPEED[preset_key]
     if pct is None or isinstance(pct, bool):
         return None
     try:
-        val = float(pct)
+        val_s = float(pct)
     except (TypeError, ValueError):
         return None
-    if not math.isfinite(val) or val <= 0.0:
+    if not math.isfinite(val_s) or val_s <= 0.0:
         return None
+
+    val_e: float | None = None
+    if extract_pct is not None and not isinstance(extract_pct, bool):
+        try:
+            cand_e = float(extract_pct)
+            if math.isfinite(cand_e) and cand_e > 0.0:
+                val_e = cand_e
+        except (TypeError, ValueError):
+            val_e = None
+
     best_speed = "low"
-    best_diff = 999.0
-    for name, target in SPEED_TO_HA_PERCENT.items():
-        diff = abs(val - float(target))
+    best_diff = 9999.0
+    for name, (target_s, target_e) in PRESET_HA_PERCENTS.items():
+        diff = abs(val_s - float(target_s))
+        if val_e is not None:
+            diff += abs(val_e - float(target_e))
         if diff < best_diff:
             best_diff = diff
             best_speed = name
@@ -549,7 +574,12 @@ class DeviceGateway:
             st_val = str(fan_st.get("state") or "").strip().lower()
             is_on = st_val == "on"
             attrs = fan_st.get("attributes") or {}
-            speed = percent_to_speed(attrs.get("percentage"), attrs.get("preset_mode"))
+            extract_attrs = (extract_st or {}).get("attributes") or {}
+            speed = percent_to_speed(
+                attrs.get("percentage"),
+                attrs.get("preset_mode"),
+                extract_pct=extract_attrs.get("percentage"),
+            )
 
         heater_st = states_by_id.get(heater_eid)
         bound_st = states_by_id.get(bound_eid)
@@ -579,35 +609,50 @@ class DeviceGateway:
         is_on: bool | None = None,
         speed: str | None = None,
         mini_heater: bool | None = None,
-        bound_active: bool = True,
+        bound_active: bool | None = None,
     ) -> tuple[bool, dict[str, Any]]:
         supply_eid = pair_entities.get("supply_fan", "")
         extract_eid = pair_entities.get("extract_fan", "")
         heater_eid = pair_entities.get("heater_switch", "")
+        bound_eid = pair_entities.get("bound_switch", "")
 
-        targets = [eid for eid in (supply_eid,) if eid]
-        if not bound_active and extract_eid and extract_eid not in targets:
-            targets.append(extract_eid)
-        if not targets and extract_eid:
-            targets = [extract_eid]
+        fan_targets = [eid for eid in (supply_eid, extract_eid) if eid]
+        if len(fan_targets) == 2 and fan_targets[0] == fan_targets[1]:
+            fan_targets = [fan_targets[0]]
 
         actions: list[dict[str, Any]] = []
         all_ok = True
 
         if is_on is False:
-            for eid in targets:
+            for eid in fan_targets:
                 ok, res = self.call_service("fan", "turn_off", {"entity_id": eid})
                 all_ok = all_ok and ok
                 actions.append({"service": "fan.turn_off", "entity_id": eid, "ok": ok, **res})
         elif is_on is True or speed is not None:
-            pct = speed_to_percent(speed)
-            for eid in targets:
-                payload: dict[str, Any] = {"entity_id": eid}
-                if pct is not None:
-                    payload["percentage"] = pct
+            if bound_eid and bound_active is not False:
+                b_ok, b_res = self.call_service("switch", "turn_off", {"entity_id": bound_eid})
+                all_ok = all_ok and b_ok
+                actions.append({"service": "switch.turn_off", "entity_id": bound_eid, "ok": b_ok, **b_res})
+
+            percents = speed_to_percents(speed)
+            if supply_eid:
+                payload: dict[str, Any] = {"entity_id": supply_eid}
+                if percents is not None:
+                    payload["percentage"] = percents[0]
                 ok, res = self.call_service("fan", "turn_on", payload)
                 all_ok = all_ok and ok
-                actions.append({"service": "fan.turn_on", "entity_id": eid, "percentage": pct, "ok": ok, **res})
+                actions.append(
+                    {"service": "fan.turn_on", "entity_id": supply_eid, "percentage": percents[0] if percents else None, "ok": ok, **res}
+                )
+            if extract_eid and extract_eid != supply_eid:
+                payload_e: dict[str, Any] = {"entity_id": extract_eid}
+                if percents is not None:
+                    payload_e["percentage"] = percents[1]
+                ok, res = self.call_service("fan", "turn_on", payload_e)
+                all_ok = all_ok and ok
+                actions.append(
+                    {"service": "fan.turn_on", "entity_id": extract_eid, "percentage": percents[1] if percents else None, "ok": ok, **res}
+                )
 
         if mini_heater is not None and heater_eid:
             srv = "turn_on" if mini_heater else "turn_off"
@@ -616,4 +661,4 @@ class DeviceGateway:
             actions.append({"service": f"switch.{srv}", "entity_id": heater_eid, "ok": ok, **res})
 
         return all_ok, {"ok": all_ok, "actions": actions}
-# BUILD_END: bld-20261218T1210Z-2b3c4d5e | src/ha_client.py | support entity_mapping overrides and per-device entity catalogs
+# BUILD_END: bld-20261218T1415Z-be21d3f4 | src/ha_client.py | auto bound=false and asymmetric PRESET_HA_PERCENTS

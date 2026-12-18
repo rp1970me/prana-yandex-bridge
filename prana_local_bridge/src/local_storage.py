@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1210Z-2b3c4d5e | src/local_storage.py
+# FILE_BUILD: bld-20261218T1415Z-be21d3f4 | src/local_storage.py
 import json
 import math
 import os
@@ -1069,4 +1069,31 @@ def append_log(event_type: str, details: dict[str, Any] | None = None, level: st
     except OSError:
         pass
 
-# BUILD_END: bld-20261218T1210Z-2b3c4d5e | src/local_storage.py | extend SQLite StateStore with entity_mapping, profiles, bounds and logging
+
+def read_raw_log_text() -> str:
+    lp = LOCAL_LOG_DIR / "prana.jsonl"
+    if not lp.exists():
+        return ""
+    try:
+        return lp.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def read_recent_logs(tail: int = 200) -> list[dict[str, Any]]:
+    raw = read_raw_log_text()
+    if not raw.strip():
+        return []
+    limit = max(1, min(1000, int(tail or 200)))
+    lines = [ln for ln in raw.splitlines() if ln.strip()][-limit:]
+    out: list[dict[str, Any]] = []
+    for ln in lines:
+        try:
+            obj = json.loads(ln)
+            if isinstance(obj, dict):
+                out.append(obj)
+        except (json.JSONDecodeError, TypeError, ValueError):
+            out.append({"ts": "", "level": "raw", "event": ln, "details": {}})
+    return out
+
+# BUILD_END: bld-20261218T1415Z-be21d3f4 | src/local_storage.py | add read_recent_logs and read_raw_log_text helpers

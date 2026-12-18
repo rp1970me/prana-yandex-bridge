@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1330Z-9c0d1e2f | src/utils.py
+# FILE_BUILD: bld-20261218T1415Z-be21d3f4 | src/utils.py
 import math
 from datetime import datetime, timezone
 
@@ -158,10 +158,11 @@ def apply_ingress_prefix(html_text: str, base_path: str) -> str:
                 "/prana-192.png",
                 "/prana-512.png",
                 "/sw.js",
+                "/api/v1/",
             ):
                 out = out.replace(f"{attr}{q}{target}", f"{attr}{q}{bp}{target}")
     out = out.replace("register('/sw.js'", f"register('{bp}/sw.js'")
     out = out.replace("scope:'/'", f"scope:'{bp}/'")
     return out
 
-# BUILD_END: bld-20261218T1330Z-9c0d1e2f | src/utils.py | add extract_ingress_path and apply_ingress_prefix for HA Ingress
+# BUILD_END: bld-20261218T1415Z-be21d3f4 | src/utils.py | rewrite /api/ paths in apply_ingress_prefix
