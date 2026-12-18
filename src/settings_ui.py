@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1210Z-2b3c4d5e | src/settings_ui.py
+# FILE_BUILD: bld-20261218T1225Z-4d5e6f7a | src/settings_ui.py
 import html
 import json
 import math
@@ -135,7 +135,6 @@ body.is-pwa .tabs{{flex-wrap:nowrap;overflow-x:auto;gap:6px;padding-bottom:8px}}
 body.is-pwa .tab{{flex:1 0 auto;text-align:center;padding:8px 10px}}
 body.is-pwa .row{{grid-template-columns:1fr}}
 body.is-pwa input[type=text],body.is-pwa input[type=password],body.is-pwa input[type=email],body.is-pwa input[type=number],body.is-pwa input[type=time],body.is-pwa input[type=date],body.is-pwa select{{font-size:16px;padding:10px 12px}}
-body.is-pwa:not(.pwa-tab-settings) .logout-form{{display:none}}
 .hist-chart-wrap svg{{cursor:zoom-in}}
 .hist-zoom-ov{{display:none;position:fixed;inset:0;z-index:9998;background:rgba(15,23,42,.92);align-items:center;justify-content:center;padding:14px}}
 .hist-zoom-ov.open{{display:flex}}
@@ -393,6 +392,7 @@ def _render_control_tab(
     rules_by_id: dict[str, dict[str, Any]],
     lookahead_by_id: dict[str, dict[str, Any]],
     req_dev_id: str,
+    active_tz: Any = None,
 ) -> str:
     ordered, dev, dev_id = _select_active_device(devices, req_dev_id)
     if not dev:
@@ -416,7 +416,7 @@ def _render_control_tab(
     temp_str = f"{_fmt_num(ls.get('temperature'), ' °C', digits=1)}"
 
     now_utc = datetime.now(timezone.utc)
-    user_tz = get_user_tz(str(dev.get("user_id") or rule.get("user_id") or ""))
+    user_tz = active_tz if active_tz is not None else get_user_tz(str(dev.get("user_id") or rule.get("user_id") or ""))
     now_local = now_utc.astimezone(user_tz)
     lh_state = lookahead_by_id.get(dev_id) or {}
     win_info = resolve_effective_window(now_local, win_start, win_end, lh_state, now_utc=now_utc)
@@ -448,7 +448,7 @@ def _render_control_tab(
         speed_opts.append(f'<option value="{sp_val}" {sel}>{sp_lbl}</option>')
 
     cmd_html = f"""<div class="dev">
-<h2 style="margin-top:0">Оперативные команды (УДЯ)</h2>
+<h2 style="margin-top:0">Оперативные команды</h2>
 <form method="post" action="/settings?tab=control&device_id={urllib.parse.quote(dev_id)}">
 <input type="hidden" name="action" value="control_cmd">
 <input type="hidden" name="device_id" value="{html.escape(dev_id)}">
@@ -1062,4 +1062,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261218T1210Z-2b3c4d5e | src/settings_ui.py | decouple UI tab renderers from YDB storage to local_storage
+# BUILD_END: bld-20261218T1225Z-4d5e6f7a | src/settings_ui.py | remove legacy UYA label from control commands card

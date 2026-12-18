@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1210Z-2b3c4d5e | tests/test_smoke.py
+# FILE_BUILD: bld-20261218T1225Z-4d5e6f7a | tests/test_smoke.py
 import base64
 import json
 import os
@@ -319,11 +319,79 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                     self.assertEqual(len(rooms), 1)
                     self.assertEqual(rooms[0]["prana_ha_device_id"], "ha-dev-prana-cab")
 
+                    tz_res = runner.dispatch_http_request(
+                        store,
+                        gw,
+                        "POST",
+                        "/settings",
+                        headers=auth_hdrs,
+                        body_text="action=save_timezone&tz_name=Europe%2FMoscow",
+                    )
+                    self.assertEqual(tz_res["statusCode"], 303)
+                    self.assertEqual(store.get_tz_name(), "Europe/Moscow")
+
                     for tab in ("control", "profiles", "history", "settings"):
                         t_res = runner.dispatch_http_request(
                             store, gw, "GET", "/settings", query_params={"tab": tab}, headers=auth_hdrs
                         )
                         self.assertEqual(t_res["statusCode"], 200)
+                        self.assertNotIn('name="action" value="logout"', t_res["body"])
+                        if tab == "settings":
+                            self.assertIn('<select name="tz_name"', t_res["body"])
+
+                    with patch.object(gw, "call_service", return_value=(True, {"status": 200, "resp": []})) as mock_srv:
+                        cmd_res = runner.dispatch_http_request(
+                            store,
+                            gw,
+                            "POST",
+                            "/settings",
+                            headers=auth_hdrs,
+                            body_text="action=control_cmd&device_id=cabinet&power_cmd=on",
+                        )
+                        self.assertEqual(cmd_res["statusCode"], 303)
+                        self.assertIn("kind=ok", cmd_res["headers"]["Location"])
+                        self.assertTrue(mock_srv.called)
+                        self.assertTrue(store.get_device_state("cabinet")["is_on"])
+
+                        spd_res = runner.dispatch_http_request(
+                            store,
+                            gw,
+                            "POST",
+                            "/settings",
+                            headers=auth_hdrs,
+                            body_text="action=control_cmd&device_id=cabinet&speed_cmd=high&program_cmd=heat",
+                        )
+                        self.assertEqual(spd_res["statusCode"], 303)
+                        cab_after = store.get_device_state("cabinet")
+                        self.assertEqual(cab_after["speed"], "high")
+                        self.assertTrue(cab_after["mini_heater"])
+
+                        vac_res = runner.dispatch_http_request(
+                            store,
+                            gw,
+                            "POST",
+                            "/settings",
+                            headers=auth_hdrs,
+                            body_text="action=control_modes&device_id=cabinet&mode_cmd=vac_on",
+                        )
+                        self.assertEqual(vac_res["statusCode"], 303)
+                        cab_vac = store.get_device_state("cabinet")
+                        self.assertTrue(cab_vac["vacation_mode"])
+                        self.assertFalse(cab_vac["is_on"])
+
+                    prm_res = runner.dispatch_http_request(
+                        store,
+                        gw,
+                        "POST",
+                        "/settings",
+                        headers=auth_hdrs,
+                        body_text="action=control_params&device_id=cabinet&win_start=22%3A00&win_end=08%3A00&yellow_ppm=750&red_ppm=1250&hysteresis_ppm=60",
+                    )
+                    self.assertEqual(prm_res["statusCode"], 303)
+                    cab_rule = store.get_rule("cabinet")
+                    self.assertEqual(cab_rule["window_start"], "22:00")
+                    self.assertEqual(cab_rule["yellow_ppm"], 750.0)
+                    self.assertEqual(cab_rule["predictive_enabled"], config.CO2_PREDICTIVE_ENABLED)
 
                     api_rooms = runner.dispatch_http_request(store, gw, "GET", "/api/v1/rooms", headers=auth_hdrs)
                     self.assertEqual(api_rooms["statusCode"], 200)
@@ -341,4 +409,4 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261218T1210Z-2b3c4d5e | tests/test_smoke.py | replace cloud YDB/UYA tests with local SQLite, HA DeviceGateway, PIN auth and runner tests
+# BUILD_END: bld-20261218T1225Z-4d5e6f7a | tests/test_smoke.py | verify UI control_cmd, control_modes and control_params POST handlers

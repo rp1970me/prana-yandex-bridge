@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1210Z-2b3c4d5e | src/web_ui.py
+# FILE_BUILD: bld-20261218T1225Z-4d5e6f7a | src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -10,9 +10,7 @@ from config import SUPPORTED_TIMEZONES
 from ha_client import DeviceGateway
 from local_auth import (
     build_auth_cookie_header,
-    build_logout_cookie_header,
     create_session_token,
-    is_pin_enabled,
     is_request_authenticated,
     render_pin_login_page,
     verify_pin,
@@ -61,7 +59,7 @@ def _load_ui_context(store: StateStore) -> tuple[list[dict[str, Any]], dict[str,
     return devices, rules_by_id, lookahead_by_id, active_tz, tz_name
 
 
-def _render_nav_header(active_tab: str, req_dev_id: str, pin_active: bool) -> str:
+def _render_nav_header(active_tab: str, req_dev_id: str) -> str:
     dev_q = f"&device_id={urllib.parse.quote(req_dev_id)}" if req_dev_id else ""
     tabs = [
         ("control", "Управление"),
@@ -74,18 +72,10 @@ def _render_nav_header(active_tab: str, req_dev_id: str, pin_active: bool) -> st
         nav_links.append(f'<a class="{cls}" href="/settings?tab={key}{dev_q}">{html.escape(label)}</a>')
     gear_cls = "tab active" if active_tab == "settings" else "tab"
     nav_links.append(f'<a class="{gear_cls}" href="/settings?tab=settings{dev_q}" title="Настройки">&#9881;</a>')
-    logout_html = ""
-    if pin_active:
-        logout_html = (
-            '<form method="post" action="/settings" style="display:inline;margin:0;">'
-            '<input type="hidden" name="action" value="logout">'
-            '<button type="submit" class="btn-ghost" title="Выйти">Выход</button>'
-            "</form>"
-        )
     return (
         '<div class="topbar">'
         '<div class="brand"><img src="/prana-192.png" alt="Prana" class="brand-ico"><span>Prana Local</span></div>'
-        f'<div class="tabs">{"".join(nav_links)}{logout_html}</div>'
+        f'<div class="tabs">{"".join(nav_links)}</div>'
         "</div>"
     )
 
@@ -278,7 +268,7 @@ def _render_ha_pair_settings_tab(
       <form method="post" action="/settings?tab=settings" class="inline-form">
         <input type="hidden" name="action" value="save_timezone">
         <input type="hidden" name="device_id" value="{html.escape(selected_id, quote=True)}">
-        {_render_timezone_select(tz_name)}
+        <select name="tz_name" aria-label="Часовой пояс">{_render_timezone_select(tz_name)}</select>
         <button type="submit" class="btn-primary">Сохранить пояс</button>
       </form>
     </div>
@@ -299,7 +289,7 @@ def _wrap_local_page(
     toast_html: str = "",
     extra_headers: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    nav = _render_nav_header(tab, req_dev_id, is_pin_enabled())
+    nav = _render_nav_header(tab, req_dev_id)
     extra_css = """
     <style>
       .topbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;}
@@ -308,7 +298,6 @@ def _wrap_local_page(
       .tabs{display:flex;flex-wrap:wrap;gap:6px;align-items:center;}
       .tab{padding:7px 12px;border-radius:10px;text-decoration:none;color:#cbd5e1;background:#1e293b;border:1px solid #334155;font-size:13px;}
       .tab.active{background:#0284c7;color:#fff;border-color:#0284c7;}
-      .btn-ghost{padding:7px 10px;border-radius:10px;border:1px solid #475569;background:transparent;color:#94a3b8;cursor:pointer;font-size:12px;}
       .btn-primary{padding:9px 14px;border-radius:10px;border:0;background:#0284c7;color:#fff;font-weight:600;cursor:pointer;}
       .btn-danger{padding:9px 14px;border-radius:10px;border:0;background:#b91c1c;color:#fff;font-weight:600;cursor:pointer;}
       .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;}
@@ -373,7 +362,7 @@ def handle_settings_get(
             devices, rules_by_id, lookahead_by_id, active_tz, tz_name, gateway, req_dev_id, area_filter=area_filter
         )
     else:
-        inner = _render_control_tab(devices, rules_by_id, lookahead_by_id, req_dev_id)
+        inner = _render_control_tab(devices, rules_by_id, lookahead_by_id, req_dev_id, active_tz=active_tz)
 
     return _wrap_local_page(tab, devices, req_dev_id, inner, toast_html=toast)
 
@@ -408,9 +397,6 @@ def handle_settings_post(
             "headers": {"Content-Type": "text/html; charset=utf-8"},
             "body": render_pin_login_page(error_msg="Неверный PIN-код", next_url=next_url),
         }
-
-    if action == "logout":
-        return _redirect("/settings", {"Set-Cookie": build_logout_cookie_header()})
 
     if not is_request_authenticated(headers):
         return {
@@ -483,11 +469,23 @@ def handle_settings_post(
         dev_row = store.get_device_state(dev_id)
         if dev_row is None:
             return _redirect("/settings?tab=control&kind=err&msg=Комната%20не%20найдена")
-        is_on_raw = str(form.get("is_on") or "").strip().lower()
-        is_on_val: bool | None = True if is_on_raw in ("1", "true", "on") else (False if is_on_raw in ("0", "false", "off") else None)
-        speed_val = str(form.get("speed") or "").strip() or None
-        heater_raw = str(form.get("mini_heater") or "").strip().lower()
-        heater_val: bool | None = True if heater_raw in ("1", "true", "on") else (False if heater_raw in ("0", "false", "off") else None)
+        power_raw = str(form.get("power_cmd") or form.get("is_on") or "").strip().lower()
+        is_on_val: bool | None = (
+            True if power_raw in ("1", "true", "on")
+            else (False if power_raw in ("0", "false", "off") else None)
+        )
+        speed_val = str(form.get("speed_cmd") or form.get("speed") or "").strip() or None
+        prog_raw = str(form.get("program_cmd") or "").strip().lower()
+        if prog_raw == "heat":
+            heater_val: bool | None = True
+        elif prog_raw == "normal":
+            heater_val = False
+        else:
+            heater_raw = str(form.get("mini_heater") or "").strip().lower()
+            heater_val = (
+                True if heater_raw in ("1", "true", "on")
+                else (False if heater_raw in ("0", "false", "off") else None)
+            )
         auto_raw = str(form.get("auto_co2") or "").strip().lower()
         vac_raw = str(form.get("vacation_mode") or "").strip().lower()
 
@@ -504,6 +502,43 @@ def handle_settings_post(
             if not res.get("ok"):
                 return _redirect(f"/settings?tab=control&device_id={urllib.parse.quote(dev_id)}&kind=err&msg={urllib.parse.quote('Ошибка отправки команды в HA')}")
         return _redirect(f"/settings?tab=control&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Команда применена')}")
+
+    if action == "control_modes" and dev_id:
+        dev_row = store.get_device_state(dev_id)
+        if dev_row is None:
+            return _redirect("/settings?tab=control&kind=err&msg=Комната%20не%20найдена")
+        mode_cmd = str(form.get("mode_cmd") or "").strip().lower()
+        if mode_cmd in ("vac_on", "vac_off"):
+            vac_next = mode_cmd == "vac_on"
+            store.upsert_device_state(dev_id, {"vacation_mode": vac_next})
+            if vac_next and bool(dev_row.get("is_on")):
+                apply_prana_command(store, gateway, dev_id, is_on=False, manual=False)
+            msg_txt = "Режим отпуска включён" if vac_next else "Режим отпуска выключен"
+            return _redirect(f"/settings?tab=control&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote(msg_txt)}")
+        if mode_cmd in ("cycle_start", "cycle_stop"):
+            ov_mode = "force_in" if mode_cmd == "cycle_start" else "force_out"
+            target_b = "end" if mode_cmd == "cycle_start" else "start"
+            rule = store.get_or_default_rule(dev_id, ensure_row=False)
+            now_local = datetime.now(store.get_tz())
+            lh = store.get_lookahead_state(dev_id) or {}
+            until_dt = compute_next_window_boundary_utc(
+                now_local, str(rule.get("window_start") or ""), str(rule.get("window_end") or ""), target_boundary=target_b
+            )
+            store.upsert_lookahead_state(
+                dev_id,
+                {
+                    **lh,
+                    "window_override_mode": ov_mode,
+                    "window_override_until": until_dt.strftime("%Y-%m-%dT%H:%M:%SZ") if until_dt else None,
+                },
+            )
+            if mode_cmd == "cycle_start" and not bool(dev_row.get("is_on")):
+                apply_prana_command(store, gateway, dev_id, is_on=True, speed="quiet", manual=False)
+            elif mode_cmd == "cycle_stop" and bool(dev_row.get("is_on")):
+                apply_prana_command(store, gateway, dev_id, is_on=False, manual=False)
+            msg_txt = "Цикл запущен досрочно" if mode_cmd == "cycle_start" else "Цикл завершён досрочно"
+            return _redirect(f"/settings?tab=control&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote(msg_txt)}")
+        return _redirect(f"/settings?tab=control&device_id={urllib.parse.quote(dev_id)}")
 
     if action == "window_override" and dev_id:
         mode = str(form.get("override_mode") or "").strip().lower()
@@ -527,7 +562,7 @@ def handle_settings_post(
             store.upsert_lookahead_state(dev_id, {**lh, "window_override_mode": "", "window_override_until": None})
         return _redirect(f"/settings?tab=control&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Режим окна обновлён')}")
 
-    if action == "save_device_rules" and dev_id:
+    if action in ("save_device_rules", "control_params") and dev_id:
         cur_rule = store.get_or_default_rule(dev_id, ensure_row=False)
         cur_rule["yellow_ppm"] = safe_float(form.get("yellow_ppm"), cur_rule["yellow_ppm"])
         cur_rule["red_ppm"] = safe_float(form.get("red_ppm"), cur_rule["red_ppm"])
@@ -538,24 +573,28 @@ def handle_settings_post(
         cur_rule["min_slope_ppm_h"] = max(0.0, safe_float(form.get("min_slope_ppm_h"), cur_rule["min_slope_ppm_h"]))
         cur_rule["min_hold_minutes"] = max(0, safe_int(form.get("min_hold_minutes"), cur_rule["min_hold_minutes"]))
         cur_rule["min_points"] = max(3, safe_int(form.get("min_points"), cur_rule["min_points"]))
-        cur_rule["predictive_enabled"] = str(form.get("predictive_enabled") or "").lower() in ("1", "true", "on")
-        cur_rule["ignore_negative_slope"] = str(form.get("ignore_negative_slope") or "").lower() in ("1", "true", "on")
+        if "predictive_enabled" in form:
+            cur_rule["predictive_enabled"] = str(form.get("predictive_enabled") or "").lower() in ("1", "true", "on")
+        if "ignore_negative_slope" in form:
+            cur_rule["ignore_negative_slope"] = str(form.get("ignore_negative_slope") or "").lower() in ("1", "true", "on")
         for sk in ("speed_green", "speed_yellow", "speed_red"):
             sv = str(form.get(sk) or "").strip()
             if sv:
                 cur_rule[sk] = sv
-        cur_rule["window_start"] = normalize_hhmm(form.get("window_start"))
-        cur_rule["window_end"] = normalize_hhmm(form.get("window_end"))
+        ws_raw = form.get("win_start") if "win_start" in form else form.get("window_start")
+        we_raw = form.get("win_end") if "win_end" in form else form.get("window_end")
+        cur_rule["window_start"] = normalize_hhmm(ws_raw)
+        cur_rule["window_end"] = normalize_hhmm(we_raw)
         store.upsert_rule(dev_id, cur_rule)
         return _redirect(f"/settings?tab=profiles&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Правила сохранены')}")
 
-    if action == "apply_room_profile" and dev_id:
+    if action in ("apply_room_profile", "control_apply_profile") and dev_id:
         pid = str(form.get("profile_id") or "").strip()
         if pid and store.apply_room_profile(dev_id, pid) is not None:
             return _redirect(f"/settings?tab=profiles&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Профиль применён')}")
         return _redirect(f"/settings?tab=profiles&device_id={urllib.parse.quote(dev_id)}&kind=err&msg={urllib.parse.quote('Профиль не найден')}")
 
-    if action == "save_room_profile" and dev_id:
+    if action in ("save_room_profile", "profile_save") and dev_id:
         pname = str(form.get("profile_name") or "").strip()
         pdesc = str(form.get("description") or "").strip()
         pid = str(form.get("profile_id") or "").strip()
@@ -571,4 +610,4 @@ def handle_settings_post(
         return _redirect(f"/settings?tab=profiles&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Профиль удалён')}")
 
     return _redirect(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261218T1210Z-2b3c4d5e | src/web_ui.py | add local PWA controller with HA pair selector, role mapping and PIN auth
+# BUILD_END: bld-20261218T1225Z-4d5e6f7a | src/web_ui.py | align control_cmd, control_modes, control_params and profile POST handlers with UI forms
