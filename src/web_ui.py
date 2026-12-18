@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1235Z-5e6f7a8b | src/web_ui.py
+# FILE_BUILD: bld-20261218T1310Z-7a8b9c0d | src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -215,7 +215,7 @@ def _render_ha_pair_settings_tab(
     delete_btn = ""
     if editing_dev:
         delete_btn = (
-            f'<form method="post" action="/settings?tab=settings" style="display:inline-block;margin-left:8px;" '
+            f'<form method="post" action="/settings?tab=settings" style="margin:0;" '
             f'onsubmit="return confirm(\'Удалить комнату и её историю?\');">'
             f'<input type="hidden" name="action" value="delete_pair">'
             f'<input type="hidden" name="device_id" value="{html.escape(cur_room_id, quote=True)}">'
@@ -226,14 +226,20 @@ def _render_ha_pair_settings_tab(
     <div class="card">
       <h2>Пара: Рекуператор Prana + Датчик CO2</h2>
       {err_banner}
-      <form method="get" action="/settings" class="inline-form" style="margin-bottom:12px;">
+      <form method="get" action="/settings" style="margin-bottom:12px;">
         <input type="hidden" name="tab" value="settings">
-        <label>Комната для настройки</label>
-        <select name="device_id" onchange="this.form.submit()">{"".join(room_opts)}</select>
-        <label>Фильтр по Area (HA)</label>
-        <select name="area_id" onchange="this.form.submit()">{"".join(area_opts)}</select>
+        <div class="grid2">
+          <div class="field-row">
+            <label>Комната для настройки</label>
+            <select name="device_id" onchange="this.form.submit()">{"".join(room_opts)}</select>
+          </div>
+          <div class="field-row">
+            <label>Фильтр по Area (HA)</label>
+            <select name="area_id" onchange="this.form.submit()">{"".join(area_opts)}</select>
+          </div>
+        </div>
       </form>
-      <form method="post" action="/settings?tab=settings">
+      <form id="pair_save_form" method="post" action="/settings?tab=settings">
         <input type="hidden" name="action" value="save_pair">
         <input type="hidden" name="device_id" value="{html.escape(cur_room_id, quote=True)}">
         <div class="grid2">
@@ -255,11 +261,11 @@ def _render_ha_pair_settings_tab(
           {mapping_hint}
           <div class="mapping-grid">{"".join(role_rows_html)}</div>
         </details>
-        <div style="margin-top:12px;">
-          <button type="submit" class="btn-primary">Сохранить пару</button>
-        </div>
       </form>
-      {delete_btn}
+      <div class="actions-row">
+        <button type="submit" form="pair_save_form" class="btn-primary">Сохранить пару</button>
+        {delete_btn}
+      </div>
     </div>
     """
 
@@ -296,6 +302,7 @@ def _wrap_local_page(
       .btn-primary{padding:8px 14px;border-radius:8px;border:0;background:#1f6feb;color:#fff;font-weight:600;cursor:pointer;font-size:13.5px;width:auto;margin-top:0;}
       .btn-danger{padding:8px 14px;border-radius:8px;border:0;background:#cf222e;color:#fff;font-weight:600;cursor:pointer;font-size:13.5px;width:auto;margin-top:0;}
       .inline-form{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+      .actions-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px;}
       .inline-form select{width:auto;flex:1;min-width:180px;}
       .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;align-items:end;}
       .field-row{display:flex;flex-direction:column;gap:4px;min-width:0;}
@@ -612,4 +619,4 @@ def handle_settings_post(
         return _redirect(f"/settings?tab=profiles&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Профиль удалён')}")
 
     return _redirect(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261218T1235Z-5e6f7a8b | src/web_ui.py | unified light theme, compact mapping layout, separate params tab
+# BUILD_END: bld-20261218T1310Z-7a8b9c0d | src/web_ui.py | align settings room/area filter grid and pair action buttons

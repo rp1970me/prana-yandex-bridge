@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1258Z-6f7a8b9c | tests/test_smoke.py
+# FILE_BUILD: bld-20261218T1310Z-7a8b9c0d | tests/test_smoke.py
 import base64
 import json
 import os
@@ -355,6 +355,8 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                         self.assertNotIn("#0f172a", t_res["body"])
                         if tab == "settings":
                             self.assertIn('<select name="tz_name"', t_res["body"])
+                            self.assertIn('id="pair_save_form"', t_res["body"])
+                            self.assertIn('class="actions-row"', t_res["body"])
                             self.assertNotIn('<table class="ptbl">', t_res["body"])
                         if tab == "params":
                             self.assertIn('<table class="ptbl">', t_res["body"])
@@ -450,4 +452,4 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261218T1258Z-6f7a8b9c | tests/test_smoke.py | verify last24h rolling history interval and sparse-point auto-fallback
+# BUILD_END: bld-20261218T1310Z-7a8b9c0d | tests/test_smoke.py | verify settings room/area grid and pair actions row
