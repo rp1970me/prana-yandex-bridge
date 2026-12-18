@@ -1,26 +1,26 @@
-# FILE_BUILD: bld-20261215T1135Z-7a4e1c90 | src/config.py
+# FILE_BUILD: bld-20261218T1210Z-2b3c4d5e | src/config.py
 import os
 from datetime import timedelta, timezone, tzinfo
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 SECRET_KEY = os.environ.get("SECRET_KEY", "").strip()
+SETTINGS_PIN = os.environ.get("SETTINGS_PIN", "1234").strip()
 DEBUG_MODE = os.environ.get("DEBUG", "false").lower() in ("true", "1", "yes", "on")
 
-PRANA_API_BASE = os.environ.get("PRANA_API_BASE", "https://iot.sensesaytech.com").rstrip("/")
-PRANA_EMAIL = os.environ.get("PRANA_EMAIL", "").strip()
-PRANA_PASSWORD = os.environ.get("PRANA_PASSWORD", "")
+HA_URL = (os.environ.get("HA_URL", "").strip() or "http://supervisor/core").rstrip("/")
+HA_TOKEN = (
+    os.environ.get("HA_TOKEN", "").strip()
+    or os.environ.get("SUPERVISOR_TOKEN", "").strip()
+)
 
-TUYA_API_BASE = os.environ.get("TUYA_API_BASE", "https://openapi.tuyaeu.com").rstrip("/")
-TUYA_CLIENT_ID = os.environ.get("TUYA_CLIENT_ID", "")
-TUYA_SECRET = os.environ.get("TUYA_SECRET", "")
-
-S3_MOUNT_DIR = Path(os.environ.get("S3_MOUNT_DIR", "/function/storage/s3"))
-LOGS_DIR = S3_MOUNT_DIR / "logs"
-
-YDB_ENDPOINT = os.environ.get("YDB_ENDPOINT", "").strip()
-YDB_DATABASE = os.environ.get("YDB_DATABASE", "").strip()
+LOCAL_DB_PATH = Path(os.environ.get("LOCAL_DB_PATH", "/data/prana_local.db"))
+LOCAL_LOG_DIR = Path(os.environ.get("LOCAL_LOG_DIR", "/data/logs"))
 TELEMETRY_TTL_DAYS = int(os.environ.get("TELEMETRY_TTL_DAYS", "30"))
+
+LOCAL_HTTP_HOST = os.environ.get("LOCAL_HTTP_HOST", "0.0.0.0").strip() or "0.0.0.0"
+LOCAL_HTTP_PORT = int(os.environ.get("LOCAL_HTTP_PORT", "8099"))
+CRON_INTERVAL_SEC = max(30, int(os.environ.get("CRON_INTERVAL_SEC", "300")))
 
 TZ_NAME = os.environ.get("TZ_NAME", "Europe/Podgorica").strip() or "Europe/Podgorica"
 SUPPORTED_TIMEZONES = (
@@ -73,34 +73,4 @@ CO2_FRESHNESS_CUTOFF_SEC = float(os.environ.get("CO2_FRESHNESS_CUTOFF_SEC", "5.0
 PASSIVE_OUT_OF_WINDOW_POLL_INTERVAL_SEC = int(os.environ.get("PASSIVE_OUT_OF_WINDOW_POLL_INTERVAL_SEC", "600"))
 SETTINGS_COOKIE_NAME = "prana_settings_auth"
 SETTINGS_TOKEN_TTL_SEC = 31536000
-
-
-def _parse_csv_tuple(env_name: str, default: tuple[str, ...]) -> tuple[str, ...]:
-    raw = os.environ.get(env_name, "").strip()
-    if not raw:
-        return default
-    items = tuple(p.strip().lower() for p in raw.split(",") if p.strip())
-    return items or default
-
-
-TUYA_CO2_SENSOR_CATEGORIES = _parse_csv_tuple("TUYA_CO2_SENSOR_CATEGORIES", ("co2bj", "hjjcy"))
-TUYA_CO2_SENSOR_KEYWORDS = _parse_csv_tuple("TUYA_CO2_SENSOR_KEYWORDS", ("co2",))
-
-PRESET_BUTTONS = {
-    "quiet": [41, 31],
-    "low": [42, 33],
-    "medium": [45, 36],
-    "high": [47, 38],
-    "turbo": [7],
-}
-
-PRESET_COORDS = {
-    "quiet": (1, 1),
-    "low": (2, 3),
-    "medium": (5, 6),
-    "high": (7, 8),
-    "turbo": (10, 10),
-}
-
-BUTTONS_TO_SPEED = {tuple(btns): speed for speed, btns in PRESET_BUTTONS.items()}
-# BUILD_END: bld-20261215T1135Z-7a4e1c90 | src/config.py | narrow ZoneInfo exceptions in resolve_timezone
+# BUILD_END: bld-20261218T1210Z-2b3c4d5e | src/config.py | switch config to local HA, SQLite, HTTP runner and PIN auth

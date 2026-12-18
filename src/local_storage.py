@@ -1,13 +1,35 @@
-# FILE_BUILD: bld-20261218T1115Z-1a2b3c4d | src/local_storage.py
+# FILE_BUILD: bld-20261218T1210Z-2b3c4d5e | src/local_storage.py
+import json
 import math
 import os
+import re
 import sqlite3
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 
-from utils import parse_utc_dt
+from config import (
+    AUTO_SPEED_GREEN,
+    AUTO_SPEED_RED,
+    AUTO_SPEED_YELLOW,
+    CO2_HYSTERESIS_PPM,
+    CO2_IGNORE_NEGATIVE_SLOPE,
+    CO2_LOOK_AHEAD_MINUTES,
+    CO2_MIN_HOLD_MINUTES,
+    CO2_MIN_POINTS,
+    CO2_MIN_R2,
+    CO2_MIN_SLOPE_PPM_H,
+    CO2_PREDICTIVE_ENABLED,
+    CO2_RED_PPM,
+    CO2_WINDOW_MINUTES,
+    CO2_YELLOW_PPM,
+    LOCAL_LOG_DIR,
+    SUPPORTED_TIMEZONES,
+    TZ_NAME,
+    resolve_timezone,
+)
+from utils import normalize_hhmm, parse_hhmm_tuple, parse_utc_dt, sanitize_for_log
 
 DEFAULT_LOCAL_DB_PATH = os.environ.get("LOCAL_DB_PATH", "/data/prana_local.db")
 
@@ -124,6 +146,8 @@ class StateStore:
                     co2_level TEXT,
                     temperature REAL,
                     humidity REAL,
+                    defrost INTEGER,
+                    entity_mapping_json TEXT,
                     last_command_at TEXT,
                     updated_at TEXT
                 );
@@ -211,6 +235,11 @@ class StateStore:
                 );
                 """
             )
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(prana_device_states)").fetchall()}
+            if "defrost" not in cols:
+                conn.execute("ALTER TABLE prana_device_states ADD COLUMN defrost INTEGER;")
+            if "entity_mapping_json" not in cols:
+                conn.execute("ALTER TABLE prana_device_states ADD COLUMN entity_mapping_json TEXT;")
             conn.commit()
 
     def health_check(self) -> dict[str, Any]:
@@ -248,6 +277,16 @@ class StateStore:
 
     @staticmethod
     def _row_to_device_state(row: sqlite3.Row) -> dict[str, Any]:
+        raw_map = row["entity_mapping_json"] if "entity_mapping_json" in row.keys() else None
+        entity_mapping: dict[str, str] = {}
+        if isinstance(raw_map, str) and raw_map.strip():
+            try:
+                parsed = json.loads(raw_map)
+                if isinstance(parsed, dict):
+                    entity_mapping = {str(k): str(v) for k, v in parsed.items() if str(v or "").strip()}
+            except (json.JSONDecodeError, TypeError, ValueError):
+                entity_mapping = {}
+        defrost_val = _row_bool(row["defrost"]) if "defrost" in row.keys() else None
         return {
             "device_id": row["device_id"],
             "device_name": row["device_name"] or "",
@@ -255,9 +294,11 @@ class StateStore:
             "prana_ha_device_name": row["prana_ha_device_name"] or "",
             "sensor_ha_device_id": row["sensor_ha_device_id"] or "",
             "sensor_ha_device_name": row["sensor_ha_device_name"] or "",
+            "entity_mapping": entity_mapping,
             "auto_co2": _row_bool(row["auto_co2"]),
             "vacation_mode": _row_bool(row["vacation_mode"]),
             "mini_heater": _row_bool(row["mini_heater"]),
+            "defrost": defrost_val,
             "is_on": _row_bool(row["is_on"]),
             "speed": row["speed"],
             "co2_ppm": _opt_float(row["co2_ppm"]),
@@ -289,6 +330,12 @@ class StateStore:
             existing = self.get_device_state(device_id) or {}
             merged = {**existing, **data, "device_id": str(device_id)}
             conn = self._get_conn()
+            raw_map = merged.get("entity_mapping")
+            if isinstance(raw_map, dict):
+                clean_map = {str(k): str(v).strip() for k, v in raw_map.items() if str(v or "").strip()}
+                map_json = json.dumps(clean_map, ensure_ascii=False)
+            else:
+                map_json = str(merged.get("entity_mapping_json") or "{}")
             conn.execute(
                 """
                 INSERT INTO prana_device_states (
@@ -297,9 +344,10 @@ class StateStore:
                     sensor_ha_device_id, sensor_ha_device_name,
                     auto_co2, vacation_mode, mini_heater, is_on, speed,
                     co2_ppm, co2_level, temperature, humidity,
+                    defrost, entity_mapping_json,
                     last_command_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(device_id) DO UPDATE SET
                     device_name = excluded.device_name,
                     prana_ha_device_id = excluded.prana_ha_device_id,
@@ -315,6 +363,8 @@ class StateStore:
                     co2_level = excluded.co2_level,
                     temperature = excluded.temperature,
                     humidity = excluded.humidity,
+                    defrost = excluded.defrost,
+                    entity_mapping_json = excluded.entity_mapping_json,
                     last_command_at = excluded.last_command_at,
                     updated_at = excluded.updated_at
                 """,
@@ -334,6 +384,8 @@ class StateStore:
                     merged.get("co2_level"),
                     _opt_float(merged.get("temperature")),
                     _opt_float(merged.get("humidity")),
+                    _opt_bool_int(merged.get("defrost")),
+                    map_json,
                     _to_utc_iso(merged["last_command_at"]) if merged.get("last_command_at") else None,
                     now_utc,
                 ),
@@ -724,4 +776,297 @@ class StateStore:
             cur = conn.execute("DELETE FROM prana_room_profiles WHERE profile_id = ?", (str(profile_id),))
             conn.commit()
             return cur.rowcount > 0
-# BUILD_END: bld-20261218T1115Z-1a2b3c4d | src/local_storage.py | add thread-safe SQLite WAL StateStore for local branch
+
+    def load_telemetry_bounds(self, device_id: str) -> tuple[datetime | None, datetime | None]:
+        with self._lock:
+            row = self._get_conn().execute(
+                "SELECT MIN(ts) AS min_ts, MAX(ts) AS max_ts FROM prana_telemetry_points WHERE device_id = ?",
+                (str(device_id),),
+            ).fetchone()
+            if row is None:
+                return None, None
+            return parse_utc_dt(row["min_ts"]), parse_utc_dt(row["max_ts"])
+
+    def load_recent_co2_points(
+        self,
+        device_id: str,
+        window_minutes: int,
+        min_ts: Any = None,
+    ) -> list[tuple[datetime, float]]:
+        now_utc = datetime.now(timezone.utc)
+        cutoff_dt = now_utc - timedelta(minutes=max(5, int(window_minutes)))
+        min_dt = parse_utc_dt(min_ts)
+        if min_dt is not None and min_dt > cutoff_dt:
+            cutoff_dt = min_dt
+        cutoff_iso = cutoff_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self._lock:
+            rows = self._get_conn().execute(
+                """
+                SELECT ts, co2_ppm FROM prana_telemetry_points
+                WHERE device_id = ? AND ts >= ? AND co2_ppm IS NOT NULL
+                ORDER BY ts ASC
+                """,
+                (str(device_id), cutoff_iso),
+            ).fetchall()
+        out: list[tuple[datetime, float]] = []
+        for r in rows:
+            dt = parse_utc_dt(r["ts"])
+            val = _opt_float(r["co2_ppm"])
+            if dt is not None and val is not None and val > 0:
+                out.append((dt, val))
+        return out
+
+    def get_tz_name(self) -> str:
+        val = str(self.get_setting("tz_name", TZ_NAME) or TZ_NAME).strip()
+        return val if val in SUPPORTED_TIMEZONES else TZ_NAME
+
+    def set_tz_name(self, tz_name: str) -> str:
+        clean = str(tz_name or "").strip()
+        if clean not in SUPPORTED_TIMEZONES:
+            raise ValueError(f"Unsupported timezone: {clean}")
+        self.set_setting("tz_name", clean)
+        return clean
+
+    def get_tz(self) -> tzinfo:
+        return resolve_timezone(self.get_tz_name())
+
+    def get_or_default_rule(self, device_id: str, device_name: str = "", ensure_row: bool = False) -> dict[str, Any]:
+        existing = self.get_rule(device_id)
+        base = default_regulation_rule(device_id, device_name=device_name)
+        if existing is not None:
+            merged = {k: (existing.get(k) if existing.get(k) is not None else v) for k, v in base.items()}
+            merged["window_start"] = str(existing.get("window_start") or "")
+            merged["window_end"] = str(existing.get("window_end") or "")
+            merged["profile_id"] = str(existing.get("profile_id") or "")
+            merged["device_name"] = str(existing.get("device_name") or device_name or device_id)
+            return merged
+        if ensure_row:
+            self.upsert_rule(device_id, base)
+        return base
+
+    def apply_room_profile(self, device_id: str, profile_id: str) -> dict[str, Any] | None:
+        prof = self.get_profile(profile_id)
+        if prof is None:
+            return None
+        dev = self.get_device_state(device_id)
+        dev_name = str((dev or {}).get("device_name") or device_id)
+        rule = self.get_or_default_rule(device_id, device_name=dev_name, ensure_row=False)
+        for k in _RULE_PROFILE_KEYS:
+            if prof.get(k) is not None:
+                rule[k] = prof[k]
+        rule["window_start"] = str(prof.get("window_start") or "")
+        rule["window_end"] = str(prof.get("window_end") or "")
+        rule["profile_id"] = str(profile_id)
+        rule["device_name"] = dev_name
+        self.upsert_rule(device_id, rule)
+        return rule
+
+    def save_room_profile_from_device(
+        self,
+        device_id: str,
+        profile_name: str,
+        description: str = "",
+        profile_id: str = "",
+    ) -> dict[str, Any]:
+        dev = self.get_device_state(device_id)
+        dev_name = str((dev or {}).get("device_name") or device_id)
+        rule = self.get_or_default_rule(device_id, device_name=dev_name, ensure_row=False)
+        slug = re.sub(r"[^a-z0-9_-]+", "_", str(profile_name or "").strip().lower()).strip("_")
+        pid = str(profile_id or slug or f"prof_{int(datetime.now(timezone.utc).timestamp())}")
+        payload = {
+            "profile_id": pid,
+            "profile_name": str(profile_name or pid).strip(),
+            "description": str(description or "").strip(),
+            **{k: rule.get(k) for k in _RULE_PROFILE_KEYS},
+            "window_start": str(rule.get("window_start") or ""),
+            "window_end": str(rule.get("window_end") or ""),
+        }
+        self.upsert_profile(pid, payload)
+        rule["profile_id"] = pid
+        self.upsert_rule(device_id, rule)
+        return self.get_profile(pid) or payload
+
+
+_RULE_PROFILE_KEYS = (
+    "predictive_enabled",
+    "yellow_ppm",
+    "red_ppm",
+    "hysteresis_ppm",
+    "window_minutes",
+    "look_ahead_minutes",
+    "min_r2",
+    "min_slope_ppm_h",
+    "min_hold_minutes",
+    "min_points",
+    "ignore_negative_slope",
+    "speed_green",
+    "speed_yellow",
+    "speed_red",
+    "window_start",
+    "window_end",
+)
+
+
+def default_regulation_rule(device_id: str, device_name: str = "") -> dict[str, Any]:
+    return {
+        "device_id": str(device_id),
+        "device_name": str(device_name or device_id),
+        "profile_id": "",
+        "predictive_enabled": bool(CO2_PREDICTIVE_ENABLED),
+        "yellow_ppm": float(CO2_YELLOW_PPM),
+        "red_ppm": float(CO2_RED_PPM),
+        "hysteresis_ppm": float(CO2_HYSTERESIS_PPM),
+        "window_minutes": int(CO2_WINDOW_MINUTES),
+        "look_ahead_minutes": int(CO2_LOOK_AHEAD_MINUTES),
+        "min_r2": float(CO2_MIN_R2),
+        "min_slope_ppm_h": float(CO2_MIN_SLOPE_PPM_H),
+        "min_hold_minutes": int(CO2_MIN_HOLD_MINUTES),
+        "min_points": int(CO2_MIN_POINTS),
+        "ignore_negative_slope": bool(CO2_IGNORE_NEGATIVE_SLOPE),
+        "speed_green": str(AUTO_SPEED_GREEN),
+        "speed_yellow": str(AUTO_SPEED_YELLOW),
+        "speed_red": str(AUTO_SPEED_RED),
+        "window_start": "",
+        "window_end": "",
+    }
+
+
+def compute_next_window_boundary_utc(
+    now_local: datetime,
+    window_start: str,
+    window_end: str,
+    target_boundary: str = "end",
+) -> datetime | None:
+    hhmm = normalize_hhmm(window_end if target_boundary == "end" else window_start)
+    parsed = parse_hhmm_tuple(hhmm)
+    if parsed is None:
+        return None
+    hh, mm = parsed
+    cand = now_local.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    if cand <= now_local:
+        cand += timedelta(days=1)
+    return cand.astimezone(timezone.utc)
+
+
+def resolve_effective_window(
+    now_local: datetime,
+    window_start: str,
+    window_end: str,
+    lh_state: dict[str, Any] | None = None,
+    now_utc: datetime | None = None,
+) -> dict[str, Any]:
+    s_norm = normalize_hhmm(window_start)
+    e_norm = normalize_hhmm(window_end)
+    s_parsed = parse_hhmm_tuple(s_norm)
+    e_parsed = parse_hhmm_tuple(e_norm)
+    if s_parsed is None or e_parsed is None or s_parsed == e_parsed:
+        schedule_in_window = True
+    else:
+        sm = s_parsed[0] * 60 + s_parsed[1]
+        em = e_parsed[0] * 60 + e_parsed[1]
+        cm = now_local.hour * 60 + now_local.minute
+        schedule_in_window = (sm <= cm < em) if sm < em else (cm >= sm or cm < em)
+
+    cur_utc = now_utc or now_local.astimezone(timezone.utc)
+    lh = lh_state if isinstance(lh_state, dict) else {}
+    mode = str(lh.get("window_override_mode") or "").strip().lower()
+    until_dt = parse_utc_dt(lh.get("window_override_until"))
+    override_active = False
+    override_expired = False
+
+    if mode in ("force_in", "force_out"):
+        if until_dt is not None and cur_utc >= until_dt:
+            override_expired = True
+            mode = ""
+        else:
+            override_active = True
+
+    if override_active and mode == "force_in":
+        in_window = True
+    elif override_active and mode == "force_out":
+        in_window = False
+    else:
+        in_window = schedule_in_window
+
+    return {
+        "in_window": in_window,
+        "schedule_in_window": schedule_in_window,
+        "override_active": override_active,
+        "override_mode": mode if override_active else "",
+        "override_until": until_dt.strftime("%Y-%m-%dT%H:%M:%SZ") if (override_active and until_dt) else None,
+        "override_expired": override_expired,
+    }
+
+
+def diff_prana_rule_from_profile(rule: dict[str, Any], prof: dict[str, Any]) -> list[str]:
+    diffs: list[str] = []
+    for k in _RULE_PROFILE_KEYS:
+        rv = rule.get(k)
+        pv = prof.get(k)
+        if k in ("window_start", "window_end", "speed_green", "speed_yellow", "speed_red"):
+            if str(rv or "").strip() != str(pv or "").strip():
+                diffs.append(k)
+        elif k in ("predictive_enabled", "ignore_negative_slope"):
+            if bool(rv) != bool(pv):
+                diffs.append(k)
+        else:
+            try:
+                if abs(float(rv) - float(pv)) > 1e-6:
+                    diffs.append(k)
+            except (TypeError, ValueError):
+                if rv != pv:
+                    diffs.append(k)
+    return diffs
+
+
+def is_prana_rule_matching_profile(rule: dict[str, Any], prof: dict[str, Any]) -> bool:
+    return len(diff_prana_rule_from_profile(rule, prof)) == 0
+
+
+def device_row_to_ui_dict(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": row["device_id"],
+        "name": row.get("device_name") or row["device_id"],
+        "prana_ha_device_id": row.get("prana_ha_device_id") or "",
+        "prana_ha_device_name": row.get("prana_ha_device_name") or "",
+        "sensor_ha_device_id": row.get("sensor_ha_device_id") or "",
+        "sensor_ha_device_name": row.get("sensor_ha_device_name") or "",
+        "entity_mapping": row.get("entity_mapping") or {},
+        "co2_source": "ha" if row.get("sensor_ha_device_id") or (row.get("entity_mapping") or {}).get("co2_sensor") else "none",
+        "auto_co2": True if row.get("auto_co2") is None else bool(row.get("auto_co2")),
+        "vacation_mode": bool(row.get("vacation_mode", False)),
+        "updated_at": row.get("updated_at"),
+        "state": {
+            "is_on": bool(row.get("is_on", False)),
+            "speed": row.get("speed") or "quiet",
+            "mini_heater": bool(row.get("mini_heater", False)),
+            "defrost": bool(row.get("defrost", False)),
+            "last_command_at": row.get("last_command_at"),
+        },
+        "last_sensor": {
+            "co2_ppm": row.get("co2_ppm"),
+            "co2_level": row.get("co2_level"),
+            "temperature": row.get("temperature"),
+            "humidity": row.get("humidity"),
+            "updated_at": row.get("updated_at"),
+        },
+    }
+
+
+def append_log(event_type: str, details: dict[str, Any] | None = None, level: str = "info") -> None:
+    payload = {
+        "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "level": str(level or "info"),
+        "event": str(event_type),
+        "details": sanitize_for_log(details or {}),
+    }
+    line = json.dumps(payload, ensure_ascii=False)
+    print(line, flush=True)
+    try:
+        LOCAL_LOG_DIR.mkdir(parents=True, exist_ok=True)
+        with (LOCAL_LOG_DIR / "prana.jsonl").open("a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        pass
+
+# BUILD_END: bld-20261218T1210Z-2b3c4d5e | src/local_storage.py | extend SQLite StateStore with entity_mapping, profiles, bounds and logging

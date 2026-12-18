@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1115Z-1a2b3c4d | src/ha_client.py
+# FILE_BUILD: bld-20261218T1210Z-2b3c4d5e | src/ha_client.py
 import base64
 import json
 import math
@@ -305,6 +305,32 @@ class DeviceGateway:
         return devices, entities, areas
 
     @staticmethod
+    def _summarize_entities(
+        entities: list[dict[str, Any]],
+        states_by_id: dict[str, dict[str, Any]],
+    ) -> list[dict[str, str]]:
+        out: list[dict[str, str]] = []
+        for ent in entities:
+            eid = str(ent.get("entity_id") or "")
+            if not eid:
+                continue
+            domain = eid.split(".", 1)[0]
+            st = states_by_id.get(eid) or {}
+            attrs = st.get("attributes") or {}
+            out.append(
+                {
+                    "entity_id": eid,
+                    "domain": domain,
+                    "device_class": str(attrs.get("device_class") or ent.get("original_device_class") or "").lower(),
+                    "unit": str(attrs.get("unit_of_measurement") or ""),
+                    "name": str(attrs.get("friendly_name") or ent.get("name") or ent.get("original_name") or eid),
+                    "state": str(st.get("state") or ""),
+                }
+            )
+        out.sort(key=lambda x: x["entity_id"])
+        return out
+
+    @staticmethod
     def _classify_prana_entities(
         entities: list[dict[str, Any]],
         states_by_id: dict[str, dict[str, Any]],
@@ -402,6 +428,13 @@ class DeviceGateway:
             if "supply_fan" in prana_roles:
                 if area_id:
                     used_area_ids.add(area_id)
+                all_ents = self._summarize_entities(dev_ents, states_by_id)
+                fan_count = sum(1 for e in all_ents if e["domain"] == "fan")
+                needs_mapping = (
+                    "supply_fan" not in prana_roles
+                    or (fan_count > 2)
+                    or (fan_count == 2 and "extract_fan" not in prana_roles)
+                )
                 prana_devices.append(
                     {
                         "ha_device_id": dev_id,
@@ -409,6 +442,8 @@ class DeviceGateway:
                         "area_id": area_id,
                         "area_name": area_name,
                         "entities": prana_roles,
+                        "all_entities": all_ents,
+                        "needs_mapping": needs_mapping,
                     }
                 )
 
@@ -417,6 +452,18 @@ class DeviceGateway:
                 if area_id:
                     used_area_ids.add(area_id)
                 co2_st = states_by_id.get(climate_roles["co2_sensor"])
+                all_ents = self._summarize_entities(dev_ents, states_by_id)
+                co2_count = sum(
+                    1
+                    for e in all_ents
+                    if e["domain"] == "sensor" and (e["device_class"] == "carbon_dioxide" or e["unit"].lower() == "ppm")
+                )
+                temp_count = sum(
+                    1
+                    for e in all_ents
+                    if e["domain"] == "sensor" and e["device_class"] == "temperature" and "outside" not in e["entity_id"]
+                )
+                needs_mapping = ("co2_sensor" not in climate_roles) or co2_count > 1 or temp_count > 1
                 co2_devices.append(
                     {
                         "ha_device_id": dev_id,
@@ -425,6 +472,8 @@ class DeviceGateway:
                         "area_name": area_name,
                         "co2_ppm": _parse_ha_float((co2_st or {}).get("state")),
                         "entities": climate_roles,
+                        "all_entities": all_ents,
+                        "needs_mapping": needs_mapping,
                     }
                 )
 
@@ -446,18 +495,25 @@ class DeviceGateway:
         prana_ha_device_id: str,
         sensor_ha_device_id: str = "",
         catalog: dict[str, Any] | None = None,
+        entity_mapping: dict[str, str] | None = None,
     ) -> dict[str, str]:
-        cat = catalog if catalog is not None else self.list_available_devices()
         roles: dict[str, str] = {}
-        for dev in cat.get("prana_devices", []):
-            if dev.get("ha_device_id") == prana_ha_device_id:
-                roles.update(dev.get("entities") or {})
-                break
-        if sensor_ha_device_id:
-            for dev in cat.get("co2_devices", []):
-                if dev.get("ha_device_id") == sensor_ha_device_id:
+        if prana_ha_device_id or sensor_ha_device_id:
+            cat = catalog if catalog is not None else self.list_available_devices()
+            for dev in cat.get("prana_devices", []):
+                if dev.get("ha_device_id") == prana_ha_device_id:
                     roles.update(dev.get("entities") or {})
                     break
+            if sensor_ha_device_id:
+                for dev in cat.get("co2_devices", []):
+                    if dev.get("ha_device_id") == sensor_ha_device_id:
+                        roles.update(dev.get("entities") or {})
+                        break
+        if isinstance(entity_mapping, dict):
+            for role, eid in entity_mapping.items():
+                clean_eid = str(eid or "").strip()
+                if clean_eid:
+                    roles[str(role)] = clean_eid
         return roles
 
     def read_pair_telemetry(
@@ -560,4 +616,4 @@ class DeviceGateway:
             actions.append({"service": f"switch.{srv}", "entity_id": heater_eid, "ok": ok, **res})
 
         return all_ok, {"ok": all_ok, "actions": actions}
-# BUILD_END: bld-20261218T1115Z-1a2b3c4d | src/ha_client.py | add DeviceGateway for Home Assistant REST and WebSocket API
+# BUILD_END: bld-20261218T1210Z-2b3c4d5e | src/ha_client.py | support entity_mapping overrides and per-device entity catalogs

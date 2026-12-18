@@ -1,29 +1,42 @@
-# FILE_BUILD: bld-20261215T1035Z-a4c2e190 | src/utils.py
+# FILE_BUILD: bld-20261218T1210Z-2b3c4d5e | src/utils.py
 import math
 from datetime import datetime, timezone
-from typing import Any
+
+_SECRET_LOG_KEYS = (
+    "password",
+    "secret",
+    "token",
+    "access_token",
+    "refresh_token",
+    "authorization",
+    "cookie",
+    "pin",
+    "settings_pin",
+    "ha_token",
+    "supervisor_token",
+)
 
 
-def safe_float(val: Any, fallback: float) -> float:
+def safe_float(val: object, fallback: float) -> float:
     if val is None or isinstance(val, bool):
         return fallback
     try:
-        num = float(val)
+        num = float(val)  # type: ignore[arg-type]
         return num if math.isfinite(num) else fallback
     except (TypeError, ValueError):
         return fallback
 
 
-def safe_int(val: Any, fallback: int) -> int:
+def safe_int(val: object, fallback: int) -> int:
     if val is None or isinstance(val, bool):
         return fallback
     try:
-        return int(val)
+        return int(val)  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return fallback
 
 
-def parse_utc_dt(raw: Any) -> datetime | None:
+def parse_utc_dt(raw: object) -> datetime | None:
     if isinstance(raw, datetime):
         return raw.astimezone(timezone.utc) if raw.tzinfo else raw.replace(tzinfo=timezone.utc)
     if not isinstance(raw, str) or not raw.strip():
@@ -38,7 +51,7 @@ def parse_utc_dt(raw: Any) -> datetime | None:
         return None
 
 
-def parse_hhmm_tuple(hhmm: Any) -> tuple[int, int] | None:
+def parse_hhmm_tuple(hhmm: object) -> tuple[int, int] | None:
     s = str(hhmm or "").strip()
     if ":" not in s:
         return None
@@ -51,9 +64,67 @@ def parse_hhmm_tuple(hhmm: Any) -> tuple[int, int] | None:
     return None
 
 
-def parse_hhmm_minutes(hhmm: Any) -> int | None:
+def parse_hhmm_minutes(hhmm: object) -> int | None:
     parsed = parse_hhmm_tuple(hhmm)
     if parsed is None:
         return None
     return parsed[0] * 60 + parsed[1]
-# BUILD_END: bld-20261215T1035Z-a4c2e190 | src/utils.py | add shared safe_float, safe_int, parse_utc_dt, parse_hhmm helpers
+
+
+def normalize_hhmm(raw: object) -> str:
+    parsed = parse_hhmm_tuple(raw)
+    if parsed is None:
+        return ""
+    return f"{parsed[0]:02d}:{parsed[1]:02d}"
+
+
+def compute_co2_level(
+    co2_ppm: float,
+    prev_level: str | None = None,
+    yellow_ppm: float = 700.0,
+    red_ppm: float = 1300.0,
+    hysteresis_ppm: float = 50.0,
+) -> str:
+    if not math.isfinite(co2_ppm):
+        return prev_level or "green"
+    hyst = max(0.0, float(hysteresis_ppm))
+    y_thr = float(yellow_ppm)
+    r_thr = max(y_thr + 1.0, float(red_ppm))
+    prev = str(prev_level or "").strip().lower()
+
+    if prev == "red":
+        if co2_ppm >= r_thr - hyst:
+            return "red"
+        if co2_ppm >= y_thr - hyst:
+            return "yellow"
+        return "green"
+    if prev == "yellow":
+        if co2_ppm >= r_thr:
+            return "red"
+        if co2_ppm >= y_thr - hyst:
+            return "yellow"
+        return "green"
+
+    if co2_ppm >= r_thr:
+        return "red"
+    if co2_ppm >= y_thr:
+        return "yellow"
+    return "green"
+
+
+def sanitize_for_log(obj: object) -> object:
+    if isinstance(obj, dict):
+        out: dict[object, object] = {}
+        for k, v in obj.items():
+            ks = str(k).lower()
+            if any(sk in ks for sk in _SECRET_LOG_KEYS):
+                out[k] = "***" if v else ""
+            else:
+                out[k] = sanitize_for_log(v)
+        return out
+    if isinstance(obj, list):
+        return [sanitize_for_log(x) for x in obj]
+    if isinstance(obj, tuple):
+        return [sanitize_for_log(x) for x in obj]
+    return obj
+# BUILD_END: bld-20261218T1210Z-2b3c4d5e | src/utils.py | add sanitize_for_log, normalize_hhmm, compute_co2_level and remove unused imports

@@ -1,2 +1,1 @@
-ydb
-tzdata
+# Pure Python 3.12 standard library (no external pip dependencies required)

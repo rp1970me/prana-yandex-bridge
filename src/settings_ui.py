@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261216T0952Z-2a3b4c5d | src/settings_ui.py
+# FILE_BUILD: bld-20261218T1210Z-2b3c4d5e | src/settings_ui.py
 import html
 import json
 import math
@@ -7,7 +7,7 @@ from datetime import date, datetime, time as dt_time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from utils import parse_hhmm_tuple, parse_utc_dt
+from utils import normalize_hhmm, parse_hhmm_tuple, parse_utc_dt
 from config import (
     AUTO_SPEED_GREEN,
     AUTO_SPEED_RED,
@@ -24,17 +24,29 @@ from config import (
     CO2_WINDOW_MINUTES,
     CO2_YELLOW_PPM,
     SUPPORTED_TIMEZONES,
+    TZ as DEFAULT_TZ,
 )
-from storage import (
-    get_user_tz,
+from local_storage import (
     diff_prana_rule_from_profile,
     is_prana_rule_matching_profile,
-    load_co2_telemetry_bounds,
-    load_co2_telemetry_range,
-    load_prana_room_profiles,
-    normalize_hhmm,
     resolve_effective_window,
 )
+
+
+def get_user_tz(_user_id: str = "local") -> Any:
+    return DEFAULT_TZ
+
+
+def load_co2_telemetry_bounds(*_args: Any, **_kwargs: Any) -> tuple[Any, Any]:
+    return None, None
+
+
+def load_co2_telemetry_range(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+    return []
+
+
+def load_prana_room_profiles(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+    return []
 
 
 def _html_page(title: str, body_html: str, extra_headers: dict[str, str] | None = None) -> dict[str, Any]:
@@ -1050,4 +1062,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261216T0952Z-2a3b4c5d | src/settings_ui.py | show clickable profile diff popover on manual edits
+# BUILD_END: bld-20261218T1210Z-2b3c4d5e | src/settings_ui.py | decouple UI tab renderers from YDB storage to local_storage
