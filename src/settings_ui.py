@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1235Z-5e6f7a8b | src/settings_ui.py
+# FILE_BUILD: bld-20261218T1258Z-6f7a8b9c | src/settings_ui.py
 import html
 import json
 import math
@@ -760,9 +760,21 @@ def _build_available_intervals(
         max_d = datetime.now(active_tz).date()
         min_d = max_d
 
-    items: list[dict[str, Any]] = []
+    now_local = datetime.now(active_tz)
+    items: list[dict[str, Any]] = [
+        {
+            "key": "last24h",
+            "label": "Последние 24 часа",
+            "win_start": now_local - timedelta(hours=24),
+            "win_end": now_local,
+            "plot_start": now_local - timedelta(hours=24),
+            "plot_end": now_local,
+            "is_rolling": True,
+        }
+    ]
     cur_d = max_d
-    while cur_d >= min_d and len(items) < max(1, int(max_items)):
+    win_items = 0
+    while cur_d >= min_d and win_items < max(1, int(max_items)):
         win_s, win_e, label = _interval_bounds_for_date(cur_d, win_start, win_end, active_tz)
         items.append({
             "key": cur_d.isoformat(),
@@ -771,8 +783,10 @@ def _build_available_intervals(
             "win_end": win_e,
             "plot_start": win_s - timedelta(hours=1),
             "plot_end": win_e + timedelta(hours=1),
+            "is_rolling": False,
         })
         cur_d -= timedelta(days=1)
+        win_items += 1
     return items
 
 
@@ -929,8 +943,9 @@ def _render_co2_history_svg(
 
         poly_coords = " ".join(f"{sx(dt_loc):.1f},{sy(c_val):.1f}" for dt_loc, c_val, _, _ in local_pts)
         svg_parts.append(f'<polyline fill="none" stroke="#1d4ed8" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="{poly_coords}"/>')
+        pt_r = "3.5" if len(local_pts) <= 5 else "2.2"
         for dt_loc, c_val, _, _ in local_pts:
-            svg_parts.append(f'<circle cx="{sx(dt_loc):.1f}" cy="{sy(c_val):.1f}" r="2.2" fill="#1d4ed8"/>')
+            svg_parts.append(f'<circle cx="{sx(dt_loc):.1f}" cy="{sy(c_val):.1f}" r="{pt_r}" fill="#1d4ed8"/>')
 
     svg_parts.append("</svg>")
     stats = _compute_co2_history_stats(local_pts, yellow_ppm, win_start_local, win_end_local)
@@ -958,22 +973,57 @@ def _render_history_tab(
     bounds_loader = load_bounds_fn or load_co2_telemetry_bounds
     range_loader = load_range_fn or load_co2_telemetry_range
     min_ts, max_ts = preloaded_bounds if preloaded_bounds is not None else bounds_loader(user_id, dev_id, wait_timeout=1.5)
+    def _has_valid_co2(pts: list[dict[str, Any]]) -> bool:
+        for p in pts:
+            v = p.get("co2_ppm")
+            if v is None or isinstance(v, bool):
+                continue
+            try:
+                if math.isfinite(float(v)) and float(v) > 0:
+                    return True
+            except (TypeError, ValueError):
+                continue
+        return False
+
     intervals = _build_available_intervals(min_ts, max_ts, win_start, win_end, active_tz, max_items=8)
     req_int = str(q_params.get("interval") or q_params.get("date") or "").strip()
-    selected_int = next((it for it in intervals if it["key"] == req_int), intervals[0])
+    rolling_int = next((it for it in intervals if it.get("is_rolling")), intervals[0])
+    default_win_int = next((it for it in intervals if not it.get("is_rolling")), rolling_int)
+
+    if req_int:
+        selected_int = next((it for it in intervals if it["key"] == req_int), default_win_int)
+        points = range_loader(
+            user_id,
+            dev_id,
+            selected_int["plot_start"].astimezone(timezone.utc),
+            selected_int["plot_end"].astimezone(timezone.utc),
+            wait_timeout=2.0,
+        )
+    else:
+        selected_int = default_win_int
+        points = range_loader(
+            user_id,
+            dev_id,
+            selected_int["plot_start"].astimezone(timezone.utc),
+            selected_int["plot_end"].astimezone(timezone.utc),
+            wait_timeout=2.0,
+        )
+        if not _has_valid_co2(points) and selected_int["key"] != rolling_int["key"]:
+            r_points = range_loader(
+                user_id,
+                dev_id,
+                rolling_int["plot_start"].astimezone(timezone.utc),
+                rolling_int["plot_end"].astimezone(timezone.utc),
+                wait_timeout=2.0,
+            )
+            if _has_valid_co2(r_points):
+                selected_int = rolling_int
+                points = r_points
 
     win_s = selected_int["win_start"]
     win_e = selected_int["win_end"]
     plot_s = selected_int["plot_start"]
     plot_e = selected_int["plot_end"]
-
-    points = range_loader(
-        user_id,
-        dev_id,
-        plot_s.astimezone(timezone.utc),
-        plot_e.astimezone(timezone.utc),
-        wait_timeout=2.0,
-    )
 
     try:
         yellow_ppm = float(rule.get("yellow_ppm") if rule.get("yellow_ppm") is not None else 700.0)
@@ -1016,12 +1066,18 @@ def _render_history_tab(
 </form>"""
 
     win_desc = f"{win_start}–{win_end}" if (win_start and win_end) else "24/7"
-    sub_html = (
-        f'<div class="hist-sub">Интервал: <code>{html.escape(selected_int["label"])}</code> '
-        f'(масштаб ±1 ч, окно {html.escape(win_desc)}, пороги {int(round(yellow_ppm))} / {int(round(red_ppm))} ppm)</div>'
-    )
+    if selected_int.get("is_rolling"):
+        sub_html = (
+            f'<div class="hist-sub">Интервал: <code>{html.escape(selected_int["label"])}</code> '
+            f'(скользящее окно 24 ч, пороги {int(round(yellow_ppm))} / {int(round(red_ppm))} ppm)</div>'
+        )
+    else:
+        sub_html = (
+            f'<div class="hist-sub">Интервал: <code>{html.escape(selected_int["label"])}</code> '
+            f'(масштаб ±1 ч, окно {html.escape(win_desc)}, пороги {int(round(yellow_ppm))} / {int(round(red_ppm))} ppm)</div>'
+        )
 
-    if not points:
+    if not _has_valid_co2(points):
         chart_html = '<div class="hist-chart-wrap"><p class="meta" style="margin:12px 4px">Нет данных телеметрии за выбранный интервал.</p></div>'
         stats = {"minmax": "—", "green_pct": "—", "on_pct": "—", "count": "0"}
     else:
@@ -1068,4 +1124,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261218T1235Z-5e6f7a8b | src/settings_ui.py | parse string timestamps in _prepare_co2_svg_points for SQLite telemetry
+# BUILD_END: bld-20261218T1258Z-6f7a8b9c | src/settings_ui.py | add last24h rolling history interval, auto-fallback when window is empty, highlight sparse points

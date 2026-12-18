@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1235Z-5e6f7a8b | tests/test_smoke.py
+# FILE_BUILD: bld-20261218T1258Z-6f7a8b9c | tests/test_smoke.py
 import base64
 import json
 import os
@@ -422,6 +422,18 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                     self.assertEqual(cab_rule["yellow_ppm"], 750.0)
                     self.assertEqual(cab_rule["predictive_enabled"], config.CO2_PREDICTIVE_ENABLED)
 
+                    # Out-of-window telemetry point -> history auto-falls back to last24h and renders point
+                    from datetime import datetime, timezone
+                    out_ts = datetime.now(timezone.utc).replace(hour=13, minute=0, second=0, microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+                    store.append_telemetry_point("cabinet", {"ts": out_ts, "co2_ppm": 432.0, "is_on": False})
+                    hist_auto = runner.dispatch_http_request(
+                        store, gw, "GET", "/settings", query_params={"tab": "history", "device_id": "cabinet"}, headers=auth_hdrs
+                    )
+                    self.assertEqual(hist_auto["statusCode"], 200)
+                    self.assertIn("Последние 24 часа", hist_auto["body"])
+                    self.assertIn("<svg", hist_auto["body"])
+                    self.assertIn('r="3.5"', hist_auto["body"])
+
                     api_rooms = runner.dispatch_http_request(store, gw, "GET", "/api/v1/rooms", headers=auth_hdrs)
                     self.assertEqual(api_rooms["statusCode"], 200)
                     self.assertEqual(len(json.loads(api_rooms["body"])["rooms"]), 1)
@@ -438,4 +450,4 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261218T1235Z-5e6f7a8b | tests/test_smoke.py | verify history SVG with string ts, light theme, params tab separation and /api/v1/cron/run
+# BUILD_END: bld-20261218T1258Z-6f7a8b9c | tests/test_smoke.py | verify last24h rolling history interval and sparse-point auto-fallback
