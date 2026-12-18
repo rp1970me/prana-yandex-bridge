@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1210Z-2b3c4d5e | src/local_auth.py
+# FILE_BUILD: bld-20261218T1235Z-5e6f7a8b | src/local_auth.py
 import base64
 import hashlib
 import hmac
@@ -94,8 +94,8 @@ def build_logout_cookie_header() -> str:
 
 def render_pin_login_page(error_msg: str = "", next_url: str = "/settings") -> str:
     err_html = (
-        f'<div style="background:#3b1d24;border:1px solid #ef4444;color:#fecaca;padding:10px 12px;'
-        f'border-radius:10px;margin-bottom:14px;font-size:13px;">{html.escape(error_msg)}</div>'
+        f'<div style="background:#ffebe9;border:1px solid #ff8182;color:#a40e26;padding:10px 12px;'
+        f'border-radius:8px;margin-bottom:14px;font-size:13px;">{html.escape(error_msg)}</div>'
         if error_msg
         else ""
     )
@@ -108,18 +108,18 @@ def render_pin_login_page(error_msg: str = "", next_url: str = "/settings") -> s
 <title>Prana Local — Вход</title>
 <link rel="icon" type="image/x-icon" href="/favicon.ico">
 <style>
-  body{{margin:0;background:#0f172a;color:#e2e8f0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  body{{margin:0;background:#f7f8fa;color:#1f2328;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
        display:flex;align-items:center;justify-content:center;min-height:100vh;padding:16px;box-sizing:border-box;}}
-  .card{{width:100%;max-width:340px;background:#1e293b;border:1px solid #334155;border-radius:16px;padding:24px;
-        box-shadow:0 16px 40px rgba(0,0,0,.45);}}
-  h1{{margin:0 0 8px 0;font-size:18px;color:#f8fafc;display:flex;align-items:center;gap:8px;}}
-  p{{margin:0 0 18px 0;font-size:13px;color:#94a3b8;line-height:1.4;}}
-  label{{display:block;font-size:12px;color:#94a3b8;margin-bottom:6px;}}
-  input{{width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid #475569;
-        background:#0f172a;color:#f8fafc;font-size:18px;letter-spacing:4px;text-align:center;margin-bottom:14px;}}
-  button{{width:100%;padding:12px;border-radius:10px;border:0;background:#0284c7;color:#fff;
+  .card{{width:100%;max-width:340px;background:#ffffff;border:1px solid #d0d7de;border-radius:12px;padding:24px;
+        box-shadow:0 4px 16px rgba(0,0,0,.06);}}
+  h1{{margin:0 0 8px 0;font-size:18px;color:#1f2328;display:flex;align-items:center;gap:8px;}}
+  p{{margin:0 0 18px 0;font-size:13px;color:#57606a;line-height:1.4;}}
+  label{{display:block;font-size:12px;font-weight:600;color:#24292f;margin-bottom:6px;}}
+  input{{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #d0d7de;
+        background:#ffffff;color:#1f2328;font-size:18px;letter-spacing:4px;text-align:center;margin-bottom:14px;}}
+  button{{width:100%;padding:10px;border-radius:8px;border:0;background:#1f6feb;color:#fff;
          font-size:14px;font-weight:600;cursor:pointer;}}
-  button:hover{{background:#0369a1;}}
+  button:hover{{background:#1a5fd0;}}
 </style>
 </head>
 <body>
@@ -137,4 +137,4 @@ def render_pin_login_page(error_msg: str = "", next_url: str = "/settings") -> s
   </div>
 </body>
 </html>"""
-# BUILD_END: bld-20261218T1210Z-2b3c4d5e | src/local_auth.py | add lightweight PIN authentication and signed session cookie
+# BUILD_END: bld-20261218T1235Z-5e6f7a8b | src/local_auth.py | switch PIN login page to unified light theme

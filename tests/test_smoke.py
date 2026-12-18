@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1225Z-4d5e6f7a | tests/test_smoke.py
+# FILE_BUILD: bld-20261218T1235Z-5e6f7a8b | tests/test_smoke.py
 import base64
 import json
 import os
@@ -330,14 +330,43 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                     self.assertEqual(tz_res["statusCode"], 303)
                     self.assertEqual(store.get_tz_name(), "Europe/Moscow")
 
-                    for tab in ("control", "profiles", "history", "settings"):
+                    store.append_telemetry_point(
+                        "cabinet",
+                        {
+                            "ts": "2026-12-18T12:00:00Z",
+                            "device_name": "Cabinet",
+                            "co2_ppm": 650.0,
+                            "temperature_c": 22.5,
+                            "humidity_pct": 45.0,
+                            "target_speed": "low",
+                            "applied_speed": "low",
+                            "is_on": True,
+                            "mini_heater": False,
+                            "defrost": False,
+                            "status": "ok",
+                        },
+                    )
+                    for tab in ("control", "profiles", "params", "history", "settings"):
                         t_res = runner.dispatch_http_request(
                             store, gw, "GET", "/settings", query_params={"tab": tab}, headers=auth_hdrs
                         )
                         self.assertEqual(t_res["statusCode"], 200)
                         self.assertNotIn('name="action" value="logout"', t_res["body"])
+                        self.assertNotIn("#0f172a", t_res["body"])
                         if tab == "settings":
                             self.assertIn('<select name="tz_name"', t_res["body"])
+                            self.assertNotIn('<table class="ptbl">', t_res["body"])
+                        if tab == "params":
+                            self.assertIn('<table class="ptbl">', t_res["body"])
+                        if tab == "history":
+                            self.assertIn("<svg ", t_res["body"])
+
+                    with patch.object(gw, "call_service", return_value=(True, {"status": 200, "resp": []})):
+                        cron_res = runner.dispatch_http_request(
+                            store, gw, "POST", "/api/v1/cron/run", headers=auth_hdrs
+                        )
+                    self.assertEqual(cron_res["statusCode"], 200)
+                    self.assertTrue(json.loads(cron_res["body"])["ok"])
 
                     with patch.object(gw, "call_service", return_value=(True, {"status": 200, "resp": []})) as mock_srv:
                         cmd_res = runner.dispatch_http_request(
@@ -409,4 +438,4 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261218T1225Z-4d5e6f7a | tests/test_smoke.py | verify UI control_cmd, control_modes and control_params POST handlers
+# BUILD_END: bld-20261218T1235Z-5e6f7a8b | tests/test_smoke.py | verify history SVG with string ts, light theme, params tab separation and /api/v1/cron/run

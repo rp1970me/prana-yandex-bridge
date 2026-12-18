@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1225Z-4d5e6f7a | src/web_ui.py
+# FILE_BUILD: bld-20261218T1235Z-5e6f7a8b | src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -64,6 +64,7 @@ def _render_nav_header(active_tab: str, req_dev_id: str) -> str:
     tabs = [
         ("control", "Управление"),
         ("profiles", "Профили"),
+        ("params", "Параметры"),
         ("history", "История"),
     ]
     nav_links = []
@@ -252,7 +253,7 @@ def _render_ha_pair_settings_tab(
         <details class="mapping-box"{mapping_open}>
           <summary>Сопоставление сущностей (маппинг ролей)</summary>
           {mapping_hint}
-          <div class="grid2">{"".join(role_rows_html)}</div>
+          <div class="mapping-grid">{"".join(role_rows_html)}</div>
         </details>
         <div style="margin-top:12px;">
           <button type="submit" class="btn-primary">Сохранить пару</button>
@@ -263,7 +264,7 @@ def _render_ha_pair_settings_tab(
     """
 
     tz_card = f"""
-    <div class="card">
+    <div class="card" style="margin-top:12px;">
       <h2>Часовой пояс</h2>
       <form method="post" action="/settings?tab=settings" class="inline-form">
         <input type="hidden" name="action" value="save_timezone">
@@ -274,11 +275,7 @@ def _render_ha_pair_settings_tab(
     </div>
     """
 
-    params_html = ""
-    if ordered:
-        params_html = _render_device_params_tables(ordered, rules_by_id, lookahead_by_id, active_tz, selected_id)
-
-    return pair_card + tz_card + params_html
+    return pair_card + tz_card
 
 
 def _wrap_local_page(
@@ -292,23 +289,26 @@ def _wrap_local_page(
     nav = _render_nav_header(tab, req_dev_id)
     extra_css = """
     <style>
-      .topbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px;}
-      .brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:17px;}
+      .topbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;}
+      .brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:17px;color:#1f2328;}
       .brand-ico{width:24px;height:24px;border-radius:6px;}
-      .tabs{display:flex;flex-wrap:wrap;gap:6px;align-items:center;}
-      .tab{padding:7px 12px;border-radius:10px;text-decoration:none;color:#cbd5e1;background:#1e293b;border:1px solid #334155;font-size:13px;}
-      .tab.active{background:#0284c7;color:#fff;border-color:#0284c7;}
-      .btn-primary{padding:9px 14px;border-radius:10px;border:0;background:#0284c7;color:#fff;font-weight:600;cursor:pointer;}
-      .btn-danger{padding:9px 14px;border-radius:10px;border:0;background:#b91c1c;color:#fff;font-weight:600;cursor:pointer;}
-      .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;}
-      .field-row{display:flex;flex-direction:column;gap:4px;}
-      .field-row label{font-size:12px;color:#94a3b8;}
-      .field-row input,.field-row select{padding:8px 10px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#f8fafc;}
-      .mapping-box{margin-top:12px;padding:10px;border:1px solid #334155;border-radius:10px;background:#0f172a;}
-      .mapping-box summary{cursor:pointer;font-size:13px;font-weight:600;color:#e2e8f0;}
-      .hint{font-size:12px;color:#94a3b8;margin:8px 0;}
-      .warn-txt{color:#fbbf24;}
-      .banner-warn{padding:10px 12px;border-radius:10px;background:#451a03;border:1px solid #d97706;color:#fde68a;margin-bottom:12px;font-size:13px;}
+      .tabs{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0;border-bottom:0;padding-bottom:0;}
+      .btn-primary{padding:8px 14px;border-radius:8px;border:0;background:#1f6feb;color:#fff;font-weight:600;cursor:pointer;font-size:13.5px;width:auto;margin-top:0;}
+      .btn-danger{padding:8px 14px;border-radius:8px;border:0;background:#cf222e;color:#fff;font-weight:600;cursor:pointer;font-size:13.5px;width:auto;margin-top:0;}
+      .inline-form{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+      .inline-form select{width:auto;flex:1;min-width:180px;}
+      .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;align-items:end;}
+      .field-row{display:flex;flex-direction:column;gap:4px;min-width:0;}
+      .field-row label{font-size:12px;font-weight:600;color:#24292f;margin:0;}
+      .field-row input,.field-row select{width:100%;max-width:100%;box-sizing:border-box;padding:7px 9px;border-radius:8px;border:1px solid #d0d7de;background:#ffffff;color:#1f2328;font-size:13px;}
+      .mapping-box{margin-top:12px;padding:10px 12px;border:1px solid #d0d7de;border-radius:10px;background:#f6f8fa;}
+      .mapping-box summary{cursor:pointer;font-size:13px;font-weight:600;color:#1f2328;}
+      .mapping-grid{display:grid;grid-template-columns:1fr;gap:7px;margin-top:8px;}
+      .mapping-box .field-row label{font-size:11.5px;color:#57606a;font-weight:600;}
+      .mapping-box .field-row select{font-size:11.5px;padding:5px 8px;background:#ffffff;color:#1f2328;}
+      .hint{font-size:11.5px;color:#57606a;margin:6px 0;}
+      .warn-txt{color:#9a6700;font-weight:600;}
+      .banner-warn{padding:10px 12px;border-radius:8px;background:#fff8c5;border:1px solid #d4a72c;color:#6e4900;margin-bottom:12px;font-size:12.5px;}
     </style>
     """
     return _html_page("Prana Local", extra_css + toast_html + nav + inner_html, extra_headers=extra_headers)
@@ -328,7 +328,7 @@ def handle_settings_get(
         }
 
     tab = str(query_params.get("tab") or "control").strip().lower()
-    if tab not in ("control", "profiles", "history", "settings"):
+    if tab not in ("control", "profiles", "params", "history", "settings"):
         tab = "control"
     req_dev_id = str(query_params.get("device_id") or "").strip()
     area_filter = str(query_params.get("area_id") or "").strip()
@@ -347,6 +347,8 @@ def handle_settings_get(
             active_tz,
             load_profiles_fn=lambda _uid, **_kw: store.list_profiles(),
         )
+    elif tab == "params":
+        inner = _render_device_params_tables(devices, rules_by_id, lookahead_by_id, active_tz, req_dev_id)
     elif tab == "history":
         inner = _render_history_tab(
             "local",
@@ -610,4 +612,4 @@ def handle_settings_post(
         return _redirect(f"/settings?tab=profiles&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Профиль удалён')}")
 
     return _redirect(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261218T1225Z-4d5e6f7a | src/web_ui.py | align control_cmd, control_modes, control_params and profile POST handlers with UI forms
+# BUILD_END: bld-20261218T1235Z-5e6f7a8b | src/web_ui.py | unified light theme, compact mapping layout, separate params tab

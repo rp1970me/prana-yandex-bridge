@@ -1,6 +1,7 @@
-# FILE_BUILD: bld-20261218T1210Z-2b3c4d5e | src/runner.py
+# FILE_BUILD: bld-20261218T1235Z-5e6f7a8b | src/runner.py
 import base64
 import json
+import argparse
 import signal
 import threading
 import urllib.parse
@@ -23,8 +24,8 @@ _MANIFEST_JSON = json.dumps(
         "short_name": "Prana",
         "start_url": "/settings?tab=control",
         "display": "standalone",
-        "background_color": "#0f172a",
-        "theme_color": "#0f172a",
+        "background_color": "#f7f8fa",
+        "theme_color": "#1f6feb",
         "icons": [
             {"src": "/prana-192.png", "sizes": "192x192", "type": "image/png"},
             {"src": "/prana-512.png", "sizes": "512x512", "type": "image/png"},
@@ -151,6 +152,12 @@ def dispatch_http_request(
                 manual=True,
             )
             return _json_response(res, status_code=200 if res.get("ok") else 400)
+        if clean_path == "/api/v1/cron/run" and m == "POST":
+            res = run_cron_cycle(store, gateway)
+            if cron_status is not None:
+                cron_status["last_cron_at"] = res.get("ts")
+                cron_status["last_cron_ok"] = bool(res.get("ok"))
+            return _json_response(res, status_code=200 if res.get("ok") else 500)
         return _json_response({"ok": False, "error": "not_found"}, status_code=404)
 
     return {"statusCode": 404, "headers": {"Content-Type": "text/plain; charset=utf-8"}, "body": "Not found"}
@@ -207,9 +214,20 @@ def make_http_handler(
     return LocalRequestHandler
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="Prana Local Runner")
+    parser.add_argument("--once", action="store_true", help="Run a single cron cycle and exit")
+    args = parser.parse_args(argv)
+
     store = StateStore(LOCAL_DB_PATH)
     gateway = DeviceGateway()
+    if args.once:
+        try:
+            res = run_cron_cycle(store, gateway)
+            print(json.dumps(res, ensure_ascii=False))
+        finally:
+            store.close()
+        return
     cron_status: dict[str, Any] = {"last_cron_at": None, "last_cron_ok": None}
     cron_lock = threading.Lock()
     stop_event = threading.Event()
@@ -251,4 +269,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261218T1210Z-2b3c4d5e | src/runner.py | add autonomous HTTP server and 5-minute cron runner
+# BUILD_END: bld-20261218T1235Z-5e6f7a8b | src/runner.py | add --once CLI mode, POST /api/v1/cron/run and light manifest theme

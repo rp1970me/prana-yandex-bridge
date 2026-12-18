@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1225Z-4d5e6f7a | src/settings_ui.py
+# FILE_BUILD: bld-20261218T1235Z-5e6f7a8b | src/settings_ui.py
 import html
 import json
 import math
@@ -798,7 +798,13 @@ def _prepare_co2_svg_points(
         if raw_c is None or isinstance(raw_c, bool) or not math.isfinite(float(raw_c)) or float(raw_c) <= 0:
             continue
         c_val = float(raw_c)
-        dt_loc = pt["ts"].astimezone(active_tz)
+        raw_ts = pt.get("ts")
+        dt_utc = raw_ts if isinstance(raw_ts, datetime) else parse_utc_dt(raw_ts)
+        if dt_utc is None:
+            continue
+        if dt_utc.tzinfo is None:
+            dt_utc = dt_utc.replace(tzinfo=timezone.utc)
+        dt_loc = dt_utc.astimezone(active_tz)
         is_on = bool(pt.get("is_on", False))
         spd_raw = str(pt.get("applied_speed") or pt.get("target_speed") or "").strip().lower()
         co2_vals.append(c_val)
@@ -1062,4 +1068,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261218T1225Z-4d5e6f7a | src/settings_ui.py | remove legacy UYA label from control commands card
+# BUILD_END: bld-20261218T1235Z-5e6f7a8b | src/settings_ui.py | parse string timestamps in _prepare_co2_svg_points for SQLite telemetry
