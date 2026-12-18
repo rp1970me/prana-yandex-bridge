@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1020Z-a7e3c912 | tests/test_smoke.py
+# FILE_BUILD: bld-20261218T1035Z-7a2e4c19 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -1477,61 +1477,10 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
             self.assertEqual(caps["fan_speed"], "medium")
             self.assertEqual(caps["program"], "heat")
 
-    def test_rotate_tuya_project_workflow_and_script(self) -> None:
-        wf_path = ROOT_DIR / ".github" / "workflows" / "rotate-tuya-project.yml"
-        sc_path = ROOT_DIR / "scripts" / "rotate_tuya_project.py"
-        self.assertTrue(wf_path.exists())
-        self.assertTrue(sc_path.exists())
-        wf_txt = wf_path.read_text(encoding="utf-8")
-        sc_txt = sc_path.read_text(encoding="utf-8")
-        for fp_txt in (wf_txt, sc_txt):
-            flines = fp_txt.splitlines()
-            self.assertIn("FILE_BUILD:", flines[0])
-            self.assertIn("BUILD_END:", flines[-1])
-        self.assertIn("workflow_dispatch:", wf_txt)
-        self.assertIn("- backup", wf_txt)
-        self.assertIn("- primary", wf_txt)
-        self.assertIn("TUYA_PRIMARY_CLIENT_ID", wf_txt)
-        self.assertIn("TUYA_BACKUP_CLIENT_ID", wf_txt)
-        self.assertIn("scripts/rotate_tuya_project.py", wf_txt)
-        self.assertIn("UPSERT INTO base_secrets", sc_txt)
-        self.assertIn("TUYA_ROTATED_AT", sc_txt)
-
-        if str(ROOT_DIR / "scripts") not in sys.path:
-            sys.path.insert(0, str(ROOT_DIR / "scripts"))
-        import rotate_tuya_project
-
-        t_p, cid_p, sec_p, base_p = rotate_tuya_project.resolve_target_credentials({
-            "TARGET_PROJECT": "primary",
-            "PRIMARY_ID": "pid-1",
-            "PRIMARY_SECRET": "psec-1",
-            "PRIMARY_API_BASE": "https://openapi.tuyaeu.com/",
-        })
-        self.assertEqual((t_p, cid_p, sec_p, base_p), ("primary", "pid-1", "psec-1", "https://openapi.tuyaeu.com"))
-        t_b, cid_b, sec_b, base_b = rotate_tuya_project.resolve_target_credentials({
-            "TARGET_PROJECT": "backup",
-            "BACKUP_ID": "bid-2",
-            "BACKUP_SECRET": "bsec-2",
-        })
-        self.assertEqual((t_b, cid_b, sec_b, base_b), ("backup", "bid-2", "bsec-2", "https://openapi.tuyaeu.com"))
-        with self.assertRaises(SystemExit):
-            rotate_tuya_project.resolve_target_credentials({"TARGET_PROJECT": "backup"})
-
-        self.assertEqual(
-            rotate_tuya_project.normalize_ydb_endpoint("rpcs://ydb.serverless.yandexcloud.net:2135/?database=/ru-central1/x/y"),
-            "grpcs://ydb.serverless.yandexcloud.net:2135/",
-        )
-        self.assertEqual(
-            rotate_tuya_project.normalize_ydb_endpoint("rpc://localhost:2135?database=/local"),
-            "grpc://localhost:2135",
-        )
-        self.assertEqual(
-            rotate_tuya_project.normalize_ydb_endpoint(""),
-            rotate_tuya_project.DEFAULT_YDB_ENDPOINT,
-        )
-        self.assertIn("fail_fast=False", sc_txt)
-        self.assertIn("discovery_debug_details", sc_txt)
-
+    def test_local_branch_cloud_workflows_removed(self) -> None:
+        self.assertFalse((ROOT_DIR / ".github" / "workflows" / "smoke-qa.yml").exists())
+        self.assertFalse((ROOT_DIR / ".github" / "workflows" / "rotate-tuya-project.yml").exists())
+        self.assertFalse((ROOT_DIR / "scripts" / "rotate_tuya_project.py").exists())
 
     def test_config_no_predictable_secret_and_deploy_smoke_gate(self) -> None:
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
@@ -1555,17 +1504,15 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
         self.assertIn(f"{config.AUTO_SPEED_GREEN} / {config.AUTO_SPEED_YELLOW} / {config.AUTO_SPEED_RED}", html_out)
 
         deploy_yml = (ROOT_DIR / ".github/workflows/deploy.yml").read_text(encoding="utf-8")
+        self.assertIn("- local", deploy_yml)
         self.assertIn("tests/**", deploy_yml)
+        self.assertIn("py_compile", deploy_yml)
         self.assertIn("unittest discover -s tests", deploy_yml)
-        self.assertIn("Live API Gateway /v1.0 check", deploy_yml)
-        self.assertIn("/v1.0/user/devices", deploy_yml)
-        self.assertIn("/oauth/authorize", deploy_yml)
-        self.assertIn("/oauth/token", deploy_yml)
+        self.assertNotIn("yc serverless", deploy_yml)
+        self.assertNotIn("Live API Gateway", deploy_yml)
         self.assertIn("co2bj", config.TUYA_CO2_SENSOR_CATEGORIES)
         self.assertEqual(config.SETTINGS_COOKIE_NAME, "prana_settings_auth")
-        self.assertIn("Live /settings and tabs check", deploy_yml)
-        self.assertIn("SETTINGS_TEST_LOGIN", deploy_yml)
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261218T1020Z-a7e3c912 | tests/test_smoke.py | remove model settings.txt assertion after repo cleanup
+# BUILD_END: bld-20261218T1035Z-7a2e4c19 | tests/test_smoke.py | verify local branch CI isolation and removed cloud workflows
