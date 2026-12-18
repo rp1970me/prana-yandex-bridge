@@ -1,0 +1,563 @@
+# FILE_BUILD: bld-20261218T1115Z-1a2b3c4d | src/ha_client.py
+import base64
+import json
+import math
+import os
+import socket
+import ssl
+import struct
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any
+
+SPEED_TO_HA_PERCENT: dict[str, int] = {
+    "quiet": 10,
+    "low": 30,
+    "medium": 50,
+    "high": 70,
+    "turbo": 100,
+}
+
+HA_PRESET_TO_SPEED: dict[str, str] = {
+    "night": "quiet",
+    "boost": "turbo",
+}
+
+
+def speed_to_percent(speed: str | None) -> int | None:
+    key = str(speed or "").strip().lower()
+    if key in SPEED_TO_HA_PERCENT:
+        return SPEED_TO_HA_PERCENT[key]
+    return None
+
+
+def percent_to_speed(pct: Any, preset_mode: str | None = None) -> str | None:
+    preset_key = str(preset_mode or "").strip().lower()
+    if preset_key in HA_PRESET_TO_SPEED:
+        return HA_PRESET_TO_SPEED[preset_key]
+    if pct is None or isinstance(pct, bool):
+        return None
+    try:
+        val = float(pct)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(val) or val <= 0.0:
+        return None
+    best_speed = "low"
+    best_diff = 999.0
+    for name, target in SPEED_TO_HA_PERCENT.items():
+        diff = abs(val - float(target))
+        if diff < best_diff:
+            best_diff = diff
+            best_speed = name
+    return best_speed
+
+
+def _parse_ha_float(raw: Any) -> float | None:
+    if raw is None or isinstance(raw, bool):
+        return None
+    s = str(raw).strip().lower()
+    if not s or s in ("unavailable", "unknown", "none", "null", "nan"):
+        return None
+    try:
+        val = float(s)
+        return val if math.isfinite(val) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _is_state_available(state_obj: dict[str, Any] | None) -> bool:
+    if not isinstance(state_obj, dict):
+        return False
+    st = str(state_obj.get("state") or "").strip().lower()
+    return st not in ("", "unavailable", "unknown")
+
+
+def _ws_read_exact(sock: socket.socket, n: int) -> bytes:
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            raise ConnectionError("WebSocket connection closed unexpectedly")
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def _ws_send_frame(sock: socket.socket, payload: bytes, opcode: int = 0x1) -> None:
+    mask_key = os.urandom(4)
+    length = len(payload)
+    header = bytearray([0x80 | (opcode & 0x0F)])
+    if length < 126:
+        header.append(0x80 | length)
+    elif length < 65536:
+        header.append(0x80 | 126)
+        header.extend(struct.pack("!H", length))
+    else:
+        header.append(0x80 | 127)
+        header.extend(struct.pack("!Q", length))
+    header.extend(mask_key)
+    masked = bytes(b ^ mask_key[i % 4] for i, b in enumerate(payload))
+    sock.sendall(bytes(header) + masked)
+
+
+def _ws_recv_frame(sock: socket.socket) -> tuple[int, bytes]:
+    b1, b2 = _ws_read_exact(sock, 2)
+    opcode = b1 & 0x0F
+    masked = bool(b2 & 0x80)
+    length = b2 & 0x7F
+    if length == 126:
+        length = struct.unpack("!H", _ws_read_exact(sock, 2))[0]
+    elif length == 127:
+        length = struct.unpack("!Q", _ws_read_exact(sock, 8))[0]
+    mask_key = _ws_read_exact(sock, 4) if masked else b""
+    payload = _ws_read_exact(sock, length) if length > 0 else b""
+    if masked and mask_key:
+        payload = bytes(b ^ mask_key[i % 4] for i, b in enumerate(payload))
+    return opcode, payload
+
+
+def _ws_recv_text(sock: socket.socket) -> str:
+    chunks: list[bytes] = []
+    while True:
+        opcode, payload = _ws_recv_frame(sock)
+        if opcode == 0x8:
+            raise ConnectionError("WebSocket closed by server")
+        if opcode == 0x9:
+            _ws_send_frame(sock, payload, opcode=0xA)
+            continue
+        if opcode == 0xA:
+            continue
+        chunks.append(payload)
+        if opcode in (0x1, 0x2):
+            return b"".join(chunks).decode("utf-8", errors="replace")
+
+
+class DeviceGateway:
+    """Thin Home Assistant REST & WebSocket adapter for Prana & CO2 device pairs."""
+
+    def __init__(
+        self,
+        ha_url: str | None = None,
+        ha_token: str | None = None,
+        timeout: float = 10.0,
+    ) -> None:
+        default_url = os.environ.get("HA_URL", "").strip() or "http://supervisor/core"
+        default_token = (
+            os.environ.get("HA_TOKEN", "").strip()
+            or os.environ.get("SUPERVISOR_TOKEN", "").strip()
+        )
+        self.ha_url = (ha_url if ha_url is not None else default_url).rstrip("/")
+        self.ha_token = ha_token if ha_token is not None else default_token
+        self.timeout = float(timeout)
+
+    def _headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        if self.ha_token:
+            headers["Authorization"] = f"Bearer {self.ha_token}"
+        return headers
+
+    def _rest_json(
+        self,
+        path: str,
+        method: str = "GET",
+        body: dict[str, Any] | None = None,
+    ) -> tuple[int, Any]:
+        url = f"{self.ha_url}{path}"
+        data_bytes = (
+            json.dumps(body, ensure_ascii=False).encode("utf-8")
+            if body is not None
+            else None
+        )
+        req = urllib.request.Request(
+            url,
+            data=data_bytes,
+            headers=self._headers(),
+            method=method.upper(),
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+                return resp.status, json.loads(raw) if raw.strip() else {}
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+            try:
+                parsed = json.loads(raw) if raw.strip() else {"error": raw}
+            except (json.JSONDecodeError, TypeError, ValueError):
+                parsed = {"error": raw or str(exc)}
+            return exc.code, parsed
+        except Exception as exc:
+            return 0, {"error": str(exc)}
+
+    def ping(self) -> bool:
+        status, data = self._rest_json("/api/")
+        return status == 200 and isinstance(data, dict)
+
+    def get_states(self) -> list[dict[str, Any]]:
+        status, data = self._rest_json("/api/states")
+        if status == 200 and isinstance(data, list):
+            return [x for x in data if isinstance(x, dict)]
+        return []
+
+    def get_state(self, entity_id: str) -> dict[str, Any] | None:
+        eid = str(entity_id or "").strip()
+        if not eid:
+            return None
+        status, data = self._rest_json(f"/api/states/{urllib.parse.quote(eid, safe='.')}")
+        if status == 200 and isinstance(data, dict):
+            return data
+        return None
+
+    def call_service(
+        self,
+        domain: str,
+        service: str,
+        data: dict[str, Any],
+    ) -> tuple[bool, dict[str, Any]]:
+        status, resp = self._rest_json(
+            f"/api/services/{domain}/{service}",
+            method="POST",
+            body=data,
+        )
+        ok = status in (200, 201)
+        return ok, {"status": status, "resp": resp}
+
+    def _ws_url_parts(self) -> tuple[bool, str, int, str]:
+        parsed = urllib.parse.urlparse(self.ha_url)
+        use_tls = parsed.scheme == "https"
+        host = parsed.hostname or "localhost"
+        port = parsed.port or (443 if use_tls else 80)
+        base_path = parsed.path.rstrip("/")
+        ws_path = f"{base_path}/api/websocket" if base_path else "/api/websocket"
+        return use_tls, host, port, ws_path
+
+    def ws_commands(self, commands: list[dict[str, Any]]) -> list[Any]:
+        if not commands:
+            return []
+        use_tls, host, port, ws_path = self._ws_url_parts()
+        raw_sock = socket.create_connection((host, port), timeout=self.timeout)
+        sock: socket.socket = raw_sock
+        if use_tls:
+            ctx = ssl.create_default_context()
+            sock = ctx.wrap_socket(raw_sock, server_hostname=host)
+        try:
+            key = base64.b64encode(os.urandom(16)).decode("ascii")
+            handshake = (
+                f"GET {ws_path} HTTP/1.1\r\n"
+                f"Host: {host}:{port}\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                f"Sec-WebSocket-Key: {key}\r\n"
+                "Sec-WebSocket-Version: 13\r\n\r\n"
+            )
+            sock.sendall(handshake.encode("ascii"))
+            resp_buf = bytearray()
+            while b"\r\n\r\n" not in resp_buf:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    raise ConnectionError("WebSocket handshake failed")
+                resp_buf.extend(chunk)
+            if b"101" not in bytes(resp_buf).split(b"\r\n", 1)[0]:
+                raise ConnectionError("WebSocket upgrade rejected by Home Assistant")
+
+            hello = json.loads(_ws_recv_text(sock))
+            if hello.get("type") != "auth_required":
+                raise RuntimeError(f"Unexpected HA WS greeting: {hello.get('type')}")
+
+            _ws_send_frame(
+                sock,
+                json.dumps({"type": "auth", "access_token": self.ha_token}).encode("utf-8"),
+            )
+            auth_res = json.loads(_ws_recv_text(sock))
+            if auth_res.get("type") != "auth_ok":
+                raise PermissionError("Home Assistant WebSocket authentication failed")
+
+            results: list[Any] = []
+            for idx, cmd in enumerate(commands, start=1):
+                payload = {**cmd, "id": idx}
+                _ws_send_frame(sock, json.dumps(payload).encode("utf-8"))
+                while True:
+                    msg = json.loads(_ws_recv_text(sock))
+                    if msg.get("id") == idx and msg.get("type") == "result":
+                        if not msg.get("success", False):
+                            err = msg.get("error") or {}
+                            raise RuntimeError(f"HA WS command {cmd.get('type')} failed: {err}")
+                        results.append(msg.get("result"))
+                        break
+            return results
+        finally:
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+    def fetch_registries(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+        res = self.ws_commands(
+            [
+                {"type": "config/device_registry/list"},
+                {"type": "config/entity_registry/list"},
+                {"type": "config/area_registry/list"},
+            ]
+        )
+        devices = [d for d in (res[0] or []) if isinstance(d, dict)]
+        entities = [e for e in (res[1] or []) if isinstance(e, dict)]
+        areas = [a for a in (res[2] or []) if isinstance(a, dict)]
+        return devices, entities, areas
+
+    @staticmethod
+    def _classify_prana_entities(
+        entities: list[dict[str, Any]],
+        states_by_id: dict[str, dict[str, Any]],
+    ) -> dict[str, str]:
+        roles: dict[str, str] = {}
+        fans: list[str] = []
+        for ent in entities:
+            eid = str(ent.get("entity_id") or "")
+            if not eid:
+                continue
+            domain = eid.split(".", 1)[0]
+            name_hint = f"{eid} {ent.get('original_name') or ''}".lower()
+            if domain == "fan":
+                fans.append(eid)
+                if "supply" in name_hint and "supply_fan" not in roles:
+                    roles["supply_fan"] = eid
+                elif "extract" in name_hint and "extract_fan" not in roles:
+                    roles["extract_fan"] = eid
+            elif domain == "switch":
+                if "heater" in name_hint and "heater_switch" not in roles:
+                    roles["heater_switch"] = eid
+                elif "bound" in name_hint and "bound_switch" not in roles:
+                    roles["bound_switch"] = eid
+                elif "winter" in name_hint and "winter_switch" not in roles:
+                    roles["winter_switch"] = eid
+            elif domain == "sensor":
+                attrs = (states_by_id.get(eid) or {}).get("attributes") or {}
+                dclass = str(attrs.get("device_class") or ent.get("original_device_class") or "").lower()
+                if dclass == "temperature" and "outside" in name_hint and "outside_temp_sensor" not in roles:
+                    roles["outside_temp_sensor"] = eid
+        if "supply_fan" not in roles and fans:
+            roles["supply_fan"] = fans[0]
+        return roles
+
+    @staticmethod
+    def _classify_climate_entities(
+        entities: list[dict[str, Any]],
+        states_by_id: dict[str, dict[str, Any]],
+    ) -> dict[str, str]:
+        roles: dict[str, str] = {}
+        for ent in entities:
+            eid = str(ent.get("entity_id") or "")
+            if not eid.startswith("sensor."):
+                continue
+            attrs = (states_by_id.get(eid) or {}).get("attributes") or {}
+            dclass = str(attrs.get("device_class") or ent.get("original_device_class") or "").lower()
+            unit = str(attrs.get("unit_of_measurement") or "").lower()
+            name_hint = f"{eid} {ent.get('original_name') or ''}".lower()
+            if (dclass == "carbon_dioxide" or unit == "ppm") and "co2_sensor" not in roles:
+                roles["co2_sensor"] = eid
+            elif dclass == "temperature" and "outside" not in name_hint and "temperature_sensor" not in roles:
+                roles["temperature_sensor"] = eid
+            elif dclass == "humidity" and "humidity_sensor" not in roles:
+                roles["humidity_sensor"] = eid
+        return roles
+
+    def list_available_devices(self) -> dict[str, Any]:
+        devices, entities, areas = self.fetch_registries()
+        states_by_id = {
+            str(st.get("entity_id")): st
+            for st in self.get_states()
+            if st.get("entity_id")
+        }
+        area_name_by_id = {
+            str(a.get("area_id")): str(a.get("name") or "")
+            for a in areas
+            if a.get("area_id")
+        }
+        ents_by_dev: dict[str, list[dict[str, Any]]] = {}
+        for ent in entities:
+            if ent.get("disabled_by") is not None:
+                continue
+            dev_id = str(ent.get("device_id") or "")
+            if dev_id:
+                ents_by_dev.setdefault(dev_id, []).append(ent)
+
+        prana_devices: list[dict[str, Any]] = []
+        co2_devices: list[dict[str, Any]] = []
+        used_area_ids: set[str] = set()
+
+        for dev in devices:
+            if dev.get("disabled_by") is not None:
+                continue
+            dev_id = str(dev.get("id") or "")
+            if not dev_id:
+                continue
+            dev_ents = ents_by_dev.get(dev_id, [])
+            if not dev_ents:
+                continue
+            dev_name = str(dev.get("name_by_user") or dev.get("name") or dev_id)
+            area_id = str(dev.get("area_id") or "")
+            area_name = area_name_by_id.get(area_id, "") if area_id else ""
+
+            prana_roles = self._classify_prana_entities(dev_ents, states_by_id)
+            if "supply_fan" in prana_roles:
+                if area_id:
+                    used_area_ids.add(area_id)
+                prana_devices.append(
+                    {
+                        "ha_device_id": dev_id,
+                        "name": dev_name,
+                        "area_id": area_id,
+                        "area_name": area_name,
+                        "entities": prana_roles,
+                    }
+                )
+
+            climate_roles = self._classify_climate_entities(dev_ents, states_by_id)
+            if "co2_sensor" in climate_roles:
+                if area_id:
+                    used_area_ids.add(area_id)
+                co2_st = states_by_id.get(climate_roles["co2_sensor"])
+                co2_devices.append(
+                    {
+                        "ha_device_id": dev_id,
+                        "name": dev_name,
+                        "area_id": area_id,
+                        "area_name": area_name,
+                        "co2_ppm": _parse_ha_float((co2_st or {}).get("state")),
+                        "entities": climate_roles,
+                    }
+                )
+
+        area_list = [
+            {"area_id": aid, "name": area_name_by_id[aid]}
+            for aid in sorted(used_area_ids, key=lambda x: area_name_by_id.get(x, ""))
+            if area_name_by_id.get(aid)
+        ]
+        prana_devices.sort(key=lambda x: x["name"].lower())
+        co2_devices.sort(key=lambda x: x["name"].lower())
+        return {
+            "prana_devices": prana_devices,
+            "co2_devices": co2_devices,
+            "areas": area_list,
+        }
+
+    def resolve_pair_entities(
+        self,
+        prana_ha_device_id: str,
+        sensor_ha_device_id: str = "",
+        catalog: dict[str, Any] | None = None,
+    ) -> dict[str, str]:
+        cat = catalog if catalog is not None else self.list_available_devices()
+        roles: dict[str, str] = {}
+        for dev in cat.get("prana_devices", []):
+            if dev.get("ha_device_id") == prana_ha_device_id:
+                roles.update(dev.get("entities") or {})
+                break
+        if sensor_ha_device_id:
+            for dev in cat.get("co2_devices", []):
+                if dev.get("ha_device_id") == sensor_ha_device_id:
+                    roles.update(dev.get("entities") or {})
+                    break
+        return roles
+
+    def read_pair_telemetry(
+        self,
+        pair_entities: dict[str, str],
+        states_by_id: dict[str, dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        if states_by_id is None:
+            states_by_id = {
+                str(st.get("entity_id")): st
+                for st in self.get_states()
+                if st.get("entity_id")
+            }
+
+        supply_eid = pair_entities.get("supply_fan", "")
+        extract_eid = pair_entities.get("extract_fan", "")
+        heater_eid = pair_entities.get("heater_switch", "")
+        bound_eid = pair_entities.get("bound_switch", "")
+        winter_eid = pair_entities.get("winter_switch", "")
+        outside_eid = pair_entities.get("outside_temp_sensor", "")
+        co2_eid = pair_entities.get("co2_sensor", "")
+        temp_eid = pair_entities.get("temperature_sensor", "")
+        hum_eid = pair_entities.get("humidity_sensor", "")
+
+        supply_st = states_by_id.get(supply_eid)
+        extract_st = states_by_id.get(extract_eid)
+        fan_st = supply_st or extract_st
+
+        prana_available = _is_state_available(fan_st)
+        is_on: bool | None = None
+        speed: str | None = None
+        if prana_available and fan_st is not None:
+            st_val = str(fan_st.get("state") or "").strip().lower()
+            is_on = st_val == "on"
+            attrs = fan_st.get("attributes") or {}
+            speed = percent_to_speed(attrs.get("percentage"), attrs.get("preset_mode"))
+
+        heater_st = states_by_id.get(heater_eid)
+        bound_st = states_by_id.get(bound_eid)
+        winter_st = states_by_id.get(winter_eid)
+
+        co2_st = states_by_id.get(co2_eid)
+        temp_st = states_by_id.get(temp_eid)
+        hum_st = states_by_id.get(hum_eid)
+        out_st = states_by_id.get(outside_eid)
+
+        return {
+            "prana_available": prana_available,
+            "is_on": is_on,
+            "speed": speed,
+            "mini_heater": (str(heater_st.get("state")).lower() == "on") if _is_state_available(heater_st) and heater_st else None,
+            "bound": (str(bound_st.get("state")).lower() == "on") if _is_state_available(bound_st) and bound_st else None,
+            "winter": (str(winter_st.get("state")).lower() == "on") if _is_state_available(winter_st) and winter_st else None,
+            "outside_temperature": _parse_ha_float((out_st or {}).get("state")),
+            "co2_ppm": _parse_ha_float((co2_st or {}).get("state")),
+            "temperature": _parse_ha_float((temp_st or {}).get("state")),
+            "humidity": _parse_ha_float((hum_st or {}).get("state")),
+        }
+
+    def apply_prana_command(
+        self,
+        pair_entities: dict[str, str],
+        is_on: bool | None = None,
+        speed: str | None = None,
+        mini_heater: bool | None = None,
+        bound_active: bool = True,
+    ) -> tuple[bool, dict[str, Any]]:
+        supply_eid = pair_entities.get("supply_fan", "")
+        extract_eid = pair_entities.get("extract_fan", "")
+        heater_eid = pair_entities.get("heater_switch", "")
+
+        targets = [eid for eid in (supply_eid,) if eid]
+        if not bound_active and extract_eid and extract_eid not in targets:
+            targets.append(extract_eid)
+        if not targets and extract_eid:
+            targets = [extract_eid]
+
+        actions: list[dict[str, Any]] = []
+        all_ok = True
+
+        if is_on is False:
+            for eid in targets:
+                ok, res = self.call_service("fan", "turn_off", {"entity_id": eid})
+                all_ok = all_ok and ok
+                actions.append({"service": "fan.turn_off", "entity_id": eid, "ok": ok, **res})
+        elif is_on is True or speed is not None:
+            pct = speed_to_percent(speed)
+            for eid in targets:
+                payload: dict[str, Any] = {"entity_id": eid}
+                if pct is not None:
+                    payload["percentage"] = pct
+                ok, res = self.call_service("fan", "turn_on", payload)
+                all_ok = all_ok and ok
+                actions.append({"service": "fan.turn_on", "entity_id": eid, "percentage": pct, "ok": ok, **res})
+
+        if mini_heater is not None and heater_eid:
+            srv = "turn_on" if mini_heater else "turn_off"
+            ok, res = self.call_service("switch", srv, {"entity_id": heater_eid})
+            all_ok = all_ok and ok
+            actions.append({"service": f"switch.{srv}", "entity_id": heater_eid, "ok": ok, **res})
+
+        return all_ok, {"ok": all_ok, "actions": actions}
+# BUILD_END: bld-20261218T1115Z-1a2b3c4d | src/ha_client.py | add DeviceGateway for Home Assistant REST and WebSocket API

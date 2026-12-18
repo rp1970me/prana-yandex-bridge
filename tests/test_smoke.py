@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1035Z-7a2e4c19 | tests/test_smoke.py
+# FILE_BUILD: bld-20261218T1115Z-1a2b3c4d | tests/test_smoke.py
 import ast
 import json
 import os
@@ -1513,6 +1513,134 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
         self.assertIn("co2bj", config.TUYA_CO2_SENSOR_CATEGORIES)
         self.assertEqual(config.SETTINGS_COOKIE_NAME, "prana_settings_auth")
 
+
+class SmokeLocalFoundationTest(unittest.TestCase):
+    def test_local_storage_sqlite_wal_and_crud(self) -> None:
+        import tempfile
+        import local_storage
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_file = Path(tmpdir) / "prana_test.db"
+            store = local_storage.StateStore(db_file)
+            try:
+                hc = store.health_check()
+                self.assertTrue(hc["ok"])
+                self.assertEqual(hc["journal_mode"].lower(), "wal")
+
+                store.set_setting("tz_name", "Europe/Podgorica")
+                self.assertEqual(store.get_setting("tz_name"), "Europe/Podgorica")
+                self.assertEqual(store.get_setting("missing", "def"), "def")
+
+                store.upsert_device_state(
+                    "cabinet",
+                    {
+                        "device_name": "Кабинет",
+                        "prana_ha_device_id": "ha-dev-cab",
+                        "prana_ha_device_name": "CABINET",
+                        "sensor_ha_device_id": "ha-dev-air",
+                        "sensor_ha_device_name": "AirQuality Bedroom",
+                        "auto_co2": True,
+                        "is_on": True,
+                        "speed": "medium",
+                        "co2_ppm": 0.0,
+                        "temperature": 0.0,
+                        "humidity": None,
+                    },
+                )
+                st = store.get_device_state("cabinet")
+                self.assertIsNotNone(st)
+                self.assertEqual(st["co2_ppm"], 0.0)
+                self.assertEqual(st["temperature"], 0.0)
+                self.assertIsNone(st["humidity"])
+                self.assertEqual(st["prana_ha_device_name"], "CABINET")
+                self.assertEqual(len(store.list_device_states()), 1)
+
+                store.upsert_rule("cabinet", {"device_name": "Кабинет", "yellow_ppm": 700.0, "predictive_enabled": True})
+                rule = store.get_rule("cabinet")
+                self.assertEqual(rule["yellow_ppm"], 700.0)
+                self.assertTrue(rule["predictive_enabled"])
+
+                store.upsert_lookahead_state("cabinet", {"last_slope_ppm_h": 0.0, "window_override_mode": "force_in"})
+                lh = store.get_lookahead_state("cabinet")
+                self.assertEqual(lh["last_slope_ppm_h"], 0.0)
+                self.assertEqual(lh["window_override_mode"], "force_in")
+
+                store.upsert_profile("bedroom_night", {"profile_name": "Спальня ночь", "red_ppm": 1200.0})
+                self.assertEqual(len(store.list_profiles()), 1)
+                self.assertTrue(store.delete_profile("bedroom_night"))
+
+                store.append_telemetry_point(
+                    "cabinet",
+                    {"ts": "2026-12-18T10:00:00Z", "co2_ppm": 0.0, "temperature_c": 21.5, "is_on": True},
+                    ttl_days=30,
+                )
+                pts = store.load_telemetry_range("cabinet", "2026-12-18T09:00:00Z", "2026-12-18T11:00:00Z")
+                self.assertEqual(len(pts), 1)
+                self.assertEqual(pts[0]["co2_ppm"], 0.0)
+                self.assertEqual(store.prune_expired_telemetry("2027-02-01T00:00:00Z"), 1)
+                self.assertTrue(store.delete_device_state("cabinet"))
+            finally:
+                store.close()
+
+    def test_ha_client_device_registry_pair_and_commands(self) -> None:
+        import ha_client
+
+        gw = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok-secret")
+        devices = [
+            {"id": "dev-prana-1", "name": "CABINET", "area_id": "area-cab", "disabled_by": None},
+            {"id": "dev-air-1", "name": "AirQuality Bedroom", "area_id": None, "disabled_by": None},
+        ]
+        entities = [
+            {"entity_id": "fan.cabinet_cabinet_supply_fan", "device_id": "dev-prana-1", "original_name": "Supply fan", "disabled_by": None},
+            {"entity_id": "fan.cabinet_cabinet_extract_fan", "device_id": "dev-prana-1", "original_name": "Extract fan", "disabled_by": None},
+            {"entity_id": "switch.cabinet_cabinet_heater", "device_id": "dev-prana-1", "original_name": "Heater", "disabled_by": None},
+            {"entity_id": "switch.cabinet_cabinet_bound", "device_id": "dev-prana-1", "original_name": "Bound", "disabled_by": None},
+            {"entity_id": "sensor.cabinet_cabinet_outside_temperature", "device_id": "dev-prana-1", "original_name": "Outside temperature", "original_device_class": "temperature", "disabled_by": None},
+            {"entity_id": "sensor.airquality_bedroom_carbon_dioxide", "device_id": "dev-air-1", "original_device_class": "carbon_dioxide", "disabled_by": None},
+            {"entity_id": "sensor.airquality_bedroom_temperature", "device_id": "dev-air-1", "original_device_class": "temperature", "disabled_by": None},
+            {"entity_id": "sensor.airquality_bedroom_humidity", "device_id": "dev-air-1", "original_device_class": "humidity", "disabled_by": None},
+        ]
+        areas = [{"area_id": "area-cab", "name": "Cabinet"}]
+        states = [
+            {"entity_id": "fan.cabinet_cabinet_supply_fan", "state": "on", "attributes": {"percentage": 50}},
+            {"entity_id": "switch.cabinet_cabinet_heater", "state": "off", "attributes": {}},
+            {"entity_id": "switch.cabinet_cabinet_bound", "state": "on", "attributes": {}},
+            {"entity_id": "sensor.cabinet_cabinet_outside_temperature", "state": "0.0", "attributes": {"device_class": "temperature"}},
+            {"entity_id": "sensor.airquality_bedroom_carbon_dioxide", "state": "620.0", "attributes": {"device_class": "carbon_dioxide", "unit_of_measurement": "ppm"}},
+            {"entity_id": "sensor.airquality_bedroom_temperature", "state": "unavailable", "attributes": {"device_class": "temperature"}},
+            {"entity_id": "sensor.airquality_bedroom_humidity", "state": "55.0", "attributes": {"device_class": "humidity"}},
+        ]
+
+        with patch.object(gw, "fetch_registries", return_value=(devices, entities, areas)), patch.object(
+            gw, "get_states", return_value=states
+        ):
+            cat = gw.list_available_devices()
+            self.assertEqual(len(cat["prana_devices"]), 1)
+            self.assertEqual(cat["prana_devices"][0]["name"], "CABINET")
+            self.assertEqual(len(cat["co2_devices"]), 1)
+            self.assertEqual(cat["co2_devices"][0]["name"], "AirQuality Bedroom")
+            self.assertEqual(cat["co2_devices"][0]["area_name"], "")
+
+            pair = gw.resolve_pair_entities("dev-prana-1", "dev-air-1", catalog=cat)
+            self.assertEqual(pair["supply_fan"], "fan.cabinet_cabinet_supply_fan")
+            self.assertEqual(pair["co2_sensor"], "sensor.airquality_bedroom_carbon_dioxide")
+
+            tel = gw.read_pair_telemetry(pair, states_by_id={s["entity_id"]: s for s in states})
+            self.assertTrue(tel["prana_available"])
+            self.assertTrue(tel["is_on"])
+            self.assertEqual(tel["speed"], "medium")
+            self.assertEqual(tel["co2_ppm"], 620.0)
+            self.assertEqual(tel["outside_temperature"], 0.0)
+            self.assertIsNone(tel["temperature"])
+            self.assertEqual(tel["humidity"], 55.0)
+
+        with patch.object(gw, "call_service", return_value=(True, {"status": 200, "resp": []})) as mock_srv:
+            ok, _ = gw.apply_prana_command(pair, is_on=True, speed="high", mini_heater=True, bound_active=True)
+            self.assertTrue(ok)
+            self.assertEqual(mock_srv.call_count, 2)
+            mock_srv.assert_any_call("fan", "turn_on", {"entity_id": "fan.cabinet_cabinet_supply_fan", "percentage": 70})
+            mock_srv.assert_any_call("switch", "turn_on", {"entity_id": "switch.cabinet_cabinet_heater"})
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261218T1035Z-7a2e4c19 | tests/test_smoke.py | verify local branch CI isolation and removed cloud workflows
+# BUILD_END: bld-20261218T1115Z-1a2b3c4d | tests/test_smoke.py | add Step 1 local_storage SQLite WAL and ha_client DeviceGateway smoke tests
