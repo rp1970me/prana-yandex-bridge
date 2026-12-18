@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261216T0952Z-2a3b4c5d | src/storage.py
+# FILE_BUILD: bld-20261218T1020Z-a7e3c912 | src/storage.py
 import json
 import math
 import threading
@@ -320,12 +320,7 @@ def get_secret(scope: str, key: str, default: str = "") -> str:
     return val if val is not None else default
 
 
-def set_secret(scope: str, key: str, value: str, wait_timeout: float = 1.5) -> bool:
-    sc = str(scope or "").strip()
-    sk = str(key or "").strip()
-    sv = str(value or "").strip()
-    if not sc or not sk:
-        return False
+
     now_utc = _to_utc_iso()
     try:
         q = """
@@ -414,9 +409,7 @@ def _yql_double(val: Any) -> str:
         return "NULL"
 
 
-def _yql_int(val: Any) -> str:
-    if val is None or val == "" or isinstance(val, bool):
-        return "NULL"
+
     try:
         return str(int(val))
     except (ValueError, TypeError):
@@ -476,12 +469,6 @@ def _opt_double(val: Any) -> float | None:
     except (ValueError, TypeError):
         return None
 
-
-def _opt_str(val: Any) -> str | None:
-    if val is None:
-        return None
-    s = str(val)
-    return s
 
 
 def _sensor_values_equal(a: dict[str, Any], b: dict[str, Any]) -> bool:
@@ -1965,4 +1952,4 @@ def is_prana_rule_matching_profile(
     if not isinstance(prof, dict) or not prof:
         return False
     return len(diff_prana_rule_from_profile(rule, prof)) == 0
-# BUILD_END: bld-20261216T0952Z-2a3b4c5d | src/storage.py | add diff_prana_rule_from_profile for profile diff popover
+# BUILD_END: bld-20261218T1020Z-a7e3c912 | src/storage.py | remove unused set_secret, _yql_int, and _opt_str

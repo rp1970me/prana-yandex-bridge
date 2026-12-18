@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261215T1135Z-7a4e1c90 | src/sensors.py
+# FILE_BUILD: bld-20261218T1020Z-a7e3c912 | src/sensors.py
 import base64
 import binascii
 import hashlib
@@ -329,61 +329,6 @@ def _extract_ts_bool(telemetry: dict[str, Any], keys: tuple[str, ...]) -> bool |
     return None
 
 
-def parse_prana_full_telemetry(telemetry: dict[str, Any]) -> dict[str, Any]:
-    sup_raw = _extract_ts_float(telemetry, ("motorssup", "sup", "supply", "speed_sup"))
-    ext_raw = _extract_ts_float(telemetry, ("motorsext", "ext", "exhaust", "speed_ext"))
-    sup = int(sup_raw // 10) if sup_raw is not None and sup_raw >= 10 else (int(sup_raw) if sup_raw is not None else None)
-    ext = int(ext_raw // 10) if ext_raw is not None and ext_raw >= 10 else (int(ext_raw) if ext_raw is not None else None)
-
-    power_flag = _extract_ts_bool(telemetry, ("powerposition", "power", "is_on", "ison", "on", "state", "work"))
-    if sup is not None or ext is not None:
-        is_on: bool | None = bool((sup or 0) > 0 or (ext or 0) > 0)
-        if power_flag is False:
-            is_on = False
-    else:
-        is_on = power_flag
-
-    mini_heater = _extract_ts_bool(
-        telemetry,
-        ("heaterposition", "mini_heater", "miniheater", "heater", "winter", "wintermode", "heat"),
-    )
-    defrost = _extract_ts_bool(
-        telemetry,
-        ("defrostingposition", "defrost", "auto_defrost", "defrosting", "defrost_mode"),
-    )
-
-    speed: str | None = None
-    if sup is not None and ext is not None and (sup > 0 or ext > 0):
-        best = "low"
-        best_dist = float("inf")
-        for preset_name, (p_ex, p_sup) in PRESET_COORDS.items():
-            dist = abs(ext - p_ex) + abs(sup - p_sup)
-            if dist < best_dist:
-                best_dist = dist
-                best = preset_name
-        speed = best
-
-    raw_co2 = _extract_ts_float(telemetry, ("co2", "co2_ppm", "carbon_dioxide"))
-    if raw_co2 is not None and raw_co2 <= 0:
-        raw_co2 = None
-    raw_temp = _extract_ts_float(telemetry, TEMP_KEY_CANDIDATES)
-    raw_hum = _extract_ts_float(telemetry, ("humidity", "hum", "rh"))
-    if raw_hum is not None and raw_hum <= 0:
-        raw_hum = None
-
-    return {
-        "is_on": is_on,
-        "speed": speed,
-        "mini_heater": mini_heater,
-        "defrost": defrost,
-        "supply": sup,
-        "exhaust": ext,
-        "co2_ppm": quantize_step(raw_co2, CO2_STEP),
-        "temperature": quantize_step(raw_temp, TEMP_STEP),
-        "humidity": quantize_step(raw_hum, HUM_STEP),
-    }
-
-
 
 def _tuya_sign(method: str, path_with_query: str, body_str: str, access_token: str = "") -> dict[str, str]:
     _, client_id, client_secret = _tuya_creds()
@@ -657,4 +602,4 @@ def poll_sensor_branch(
         "humidity": q_hum,
         "ok": True,
     }
-# BUILD_END: bld-20261215T1135Z-7a4e1c90 | src/sensors.py | narrow JWT and JSON parsing exceptions
+# BUILD_END: bld-20261218T1020Z-a7e3c912 | src/sensors.py | remove unused parse_prana_full_telemetry

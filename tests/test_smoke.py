@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1008Z-c4a1e8b2 | tests/test_smoke.py
+# FILE_BUILD: bld-20261218T1020Z-a7e3c912 | tests/test_smoke.py
 import ast
 import json
 import os
@@ -1090,7 +1090,6 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
         self.assertIn('"prana_room_profiles"', ddl_txt)
         sync_txt = (ROOT_DIR / ".github" / "workflows" / "sync-notebook-snapshot.yml").read_text(encoding="utf-8")
         self.assertIn('bld-\\d{8}T\\d{4}Z-[0-9a-f]+', sync_txt)
-        self.assertIn('model settings.txt', sync_txt)
 
         warns = []
         storage._USER_TZ_CACHE.clear()
@@ -1569,4 +1568,4 @@ class SmokeSettingsAvailabilityAndModeChartTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261218T1008Z-c4a1e8b2 | tests/test_smoke.py | verify branch-suffixed snapshot and dump-state directory names
+# BUILD_END: bld-20261218T1020Z-a7e3c912 | tests/test_smoke.py | remove model settings.txt assertion after repo cleanup

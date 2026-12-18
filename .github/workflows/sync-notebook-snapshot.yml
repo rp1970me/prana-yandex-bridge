@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1008Z-c4a1e8b2 | .github/workflows/sync-notebook-snapshot.yml
+# FILE_BUILD: bld-20261218T1020Z-a7e3c912 | .github/workflows/sync-notebook-snapshot.yml
 name: Sync Notebook Snapshot
 
 on:
@@ -79,8 +79,6 @@ jobs:
           build_pattern = re.compile(r"(?:#|--)\s*(?:FILE_BUILD|BUILD_END):\s*(bld-\d{8}T\d{4}Z-[0-9a-f]+)")
           found_builds = []
           for rel, p in code_files:
-              if rel == "model settings.txt":
-                  continue
               try:
                   txt = p.read_text(encoding="utf-8", errors="replace")
                   found_builds.extend(build_pattern.findall(txt))
@@ -135,4 +133,4 @@ jobs:
           name: ${{ env.SNAPSHOT_ARTIFACT }}
           path: ${{ env.SNAPSHOT_FILE }}
           if-no-files-found: error
-# BUILD_END: bld-20261218T1008Z-c4a1e8b2 | .github/workflows/sync-notebook-snapshot.yml | include branch name in snapshot filename and upload artifact
+# BUILD_END: bld-20261218T1020Z-a7e3c912 | .github/workflows/sync-notebook-snapshot.yml | remove model settings.txt exclusion after repo cleanup
