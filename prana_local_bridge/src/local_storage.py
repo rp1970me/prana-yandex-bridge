@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261219T0245Z-d5e6f7a8 | src/local_storage.py
+# FILE_BUILD: bld-20261219T0305Z-e6f7a8b9 | src/local_storage.py
 import json
 import math
 import os
@@ -183,6 +183,7 @@ class StateStore:
                     device_id TEXT PRIMARY KEY,
                     device_name TEXT,
                     profile_id TEXT,
+                    auto_co2 INTEGER,
                     predictive_enabled INTEGER,
                     yellow_ppm REAL,
                     red_ppm REAL,
@@ -223,6 +224,7 @@ class StateStore:
                     profile_id TEXT PRIMARY KEY,
                     profile_name TEXT,
                     description TEXT,
+                    auto_co2 INTEGER,
                     predictive_enabled INTEGER,
                     yellow_ppm REAL,
                     red_ppm REAL,
@@ -253,6 +255,8 @@ class StateStore:
                 conn.execute("ALTER TABLE prana_device_states ADD COLUMN entity_mapping_json TEXT;")
             for tbl in ("prana_co2_regulation_rules", "prana_room_profiles"):
                 t_cols = {r[1] for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+                if "auto_co2" not in t_cols:
+                    conn.execute(f"ALTER TABLE {tbl} ADD COLUMN auto_co2 INTEGER;")
                 if "black_ppm" not in t_cols:
                     conn.execute(f"ALTER TABLE {tbl} ADD COLUMN black_ppm REAL;")
                 if "speed_black" not in t_cols:
@@ -523,6 +527,7 @@ class StateStore:
             "device_id": row["device_id"],
             "device_name": row["device_name"] or "",
             "profile_id": row["profile_id"] or "",
+            "auto_co2": _row_bool(row["auto_co2"]),
             "predictive_enabled": _row_bool(row["predictive_enabled"]),
             "yellow_ppm": _opt_float(row["yellow_ppm"]),
             "red_ppm": _opt_float(row["red_ppm"]),
@@ -561,17 +566,18 @@ class StateStore:
             conn.execute(
                 """
                 INSERT INTO prana_co2_regulation_rules (
-                    device_id, device_name, profile_id, predictive_enabled,
+                    device_id, device_name, profile_id, auto_co2, predictive_enabled,
                     yellow_ppm, red_ppm, black_ppm, hysteresis_ppm,
                     window_minutes, look_ahead_minutes, min_r2, min_slope_ppm_h,
                     min_hold_minutes, min_points, ignore_negative_slope,
                     speed_green, speed_yellow, speed_red, speed_black,
                     window_start, window_end, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(device_id) DO UPDATE SET
                     device_name = excluded.device_name,
                     profile_id = excluded.profile_id,
+                    auto_co2 = excluded.auto_co2,
                     predictive_enabled = excluded.predictive_enabled,
                     yellow_ppm = excluded.yellow_ppm,
                     red_ppm = excluded.red_ppm,
@@ -596,6 +602,7 @@ class StateStore:
                     str(device_id),
                     str(merged.get("device_name") or ""),
                     str(merged.get("profile_id") or ""),
+                    _opt_bool_int(merged.get("auto_co2")),
                     _opt_bool_int(merged.get("predictive_enabled")),
                     _opt_float(merged.get("yellow_ppm")),
                     _opt_float(merged.get("red_ppm")),
@@ -693,6 +700,7 @@ class StateStore:
             "profile_id": row["profile_id"],
             "profile_name": row["profile_name"] or "",
             "description": row["description"] or "",
+            "auto_co2": _row_bool(row["auto_co2"]),
             "predictive_enabled": _row_bool(row["predictive_enabled"]),
             "yellow_ppm": _opt_float(row["yellow_ppm"]),
             "red_ppm": _opt_float(row["red_ppm"]),
@@ -740,17 +748,18 @@ class StateStore:
             conn.execute(
                 """
                 INSERT INTO prana_room_profiles (
-                    profile_id, profile_name, description, predictive_enabled,
+                    profile_id, profile_name, description, auto_co2, predictive_enabled,
                     yellow_ppm, red_ppm, black_ppm, hysteresis_ppm,
                     window_minutes, look_ahead_minutes, min_r2, min_slope_ppm_h,
                     min_hold_minutes, min_points, ignore_negative_slope,
                     speed_green, speed_yellow, speed_red, speed_black,
                     window_start, window_end, created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(profile_id) DO UPDATE SET
                     profile_name = excluded.profile_name,
                     description = excluded.description,
+                    auto_co2 = excluded.auto_co2,
                     predictive_enabled = excluded.predictive_enabled,
                     yellow_ppm = excluded.yellow_ppm,
                     red_ppm = excluded.red_ppm,
@@ -775,6 +784,7 @@ class StateStore:
                     str(profile_id),
                     str(merged.get("profile_name") or ""),
                     str(merged.get("description") or ""),
+                    _opt_bool_int(merged.get("auto_co2")),
                     _opt_bool_int(merged.get("predictive_enabled")),
                     _opt_float(merged.get("yellow_ppm")),
                     _opt_float(merged.get("red_ppm")),
@@ -864,11 +874,18 @@ class StateStore:
         base = default_regulation_rule(device_id, device_name=device_name)
         if existing is not None:
             merged = {k: (existing.get(k) if existing.get(k) is not None else v) for k, v in base.items()}
+            if existing.get("auto_co2") is None:
+                dev = self.get_device_state(device_id)
+                if dev is not None and dev.get("auto_co2") is not None:
+                    merged["auto_co2"] = bool(dev["auto_co2"])
             merged["window_start"] = str(existing.get("window_start") or "")
             merged["window_end"] = str(existing.get("window_end") or "")
             merged["profile_id"] = str(existing.get("profile_id") or "")
             merged["device_name"] = str(existing.get("device_name") or device_name or device_id)
             return merged
+        dev = self.get_device_state(device_id)
+        if dev is not None and dev.get("auto_co2") is not None:
+            base["auto_co2"] = bool(dev["auto_co2"])
         if ensure_row:
             self.upsert_rule(device_id, base)
         return base
@@ -888,6 +905,8 @@ class StateStore:
         rule["profile_id"] = str(profile_id)
         rule["device_name"] = dev_name
         self.upsert_rule(device_id, rule)
+        if prof.get("auto_co2") is not None:
+            self.upsert_device_state(device_id, {"auto_co2": bool(prof["auto_co2"])})
         return rule
 
     def save_room_profile_from_device(
@@ -917,6 +936,7 @@ class StateStore:
 
 
 _RULE_PROFILE_KEYS = (
+    "auto_co2",
     "predictive_enabled",
     "yellow_ppm",
     "red_ppm",
@@ -943,6 +963,7 @@ def default_regulation_rule(device_id: str, device_name: str = "") -> dict[str, 
         "device_id": str(device_id),
         "device_name": str(device_name or device_id),
         "profile_id": "",
+        "auto_co2": True,
         "predictive_enabled": bool(CO2_PREDICTIVE_ENABLED),
         "yellow_ppm": float(CO2_YELLOW_PPM),
         "red_ppm": float(CO2_RED_PPM),
@@ -1034,6 +1055,7 @@ def resolve_effective_window(
 
 
 _RULE_FIELD_LABELS: dict[str, str] = {
+    "auto_co2": "Авто CO₂",
     "predictive_enabled": "Предиктор OLS",
     "yellow_ppm": "Жёлтый порог CO₂",
     "red_ppm": "Красный порог CO₂",
@@ -1056,7 +1078,7 @@ _RULE_FIELD_LABELS: dict[str, str] = {
 
 
 def _fmt_rule_diff_val(key: str, val: Any) -> str:
-    if key in ("predictive_enabled", "ignore_negative_slope"):
+    if key in ("auto_co2", "predictive_enabled", "ignore_negative_slope"):
         return "вкл" if bool(val) else "выкл"
     if key in ("window_start", "window_end", "speed_green", "speed_yellow", "speed_red", "speed_black"):
         return str(val or "").strip() or "—"
@@ -1078,12 +1100,12 @@ def diff_prana_rule_from_profile(rule: dict[str, Any], prof: dict[str, Any]) -> 
     for k in _RULE_PROFILE_KEYS:
         rv = rule.get(k)
         pv = prof.get(k)
-        if k in ("black_ppm", "speed_black") and pv is None:
+        if k in ("auto_co2", "black_ppm", "speed_black") and pv is None:
             continue
         changed = False
         if k in ("window_start", "window_end", "speed_green", "speed_yellow", "speed_red", "speed_black"):
             changed = str(rv or "").strip() != str(pv or "").strip()
-        elif k in ("predictive_enabled", "ignore_negative_slope"):
+        elif k in ("auto_co2", "predictive_enabled", "ignore_negative_slope"):
             changed = bool(rv) != bool(pv)
         else:
             try:
@@ -1177,4 +1199,4 @@ def read_recent_logs(tail: int = 200) -> list[dict[str, Any]]:
             out.append({"ts": "", "level": "raw", "event": ln, "details": {}})
     return out
 
-# BUILD_END: bld-20261219T0245Z-d5e6f7a8 | src/local_storage.py | flush SQLite WAL checkpoint on StateStore.close
+# BUILD_END: bld-20261219T0305Z-e6f7a8b9 | src/local_storage.py | store auto_co2 in rules and room profiles with migration

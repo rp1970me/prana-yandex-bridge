@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261219T0245Z-d5e6f7a8 | tests/test_smoke.py
+# FILE_BUILD: bld-20261219T0310Z-f7a8b9c0 | tests/test_smoke.py
 import base64
 import json
 import os
@@ -594,22 +594,26 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
 
                     params_res = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "params", "device_id": "cabinet"}, headers=auth_hdrs)
                     self.assertEqual(params_res["statusCode"], 200)
-                    self.assertIn("prana_ha_device_id / sensor_ha_device_id", params_res["body"])
+                    self.assertIn("<code>prana_ha_device_id</code>", params_res["body"])
+                    self.assertIn("<code>sensor_ha_device_id</code>", params_res["body"])
+                    self.assertIn("width:max-content;min-width:100%", params_res["body"])
 
-                    # Profiles tab renders Advanced block and toggles predictive_enabled + zone speeds
+                    # Profiles tab renders Advanced block and toggles auto_co2 + predictive_enabled + zone speeds
                     prof_res = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "profiles", "device_id": "cabinet"}, headers=auth_hdrs)
                     self.assertEqual(prof_res["statusCode"], 200)
-                    self.assertIn("Advanced: предиктор и скорости по зонам", prof_res["body"])
+                    self.assertIn("Advanced: автоматика, предиктор и скорости по зонам", prof_res["body"])
+                    self.assertIn('name="auto_co2"', prof_res["body"])
                     adv_on = runner.dispatch_http_request(
                         store,
                         gw,
                         "POST",
                         "/settings",
                         headers=auth_hdrs,
-                        body_text="action=control_params&device_id=cabinet&black_ppm=1380&has_advanced=1&predictive_enabled=1&speed_green=quiet&speed_yellow=low&speed_red=medium&speed_black=turbo&window_minutes=45&look_ahead_minutes=30&min_r2=0.65&min_slope_ppm_h=60&min_hold_minutes=30&min_points=6",
+                        body_text="action=control_params&device_id=cabinet&black_ppm=1380&has_advanced=1&auto_co2=1&predictive_enabled=1&speed_green=quiet&speed_yellow=low&speed_red=medium&speed_black=turbo&window_minutes=45&look_ahead_minutes=30&min_r2=0.65&min_slope_ppm_h=60&min_hold_minutes=30&min_points=6",
                     )
                     self.assertEqual(adv_on["statusCode"], 303)
                     cab_adv = store.get_rule("cabinet")
+                    self.assertTrue(cab_adv["auto_co2"])
                     self.assertTrue(cab_adv["predictive_enabled"])
                     self.assertFalse(cab_adv["ignore_negative_slope"])
                     self.assertEqual(cab_adv["speed_green"], "quiet")
@@ -626,8 +630,16 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                     )
                     self.assertEqual(adv_off["statusCode"], 303)
                     cab_adv2 = store.get_rule("cabinet")
+                    self.assertFalse(cab_adv2["auto_co2"])
+                    self.assertFalse(store.get_device_state("cabinet")["auto_co2"])
                     self.assertFalse(cab_adv2["predictive_enabled"])
                     self.assertTrue(cab_adv2["ignore_negative_slope"])
+                    saved_prof = store.save_room_profile_from_device("cabinet", "Manual Test")
+                    self.assertFalse(saved_prof["auto_co2"])
+                    store.upsert_device_state("cabinet", {"auto_co2": True})
+                    applied_prof = store.apply_room_profile("cabinet", saved_prof["profile_id"])
+                    self.assertIsNotNone(applied_prof)
+                    self.assertFalse(store.get_device_state("cabinet")["auto_co2"])
 
                     # Save profile and modify rule -> profiles tab must render diff popup without TypeError
                     psave = runner.dispatch_http_request(
@@ -781,10 +793,18 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                 self.assertEqual(set_ing["statusCode"], 200)
                 self.assertNotIn('target="_blank"', set_ing["body"])
                 self.assertNotIn('href="/api/hassio_ingress/tok123/api/v1/report?download=1"', set_ing["body"])
+
+                self.assertEqual(config.TELEMETRY_TTL_DAYS, 7)
+                now_utc = datetime.now(timezone.utc)
+                import settings_ui
+                ivs = settings_ui._build_available_intervals(now_utc - timedelta(days=15), now_utc, "22:00", "10:00", config.resolve_timezone("Europe/Podgorica"))
+                self.assertEqual(len(ivs), 8)
+                self.assertEqual(ivs[0]["key"], "last24h")
+                self.assertEqual(ivs[0]["label"], "Последние 24 часа")
             finally:
                 store.close()
 
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261219T0245Z-d5e6f7a8 | tests/test_smoke.py | verify turbo 90/100 preset and HA device IDs in params
+# BUILD_END: bld-20261219T0310Z-f7a8b9c0 | tests/test_smoke.py | verify TELEMETRY_TTL_DAYS=7 and 7 history windows plus last24h

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261219T0245Z-d5e6f7a8 | src/automation.py
+# FILE_BUILD: bld-20261219T0305Z-e6f7a8b9 | src/automation.py
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -457,7 +457,9 @@ def _process_cron_device(
     if not dev_id:
         return 0, 0, 0, 0
     dev_name = str(dev_row.get("device_name") or dev_id)
-    auto_enabled = True if dev_row.get("auto_co2") is None else bool(dev_row.get("auto_co2"))
+    rule = store.get_or_default_rule(dev_id, device_name=dev_name, ensure_row=False)
+    raw_auto = rule.get("auto_co2") if rule.get("auto_co2") is not None else dev_row.get("auto_co2")
+    auto_enabled = True if raw_auto is None else bool(raw_auto)
     prev_sensor_level = dev_row.get("co2_level")
 
     pair_entities = gateway.resolve_pair_entities(
@@ -519,7 +521,6 @@ def _process_cron_device(
             )
         return 1, ch, 0, 0
 
-    rule = store.get_or_default_rule(dev_id, device_name=dev_name, ensure_row=False)
     lh_state = store.get_lookahead_state(dev_id) or {}
     win_info = resolve_effective_window(
         now_local,
@@ -798,4 +799,4 @@ def run_cron_cycle(
         "passive": passive,
         "ts": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
-# BUILD_END: bld-20261219T0245Z-d5e6f7a8 | src/automation.py | remove unused out-of-window poll helper and log prune errors
+# BUILD_END: bld-20261219T0305Z-e6f7a8b9 | src/automation.py | read auto_co2 from regulation rule with device fallback

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261219T0050Z-c4d5e6f7 | src/web_ui.py
+# FILE_BUILD: bld-20261219T0305Z-e6f7a8b9 | src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -685,9 +685,12 @@ def handle_settings_post(
         cur_rule["min_hold_minutes"] = max(0, safe_int(form.get("min_hold_minutes"), cur_rule["min_hold_minutes"]))
         cur_rule["min_points"] = max(3, safe_int(form.get("min_points"), cur_rule["min_points"]))
         if form.get("has_advanced") == "1":
+            cur_rule["auto_co2"] = str(form.get("auto_co2") or "").lower() in ("1", "true", "on")
             cur_rule["predictive_enabled"] = str(form.get("predictive_enabled") or "").lower() in ("1", "true", "on")
             cur_rule["ignore_negative_slope"] = str(form.get("ignore_negative_slope") or "").lower() in ("1", "true", "on")
         else:
+            if "auto_co2" in form:
+                cur_rule["auto_co2"] = str(form.get("auto_co2") or "").lower() in ("1", "true", "on")
             if "predictive_enabled" in form:
                 cur_rule["predictive_enabled"] = str(form.get("predictive_enabled") or "").lower() in ("1", "true", "on")
             if "ignore_negative_slope" in form:
@@ -701,6 +704,8 @@ def handle_settings_post(
         cur_rule["window_start"] = normalize_hhmm(ws_raw)
         cur_rule["window_end"] = normalize_hhmm(we_raw)
         store.upsert_rule(dev_id, cur_rule)
+        if cur_rule.get("auto_co2") is not None:
+            store.upsert_device_state(dev_id, {"auto_co2": bool(cur_rule["auto_co2"])})
         return _redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Правила сохранены')}")
 
     if action in ("apply_room_profile", "control_apply_profile") and dev_id:
@@ -725,4 +730,4 @@ def handle_settings_post(
         return _redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Профиль удалён')}")
 
     return _redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261219T0050Z-c4d5e6f7 | src/web_ui.py | save black_ppm/speed_black and remove report card from settings tab
+# BUILD_END: bld-20261219T0305Z-e6f7a8b9 | src/web_ui.py | save auto_co2 from profile params and sync device state

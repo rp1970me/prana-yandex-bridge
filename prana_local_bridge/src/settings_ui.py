@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261219T0245Z-d5e6f7a8 | src/settings_ui.py
+# FILE_BUILD: bld-20261219T0310Z-f7a8b9c0 | src/settings_ui.py
 import html
 import json
 import math
@@ -83,14 +83,14 @@ button.sec{{background:#6e7781}}
 .tabs{{display:flex;gap:8px;margin:12px 0 14px;border-bottom:1px solid #d0d7de;padding-bottom:8px}}
 .tab{{font-size:13px;font-weight:600;padding:6px 12px;border-radius:6px;text-decoration:none;color:#57606a;background:#f6f8fa;border:1px solid #d0d7de}}
 .tab.active{{color:#fff;background:#1f6feb;border-color:#1f6feb}}
-.tbl-wrap{{overflow-x:auto}}
-.ptbl{{width:100%;border-collapse:collapse;margin:8px 0 16px;font-size:11px;line-height:1.35}}
-.ptbl th,.ptbl td{{border:1px solid #d0d7de;padding:4px 6px;text-align:left;vertical-align:top}}
+.tbl-wrap{{overflow-x:auto;-webkit-overflow-scrolling:touch}}
+.ptbl{{width:max-content;min-width:100%;border-collapse:collapse;margin:8px 0 16px;font-size:11px;line-height:1.35}}
+.ptbl th,.ptbl td{{border:1px solid #d0d7de;padding:4px 8px;text-align:left;vertical-align:middle;white-space:nowrap}}
 .ptbl th{{background:#f6f8fa;font-size:11px;font-weight:600}}
 .ptbl tr.sec td{{background:#f0f3f6;font-weight:600;font-size:10.5px;color:#24292f}}
 .ptbl code{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;white-space:nowrap}}
 .ptbl td.val{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;white-space:nowrap}}
-.ptbl td.desc{{font-size:11px;color:#424a53;word-break:break-word}}
+.ptbl td.desc{{font-size:11px;color:#424a53;white-space:nowrap}}
 .hist-box{{border:1px solid #d0d7de;border-radius:10px;padding:12px;margin:10px 0 14px;background:#f6f8fa}}
 .hist-sub{{font-size:11.5px;color:#57606a;margin:4px 0 10px}}
 .hist-chart-wrap{{border:1px solid #d0d7de;border-radius:10px;padding:8px;background:#fff;margin-bottom:10px}}
@@ -581,6 +581,7 @@ def _render_profiles_tab(
     red_ppm = int(round(float(rule.get("red_ppm") if rule.get("red_ppm") is not None else CO2_RED_PPM)))
     black_ppm = int(round(float(rule.get("black_ppm") if rule.get("black_ppm") is not None else CO2_BLACK_PPM)))
     hyst_ppm = int(round(float(rule.get("hysteresis_ppm") if rule.get("hysteresis_ppm") is not None else CO2_HYSTERESIS_PPM)))
+    auto_on = bool(rule.get("auto_co2") if rule.get("auto_co2") is not None else dev.get("auto_co2", True))
     pred_on = bool(rule.get("predictive_enabled") if rule.get("predictive_enabled") is not None else CO2_PREDICTIVE_ENABLED)
     ign_neg = bool(rule.get("ignore_negative_slope") if rule.get("ignore_negative_slope") is not None else CO2_IGNORE_NEGATIVE_SLOPE)
     win_min = int(rule.get("window_minutes") or CO2_WINDOW_MINUTES)
@@ -657,9 +658,13 @@ def _render_profiles_tab(
   </div>
 </div>
 <details class="mapping-box">
-  <summary>Advanced: предиктор и скорости по зонам</summary>
+  <summary>Advanced: автоматика, предиктор и скорости по зонам</summary>
   <input type="hidden" name="has_advanced" value="1">
   <div style="margin-top:8px">
+    <label style="display:flex;align-items:center;gap:8px;margin:6px 0;font-weight:600;cursor:pointer">
+      <input type="checkbox" name="auto_co2" value="1" style="width:auto" {'checked' if auto_on else ''}>
+      Включить автоматическое регулирование по CO₂
+    </label>
     <label style="display:flex;align-items:center;gap:8px;margin:6px 0;font-weight:600;cursor:pointer">
       <input type="checkbox" name="predictive_enabled" value="1" style="width:auto" {'checked' if pred_on else ''}>
       Включить OLS-предиктор роста CO₂
@@ -756,8 +761,9 @@ def _render_device_params_tables(
 
     rows: list[tuple[str, str, str, bool]] = [
         ("Профиль устройства (prana_device_states)", "", "", True),
-        ("prana_ha_device_id / sensor_ha_device_id", f"{dev.get('prana_ha_device_id') or '—'} / {dev.get('sensor_ha_device_id') or '—'}", "Идентификаторы устройств Prana и датчика CO₂ в HA", False),
-        ("auto_co2", _fmt_bool(dev.get("auto_co2", True)), "Включено ли автоматическое регулирование скорости по CO₂", False),
+        ("prana_ha_device_id", str(dev.get("prana_ha_device_id") or "—"), "Идентификатор рекуператора Prana в Home Assistant", False),
+        ("sensor_ha_device_id", str(dev.get("sensor_ha_device_id") or "—"), "Идентификатор датчика CO₂ в Home Assistant", False),
+        ("auto_co2", _fmt_bool(rule.get("auto_co2") if rule.get("auto_co2") is not None else dev.get("auto_co2", True)), "Включено ли автоматическое регулирование скорости по CO₂", False),
         ("vacation_mode", _fmt_bool(dev.get("vacation_mode", False)), "Режим «Отпуск» (блокировка автоматики)", False),
         ("is_on / speed", f"{_fmt_bool(st.get('is_on', False))} / {st.get('speed') or '—'}", "Текущее питание и активная скорость", False),
         ("mini_heater", _fmt_bool(st.get("mini_heater", False)), "Состояние мини-догрева", False),
@@ -848,7 +854,7 @@ def _build_available_intervals(
     win_start: str,
     win_end: str,
     active_tz: ZoneInfo,
-    max_items: int = 8,
+    max_items: int = 7,
 ) -> list[dict[str, Any]]:
     if min_ts is not None and max_ts is not None:
         min_d = _telemetry_dt_to_interval_date(min_ts.astimezone(active_tz), win_start, win_end)
@@ -1090,7 +1096,7 @@ def _render_history_tab(
                 continue
         return False
 
-    intervals = _build_available_intervals(min_ts, max_ts, win_start, win_end, active_tz, max_items=8)
+    intervals = _build_available_intervals(min_ts, max_ts, win_start, win_end, active_tz, max_items=7)
     req_int = str(q_params.get("interval") or q_params.get("date") or "").strip()
     rolling_int = next((it for it in intervals if it.get("is_rolling")), intervals[0])
     default_win_int = next((it for it in intervals if not it.get("is_rolling")), rolling_int)
@@ -1242,4 +1248,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261219T0245Z-d5e6f7a8 | src/settings_ui.py | show HA device IDs in params table instead of legacy cloud fields
+# BUILD_END: bld-20261219T0310Z-f7a8b9c0 | src/settings_ui.py | limit history intervals to 7 windows plus last24h

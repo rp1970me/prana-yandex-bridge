@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261219T0050Z-c4d5e6f7 | src/config.py
+# FILE_BUILD: bld-20261219T0310Z-f7a8b9c0 | src/config.py
 import os
 from datetime import timedelta, timezone, tzinfo
 from pathlib import Path
@@ -16,7 +16,7 @@ HA_TOKEN = (
 
 LOCAL_DB_PATH = Path(os.environ.get("LOCAL_DB_PATH", "/data/prana_local.db"))
 LOCAL_LOG_DIR = Path(os.environ.get("LOCAL_LOG_DIR", "/data/logs"))
-TELEMETRY_TTL_DAYS = int(os.environ.get("TELEMETRY_TTL_DAYS", "30"))
+TELEMETRY_TTL_DAYS = int(os.environ.get("TELEMETRY_TTL_DAYS", "7"))
 
 LOCAL_HTTP_HOST = os.environ.get("LOCAL_HTTP_HOST", "0.0.0.0").strip() or "0.0.0.0"
 LOCAL_HTTP_PORT = int(os.environ.get("LOCAL_HTTP_PORT", "8099"))
@@ -75,4 +75,4 @@ CO2_FRESHNESS_CUTOFF_SEC = float(os.environ.get("CO2_FRESHNESS_CUTOFF_SEC", "5.0
 PASSIVE_OUT_OF_WINDOW_POLL_INTERVAL_SEC = int(os.environ.get("PASSIVE_OUT_OF_WINDOW_POLL_INTERVAL_SEC", "600"))
 SETTINGS_COOKIE_NAME = "prana_settings_auth"
 SETTINGS_TOKEN_TTL_SEC = 31536000
-# BUILD_END: bld-20261219T0050Z-c4d5e6f7 | src/config.py | add CO2_BLACK_PPM=1350 and AUTO_SPEED_BLACK=turbo
+# BUILD_END: bld-20261219T0310Z-f7a8b9c0 | src/config.py | set default TELEMETRY_TTL_DAYS=7 to match 7 history intervals
