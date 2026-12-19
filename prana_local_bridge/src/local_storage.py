@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261219T0050Z-c4d5e6f7 | src/local_storage.py
+# FILE_BUILD: bld-20261219T0245Z-d5e6f7a8 | src/local_storage.py
 import json
 import math
 import os
@@ -118,6 +118,11 @@ class StateStore:
     def close(self) -> None:
         with self._lock:
             if self._conn is not None:
+                try:
+                    if str(self.db_path) != ":memory:":
+                        self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                except sqlite3.Error:
+                    pass
                 self._conn.close()
                 self._conn = None
 
@@ -1172,4 +1177,4 @@ def read_recent_logs(tail: int = 200) -> list[dict[str, Any]]:
             out.append({"ts": "", "level": "raw", "event": ln, "details": {}})
     return out
 
-# BUILD_END: bld-20261219T0050Z-c4d5e6f7 | src/local_storage.py | add black_ppm and speed_black columns with SQLite migration
+# BUILD_END: bld-20261219T0245Z-d5e6f7a8 | src/local_storage.py | flush SQLite WAL checkpoint on StateStore.close

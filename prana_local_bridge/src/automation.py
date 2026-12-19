@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261219T0050Z-c4d5e6f7 | src/automation.py
+# FILE_BUILD: bld-20261219T0245Z-d5e6f7a8 | src/automation.py
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -12,7 +12,6 @@ from config import (
     CO2_FRESHNESS_CUTOFF_SEC,
     CO2_SPIKE_DELTA_PPM,
     DEBUG_MODE,
-    PASSIVE_OUT_OF_WINDOW_POLL_INTERVAL_SEC,
     TELEMETRY_TTL_DAYS,
 )
 from ha_client import DeviceGateway
@@ -24,7 +23,6 @@ from local_storage import (
 )
 from utils import compute_co2_level, parse_hhmm_minutes, parse_utc_dt
 
-_PASSIVE_POLL_JITTER_SEC = 30
 _SPEED_RANK = {
     "quiet": 0,
     "low": 1,
@@ -33,16 +31,6 @@ _SPEED_RANK = {
     "turbo": 4,
 }
 
-
-def _should_passive_poll_out_of_window(
-    dev_row: dict[str, Any],
-    now_utc: datetime,
-) -> bool:
-    last_dt = parse_utc_dt(dev_row.get("updated_at"))
-    if last_dt is None:
-        return True
-    elapsed = (now_utc - last_dt).total_seconds()
-    return elapsed >= max(60, PASSIVE_OUT_OF_WINDOW_POLL_INTERVAL_SEC - _PASSIVE_POLL_JITTER_SEC)
 
 
 def _resolve_command_targets(
@@ -799,8 +787,8 @@ def run_cron_cycle(
 
     try:
         store.prune_expired_telemetry(now_utc)
-    except Exception:
-        pass
+    except Exception as exc:
+        append_log("telemetry_prune_error", {"error": str(exc)}, level="warn")
 
     return {
         "ok": True,
@@ -810,4 +798,4 @@ def run_cron_cycle(
         "passive": passive,
         "ts": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
-# BUILD_END: bld-20261219T0050Z-c4d5e6f7 | src/automation.py | support black_ppm zone and speed_black (turbo) in predictive control
+# BUILD_END: bld-20261219T0245Z-d5e6f7a8 | src/automation.py | remove unused out-of-window poll helper and log prune errors

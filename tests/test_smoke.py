@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261219T0050Z-c4d5e6f7 | tests/test_smoke.py
+# FILE_BUILD: bld-20261219T0245Z-d5e6f7a8 | tests/test_smoke.py
 import base64
 import json
 import os
@@ -161,6 +161,8 @@ class SmokeBuildHygieneTest(unittest.TestCase):
                 self.assertEqual(res["fact_level"], "red")
                 self.assertEqual(res["eff_level"], "black")
                 self.assertEqual(res["target_speed"], "turbo")
+                self.assertEqual(ha_client.speed_to_percents("turbo"), (90, 100))
+                self.assertEqual(ha_client.percent_to_speed(90, extract_pct=100), "turbo")
                 self.assertEqual(res["reason"], "predictive_boost")
             finally:
                 store.close()
@@ -590,6 +592,10 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                     self.assertIn('name="mode_cmd"', ctrl_win["body"])
                     self.assertTrue('value="cycle_start"' in ctrl_win["body"] or 'value="cycle_stop"' in ctrl_win["body"])
 
+                    params_res = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "params", "device_id": "cabinet"}, headers=auth_hdrs)
+                    self.assertEqual(params_res["statusCode"], 200)
+                    self.assertIn("prana_ha_device_id / sensor_ha_device_id", params_res["body"])
+
                     # Profiles tab renders Advanced block and toggles predictive_enabled + zone speeds
                     prof_res = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "profiles", "device_id": "cabinet"}, headers=auth_hdrs)
                     self.assertEqual(prof_res["statusCode"], 200)
@@ -775,11 +781,10 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                 self.assertEqual(set_ing["statusCode"], 200)
                 self.assertNotIn('target="_blank"', set_ing["body"])
                 self.assertNotIn('href="/api/hassio_ingress/tok123/api/v1/report?download=1"', set_ing["body"])
-
             finally:
                 store.close()
 
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261219T0050Z-c4d5e6f7 | tests/test_smoke.py | test black_ppm/turbo predictive threshold and history download button
+# BUILD_END: bld-20261219T0245Z-d5e6f7a8 | tests/test_smoke.py | verify turbo 90/100 preset and HA device IDs in params

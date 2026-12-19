@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1530Z-da43f5b6 | src/runner.py
+# FILE_BUILD: bld-20261219T0245Z-d5e6f7a8 | src/runner.py
 import base64
 import json
 import argparse
@@ -314,10 +314,11 @@ def main(argv: list[str] | None = None) -> None:
     finally:
         stop_event.set()
         server.server_close()
+        cron_thread.join(timeout=15.0)
         store.close()
         append_log("prana_local_stopped", {})
 
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261218T1530Z-da43f5b6 | src/runner.py | add GET /api/v1/report endpoint for markdown telemetry report
+# BUILD_END: bld-20261219T0245Z-d5e6f7a8 | src/runner.py | wait for active cron tick before closing SQLite store on shutdown

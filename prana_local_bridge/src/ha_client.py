@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1935Z-f2a3b4c5 | src/ha_client.py
+# FILE_BUILD: bld-20261219T0245Z-d5e6f7a8 | src/ha_client.py
 import base64
 import json
 import math
@@ -17,11 +17,7 @@ PRESET_HA_PERCENTS: dict[str, tuple[int, int]] = {
     "low": (20, 30),
     "medium": (50, 60),
     "high": (70, 80),
-    "turbo": (100, 100),
-}
-
-SPEED_TO_HA_PERCENT: dict[str, int] = {
-    name: pair[0] for name, pair in PRESET_HA_PERCENTS.items()
+    "turbo": (90, 100),
 }
 
 HA_PRESET_TO_SPEED: dict[str, str] = {
@@ -34,12 +30,6 @@ def speed_to_percents(speed: str | None) -> tuple[int, int] | None:
     key = str(speed or "").strip().lower()
     return PRESET_HA_PERCENTS.get(key)
 
-
-def speed_to_percent(speed: str | None) -> int | None:
-    key = str(speed or "").strip().lower()
-    if key in SPEED_TO_HA_PERCENT:
-        return SPEED_TO_HA_PERCENT[key]
-    return None
 
 
 def percent_to_speed(
@@ -664,4 +654,4 @@ class DeviceGateway:
             actions.append({"service": f"switch.{srv}", "entity_id": heater_eid, "ok": ok, **res})
 
         return all_ok, {"ok": all_ok, "actions": actions}
-# BUILD_END: bld-20261218T1935Z-f2a3b4c5 | src/ha_client.py | add missing time import for call_service elapsed_ms
+# BUILD_END: bld-20261219T0245Z-d5e6f7a8 | src/ha_client.py | set turbo preset to 90/100 and drop unused speed_to_percent

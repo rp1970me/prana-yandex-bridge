@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1330Z-9c0d1e2f | src/local_auth.py
+# FILE_BUILD: bld-20261219T0245Z-d5e6f7a8 | src/local_auth.py
 import base64
 import hashlib
 import hmac
@@ -58,7 +58,7 @@ def verify_session_token(token: str) -> dict[str, Any] | None:
         if int(data.get("exp") or 0) < int(time.time()):
             return None
         return data
-    except Exception:
+    except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError):
         return None
 
 
@@ -88,9 +88,6 @@ def is_request_authenticated(headers: dict[str, str]) -> bool:
 def build_auth_cookie_header(token: str, max_age: int = SETTINGS_TOKEN_TTL_SEC) -> str:
     return f"{SETTINGS_COOKIE_NAME}={token}; Path=/; Max-Age={int(max_age)}; HttpOnly; SameSite=Lax"
 
-
-def build_logout_cookie_header() -> str:
-    return f"{SETTINGS_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"
 
 
 def render_pin_login_page(error_msg: str = "", next_url: str = "/settings", base_path: str = "") -> str:
@@ -139,4 +136,4 @@ def render_pin_login_page(error_msg: str = "", next_url: str = "/settings", base
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261218T1330Z-9c0d1e2f | src/local_auth.py | support HA Ingress base_path on PIN login page
+# BUILD_END: bld-20261219T0245Z-d5e6f7a8 | src/local_auth.py | narrow token decode exception and drop unused logout helper

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261219T0050Z-c4d5e6f7 | src/settings_ui.py
+# FILE_BUILD: bld-20261219T0245Z-d5e6f7a8 | src/settings_ui.py
 import html
 import json
 import math
@@ -756,7 +756,7 @@ def _render_device_params_tables(
 
     rows: list[tuple[str, str, str, bool]] = [
         ("Профиль устройства (prana_device_states)", "", "", True),
-        ("co2_source / sensor_id", f"{dev.get('co2_source') or 'none'} / {dev.get('sensor_id') or '—'}", "Источник CO₂ и ID внешнего датчика", False),
+        ("prana_ha_device_id / sensor_ha_device_id", f"{dev.get('prana_ha_device_id') or '—'} / {dev.get('sensor_ha_device_id') or '—'}", "Идентификаторы устройств Prana и датчика CO₂ в HA", False),
         ("auto_co2", _fmt_bool(dev.get("auto_co2", True)), "Включено ли автоматическое регулирование скорости по CO₂", False),
         ("vacation_mode", _fmt_bool(dev.get("vacation_mode", False)), "Режим «Отпуск» (блокировка автоматики)", False),
         ("is_on / speed", f"{_fmt_bool(st.get('is_on', False))} / {st.get('speed') or '—'}", "Текущее питание и активная скорость", False),
@@ -1242,4 +1242,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261219T0050Z-c4d5e6f7 | src/settings_ui.py | add black_ppm/speed_black UI and move .md download button to history tab
+# BUILD_END: bld-20261219T0245Z-d5e6f7a8 | src/settings_ui.py | show HA device IDs in params table instead of legacy cloud fields
