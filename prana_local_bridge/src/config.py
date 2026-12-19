@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1210Z-2b3c4d5e | src/config.py
+# FILE_BUILD: bld-20261219T0050Z-c4d5e6f7 | src/config.py
 import os
 from datetime import timedelta, timezone, tzinfo
 from pathlib import Path
@@ -54,11 +54,13 @@ HUM_STEP = float(os.environ.get("HUM_STEP", "2.0"))
 
 CO2_YELLOW_PPM = float(os.environ.get("CO2_YELLOW_PPM", "700"))
 CO2_RED_PPM = float(os.environ.get("CO2_RED_PPM", "1300"))
+CO2_BLACK_PPM = float(os.environ.get("CO2_BLACK_PPM", "1350"))
 CO2_HYSTERESIS_PPM = float(os.environ.get("CO2_HYSTERESIS_PPM", "50"))
 
 AUTO_SPEED_GREEN = os.environ.get("AUTO_SPEED_GREEN", "low")
 AUTO_SPEED_YELLOW = os.environ.get("AUTO_SPEED_YELLOW", "medium")
 AUTO_SPEED_RED = os.environ.get("AUTO_SPEED_RED", "high")
+AUTO_SPEED_BLACK = os.environ.get("AUTO_SPEED_BLACK", "turbo")
 
 CO2_PREDICTIVE_ENABLED = os.environ.get("CO2_PREDICTIVE_ENABLED", "false").lower() in ("true", "1", "yes", "on")
 CO2_WINDOW_MINUTES = int(os.environ.get("CO2_WINDOW_MINUTES", "60"))
@@ -73,4 +75,4 @@ CO2_FRESHNESS_CUTOFF_SEC = float(os.environ.get("CO2_FRESHNESS_CUTOFF_SEC", "5.0
 PASSIVE_OUT_OF_WINDOW_POLL_INTERVAL_SEC = int(os.environ.get("PASSIVE_OUT_OF_WINDOW_POLL_INTERVAL_SEC", "600"))
 SETTINGS_COOKIE_NAME = "prana_settings_auth"
 SETTINGS_TOKEN_TTL_SEC = 31536000
-# BUILD_END: bld-20261218T1210Z-2b3c4d5e | src/config.py | switch config to local HA, SQLite, HTTP runner and PIN auth
+# BUILD_END: bld-20261219T0050Z-c4d5e6f7 | src/config.py | add CO2_BLACK_PPM=1350 and AUTO_SPEED_BLACK=turbo

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1940Z-a3b4c5d6 | src/local_storage.py
+# FILE_BUILD: bld-20261219T0050Z-c4d5e6f7 | src/local_storage.py
 import json
 import math
 import os
@@ -10,9 +10,11 @@ from pathlib import Path
 from typing import Any
 
 from config import (
+    AUTO_SPEED_BLACK,
     AUTO_SPEED_GREEN,
     AUTO_SPEED_RED,
     AUTO_SPEED_YELLOW,
+    CO2_BLACK_PPM,
     CO2_HYSTERESIS_PPM,
     CO2_IGNORE_NEGATIVE_SLOPE,
     CO2_LOOK_AHEAD_MINUTES,
@@ -179,6 +181,7 @@ class StateStore:
                     predictive_enabled INTEGER,
                     yellow_ppm REAL,
                     red_ppm REAL,
+                    black_ppm REAL,
                     hysteresis_ppm REAL,
                     window_minutes INTEGER,
                     look_ahead_minutes INTEGER,
@@ -190,6 +193,7 @@ class StateStore:
                     speed_green TEXT,
                     speed_yellow TEXT,
                     speed_red TEXT,
+                    speed_black TEXT,
                     window_start TEXT,
                     window_end TEXT,
                     updated_at TEXT
@@ -217,6 +221,7 @@ class StateStore:
                     predictive_enabled INTEGER,
                     yellow_ppm REAL,
                     red_ppm REAL,
+                    black_ppm REAL,
                     hysteresis_ppm REAL,
                     window_minutes INTEGER,
                     look_ahead_minutes INTEGER,
@@ -228,6 +233,7 @@ class StateStore:
                     speed_green TEXT,
                     speed_yellow TEXT,
                     speed_red TEXT,
+                    speed_black TEXT,
                     window_start TEXT,
                     window_end TEXT,
                     created_at TEXT,
@@ -240,6 +246,12 @@ class StateStore:
                 conn.execute("ALTER TABLE prana_device_states ADD COLUMN defrost INTEGER;")
             if "entity_mapping_json" not in cols:
                 conn.execute("ALTER TABLE prana_device_states ADD COLUMN entity_mapping_json TEXT;")
+            for tbl in ("prana_co2_regulation_rules", "prana_room_profiles"):
+                t_cols = {r[1] for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+                if "black_ppm" not in t_cols:
+                    conn.execute(f"ALTER TABLE {tbl} ADD COLUMN black_ppm REAL;")
+                if "speed_black" not in t_cols:
+                    conn.execute(f"ALTER TABLE {tbl} ADD COLUMN speed_black TEXT;")
             conn.commit()
 
     def health_check(self) -> dict[str, Any]:
@@ -509,6 +521,7 @@ class StateStore:
             "predictive_enabled": _row_bool(row["predictive_enabled"]),
             "yellow_ppm": _opt_float(row["yellow_ppm"]),
             "red_ppm": _opt_float(row["red_ppm"]),
+            "black_ppm": _opt_float(row["black_ppm"]),
             "hysteresis_ppm": _opt_float(row["hysteresis_ppm"]),
             "window_minutes": _opt_int(row["window_minutes"]),
             "look_ahead_minutes": _opt_int(row["look_ahead_minutes"]),
@@ -520,6 +533,7 @@ class StateStore:
             "speed_green": row["speed_green"],
             "speed_yellow": row["speed_yellow"],
             "speed_red": row["speed_red"],
+            "speed_black": row["speed_black"],
             "window_start": row["window_start"] or "",
             "window_end": row["window_end"] or "",
             "updated_at": row["updated_at"],
@@ -543,19 +557,20 @@ class StateStore:
                 """
                 INSERT INTO prana_co2_regulation_rules (
                     device_id, device_name, profile_id, predictive_enabled,
-                    yellow_ppm, red_ppm, hysteresis_ppm,
+                    yellow_ppm, red_ppm, black_ppm, hysteresis_ppm,
                     window_minutes, look_ahead_minutes, min_r2, min_slope_ppm_h,
                     min_hold_minutes, min_points, ignore_negative_slope,
-                    speed_green, speed_yellow, speed_red,
+                    speed_green, speed_yellow, speed_red, speed_black,
                     window_start, window_end, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(device_id) DO UPDATE SET
                     device_name = excluded.device_name,
                     profile_id = excluded.profile_id,
                     predictive_enabled = excluded.predictive_enabled,
                     yellow_ppm = excluded.yellow_ppm,
                     red_ppm = excluded.red_ppm,
+                    black_ppm = excluded.black_ppm,
                     hysteresis_ppm = excluded.hysteresis_ppm,
                     window_minutes = excluded.window_minutes,
                     look_ahead_minutes = excluded.look_ahead_minutes,
@@ -567,6 +582,7 @@ class StateStore:
                     speed_green = excluded.speed_green,
                     speed_yellow = excluded.speed_yellow,
                     speed_red = excluded.speed_red,
+                    speed_black = excluded.speed_black,
                     window_start = excluded.window_start,
                     window_end = excluded.window_end,
                     updated_at = excluded.updated_at
@@ -578,6 +594,7 @@ class StateStore:
                     _opt_bool_int(merged.get("predictive_enabled")),
                     _opt_float(merged.get("yellow_ppm")),
                     _opt_float(merged.get("red_ppm")),
+                    _opt_float(merged.get("black_ppm")),
                     _opt_float(merged.get("hysteresis_ppm")),
                     _opt_int(merged.get("window_minutes")),
                     _opt_int(merged.get("look_ahead_minutes")),
@@ -589,6 +606,7 @@ class StateStore:
                     merged.get("speed_green"),
                     merged.get("speed_yellow"),
                     merged.get("speed_red"),
+                    merged.get("speed_black"),
                     str(merged.get("window_start") or ""),
                     str(merged.get("window_end") or ""),
                     now_utc,
@@ -673,6 +691,7 @@ class StateStore:
             "predictive_enabled": _row_bool(row["predictive_enabled"]),
             "yellow_ppm": _opt_float(row["yellow_ppm"]),
             "red_ppm": _opt_float(row["red_ppm"]),
+            "black_ppm": _opt_float(row["black_ppm"]),
             "hysteresis_ppm": _opt_float(row["hysteresis_ppm"]),
             "window_minutes": _opt_int(row["window_minutes"]),
             "look_ahead_minutes": _opt_int(row["look_ahead_minutes"]),
@@ -684,6 +703,7 @@ class StateStore:
             "speed_green": row["speed_green"],
             "speed_yellow": row["speed_yellow"],
             "speed_red": row["speed_red"],
+            "speed_black": row["speed_black"],
             "window_start": row["window_start"] or "",
             "window_end": row["window_end"] or "",
             "created_at": row["created_at"],
@@ -716,19 +736,20 @@ class StateStore:
                 """
                 INSERT INTO prana_room_profiles (
                     profile_id, profile_name, description, predictive_enabled,
-                    yellow_ppm, red_ppm, hysteresis_ppm,
+                    yellow_ppm, red_ppm, black_ppm, hysteresis_ppm,
                     window_minutes, look_ahead_minutes, min_r2, min_slope_ppm_h,
                     min_hold_minutes, min_points, ignore_negative_slope,
-                    speed_green, speed_yellow, speed_red,
+                    speed_green, speed_yellow, speed_red, speed_black,
                     window_start, window_end, created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(profile_id) DO UPDATE SET
                     profile_name = excluded.profile_name,
                     description = excluded.description,
                     predictive_enabled = excluded.predictive_enabled,
                     yellow_ppm = excluded.yellow_ppm,
                     red_ppm = excluded.red_ppm,
+                    black_ppm = excluded.black_ppm,
                     hysteresis_ppm = excluded.hysteresis_ppm,
                     window_minutes = excluded.window_minutes,
                     look_ahead_minutes = excluded.look_ahead_minutes,
@@ -740,6 +761,7 @@ class StateStore:
                     speed_green = excluded.speed_green,
                     speed_yellow = excluded.speed_yellow,
                     speed_red = excluded.speed_red,
+                    speed_black = excluded.speed_black,
                     window_start = excluded.window_start,
                     window_end = excluded.window_end,
                     updated_at = excluded.updated_at
@@ -751,6 +773,7 @@ class StateStore:
                     _opt_bool_int(merged.get("predictive_enabled")),
                     _opt_float(merged.get("yellow_ppm")),
                     _opt_float(merged.get("red_ppm")),
+                    _opt_float(merged.get("black_ppm")),
                     _opt_float(merged.get("hysteresis_ppm")),
                     _opt_int(merged.get("window_minutes")),
                     _opt_int(merged.get("look_ahead_minutes")),
@@ -762,6 +785,7 @@ class StateStore:
                     merged.get("speed_green"),
                     merged.get("speed_yellow"),
                     merged.get("speed_red"),
+                    merged.get("speed_black"),
                     str(merged.get("window_start") or ""),
                     str(merged.get("window_end") or ""),
                     created_at,
@@ -891,6 +915,7 @@ _RULE_PROFILE_KEYS = (
     "predictive_enabled",
     "yellow_ppm",
     "red_ppm",
+    "black_ppm",
     "hysteresis_ppm",
     "window_minutes",
     "look_ahead_minutes",
@@ -902,6 +927,7 @@ _RULE_PROFILE_KEYS = (
     "speed_green",
     "speed_yellow",
     "speed_red",
+    "speed_black",
     "window_start",
     "window_end",
 )
@@ -915,6 +941,7 @@ def default_regulation_rule(device_id: str, device_name: str = "") -> dict[str, 
         "predictive_enabled": bool(CO2_PREDICTIVE_ENABLED),
         "yellow_ppm": float(CO2_YELLOW_PPM),
         "red_ppm": float(CO2_RED_PPM),
+        "black_ppm": float(CO2_BLACK_PPM),
         "hysteresis_ppm": float(CO2_HYSTERESIS_PPM),
         "window_minutes": int(CO2_WINDOW_MINUTES),
         "look_ahead_minutes": int(CO2_LOOK_AHEAD_MINUTES),
@@ -926,6 +953,7 @@ def default_regulation_rule(device_id: str, device_name: str = "") -> dict[str, 
         "speed_green": str(AUTO_SPEED_GREEN),
         "speed_yellow": str(AUTO_SPEED_YELLOW),
         "speed_red": str(AUTO_SPEED_RED),
+        "speed_black": str(AUTO_SPEED_BLACK),
         "window_start": "",
         "window_end": "",
     }
@@ -1004,6 +1032,7 @@ _RULE_FIELD_LABELS: dict[str, str] = {
     "predictive_enabled": "Предиктор OLS",
     "yellow_ppm": "Жёлтый порог CO₂",
     "red_ppm": "Красный порог CO₂",
+    "black_ppm": "Чёрный порог CO₂",
     "hysteresis_ppm": "Гистерезис CO₂",
     "window_minutes": "Окно OLS (мин)",
     "look_ahead_minutes": "Горизонт прогноза (мин)",
@@ -1015,6 +1044,7 @@ _RULE_FIELD_LABELS: dict[str, str] = {
     "speed_green": "Скорость (зелёная)",
     "speed_yellow": "Скорость (жёлтая)",
     "speed_red": "Скорость (красная)",
+    "speed_black": "Скорость (чёрная)",
     "window_start": "Начало окна",
     "window_end": "Конец окна",
 }
@@ -1023,7 +1053,7 @@ _RULE_FIELD_LABELS: dict[str, str] = {
 def _fmt_rule_diff_val(key: str, val: Any) -> str:
     if key in ("predictive_enabled", "ignore_negative_slope"):
         return "вкл" if bool(val) else "выкл"
-    if key in ("window_start", "window_end", "speed_green", "speed_yellow", "speed_red"):
+    if key in ("window_start", "window_end", "speed_green", "speed_yellow", "speed_red", "speed_black"):
         return str(val or "").strip() or "—"
     if val is None:
         return "—"
@@ -1043,8 +1073,10 @@ def diff_prana_rule_from_profile(rule: dict[str, Any], prof: dict[str, Any]) -> 
     for k in _RULE_PROFILE_KEYS:
         rv = rule.get(k)
         pv = prof.get(k)
+        if k in ("black_ppm", "speed_black") and pv is None:
+            continue
         changed = False
-        if k in ("window_start", "window_end", "speed_green", "speed_yellow", "speed_red"):
+        if k in ("window_start", "window_end", "speed_green", "speed_yellow", "speed_red", "speed_black"):
             changed = str(rv or "").strip() != str(pv or "").strip()
         elif k in ("predictive_enabled", "ignore_negative_slope"):
             changed = bool(rv) != bool(pv)
@@ -1140,4 +1172,4 @@ def read_recent_logs(tail: int = 200) -> list[dict[str, Any]]:
             out.append({"ts": "", "level": "raw", "event": ln, "details": {}})
     return out
 
-# BUILD_END: bld-20261218T1940Z-a3b4c5d6 | src/local_storage.py | return structured diff dicts in diff_prana_rule_from_profile
+# BUILD_END: bld-20261219T0050Z-c4d5e6f7 | src/local_storage.py | add black_ppm and speed_black columns with SQLite migration

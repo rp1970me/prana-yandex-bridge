@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1930Z-e1f2a3b4 | src/web_ui.py
+# FILE_BUILD: bld-20261219T0050Z-c4d5e6f7 | src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -359,16 +359,7 @@ def _render_ha_pair_settings_tab(
     </div>
     """
 
-    logs_card = """
-    <div class="card" style="margin-top:12px;">
-      <h2>Отчёт и телеметрия (.md)</h2>
-      <div class="actions-row" style="margin-top:0;">
-        <a class="btn-primary-link" href="/api/v1/report?download=1">Скачать .md</a>
-      </div>
-    </div>
-    """
-
-    return pair_card + tz_card + logs_card
+    return pair_card + tz_card
 
 
 def _wrap_local_page(
@@ -685,6 +676,7 @@ def handle_settings_post(
         cur_rule = store.get_or_default_rule(dev_id, ensure_row=False)
         cur_rule["yellow_ppm"] = safe_float(form.get("yellow_ppm"), cur_rule["yellow_ppm"])
         cur_rule["red_ppm"] = safe_float(form.get("red_ppm"), cur_rule["red_ppm"])
+        cur_rule["black_ppm"] = max(cur_rule["red_ppm"] + 10.0, safe_float(form.get("black_ppm"), cur_rule.get("black_ppm", 1350.0)))
         cur_rule["hysteresis_ppm"] = safe_float(form.get("hysteresis_ppm"), cur_rule["hysteresis_ppm"])
         cur_rule["window_minutes"] = max(5, safe_int(form.get("window_minutes"), cur_rule["window_minutes"]))
         cur_rule["look_ahead_minutes"] = max(5, safe_int(form.get("look_ahead_minutes"), cur_rule["look_ahead_minutes"]))
@@ -700,7 +692,7 @@ def handle_settings_post(
                 cur_rule["predictive_enabled"] = str(form.get("predictive_enabled") or "").lower() in ("1", "true", "on")
             if "ignore_negative_slope" in form:
                 cur_rule["ignore_negative_slope"] = str(form.get("ignore_negative_slope") or "").lower() in ("1", "true", "on")
-        for sk in ("speed_green", "speed_yellow", "speed_red"):
+        for sk in ("speed_green", "speed_yellow", "speed_red", "speed_black"):
             sv = str(form.get(sk) or "").strip()
             if sv:
                 cur_rule[sk] = sv
@@ -733,4 +725,4 @@ def handle_settings_post(
         return _redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Профиль удалён')}")
 
     return _redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261218T1930Z-e1f2a3b4 | src/web_ui.py | remove md browser preview button and handle has_advanced checkboxes
+# BUILD_END: bld-20261219T0050Z-c4d5e6f7 | src/web_ui.py | save black_ppm/speed_black and remove report card from settings tab

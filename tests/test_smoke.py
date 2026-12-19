@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1940Z-a3b4c5d6 | tests/test_smoke.py
+# FILE_BUILD: bld-20261219T0050Z-c4d5e6f7 | tests/test_smoke.py
 import base64
 import json
 import os
@@ -113,6 +113,57 @@ class SmokeBuildHygieneTest(unittest.TestCase):
         self.assertEqual(cleaned["settings_pin"], "***")
         self.assertEqual(cleaned["nested"]["password"], "***")
         self.assertEqual(cleaned["nested"]["co2"], 620)
+
+
+
+    def test_black_threshold_predictive_and_hysteresis(self) -> None:
+        from utils import compute_co2_level
+        self.assertEqual(compute_co2_level(1349.0, prev_level="red", yellow_ppm=700.0, red_ppm=1100.0, black_ppm=1350.0, hysteresis_ppm=50.0), "red")
+        self.assertEqual(compute_co2_level(1350.0, prev_level="red", yellow_ppm=700.0, red_ppm=1100.0, black_ppm=1350.0, hysteresis_ppm=50.0), "black")
+        self.assertEqual(compute_co2_level(1310.0, prev_level="black", yellow_ppm=700.0, red_ppm=1100.0, black_ppm=1350.0, hysteresis_ppm=50.0), "black")
+        self.assertEqual(compute_co2_level(1290.0, prev_level="black", yellow_ppm=700.0, red_ppm=1100.0, black_ppm=1350.0, hysteresis_ppm=50.0), "red")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = local_storage.StateStore(Path(tmpdir) / "black.db")
+            try:
+                store.upsert_device_state("bedroom", {"device_name": "Спальня", "auto_co2": True, "is_on": True, "speed": "high"})
+                rule = {
+                    **local_storage.default_regulation_rule("bedroom", "Спальня"),
+                    "predictive_enabled": True,
+                    "yellow_ppm": 700.0,
+                    "red_ppm": 1100.0,
+                    "black_ppm": 1350.0,
+                    "speed_red": "high",
+                    "speed_black": "turbo",
+                    "min_points": 5,
+                    "min_r2": 0.5,
+                    "min_slope_ppm_h": 20.0,
+                    "look_ahead_minutes": 60,
+                }
+                store.upsert_rule("bedroom", rule)
+                now = datetime.now(timezone.utc)
+                for idx, val in enumerate([1120.0, 1150.0, 1180.0, 1210.0, 1240.0]):
+                    store.append_telemetry_point(
+                        "bedroom",
+                        {"ts": (now - timedelta(minutes=25 - idx * 5)).strftime("%Y-%m-%dT%H:%M:%SZ"), "co2_ppm": val},
+                    )
+                res = automation._evaluate_predictive_control(
+                    store=store,
+                    dev_id="bedroom",
+                    dev_name="Спальня",
+                    cur_co2=1270.0,
+                    prev_sensor_level="red",
+                    cur_on=True,
+                    cur_speed="high",
+                    auto_enabled=True,
+                    rule=rule,
+                )
+                self.assertEqual(res["fact_level"], "red")
+                self.assertEqual(res["eff_level"], "black")
+                self.assertEqual(res["target_speed"], "turbo")
+                self.assertEqual(res["reason"], "predictive_boost")
+            finally:
+                store.close()
 
 
 class SmokeLocalFoundationTest(unittest.TestCase):
@@ -525,6 +576,7 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                     )
                     self.assertEqual(hist_auto["statusCode"], 200)
                     self.assertIn("Последние 24 часа", hist_auto["body"])
+                    self.assertIn("/api/v1/report?download=1", hist_auto["body"])
                     self.assertIn("<svg", hist_auto["body"])
                     self.assertIn('r="3.5"', hist_auto["body"])
 
@@ -548,13 +600,15 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                         "POST",
                         "/settings",
                         headers=auth_hdrs,
-                        body_text="action=control_params&device_id=cabinet&has_advanced=1&predictive_enabled=1&speed_green=quiet&speed_yellow=low&speed_red=medium&window_minutes=45&look_ahead_minutes=30&min_r2=0.65&min_slope_ppm_h=60&min_hold_minutes=30&min_points=6",
+                        body_text="action=control_params&device_id=cabinet&black_ppm=1380&has_advanced=1&predictive_enabled=1&speed_green=quiet&speed_yellow=low&speed_red=medium&speed_black=turbo&window_minutes=45&look_ahead_minutes=30&min_r2=0.65&min_slope_ppm_h=60&min_hold_minutes=30&min_points=6",
                     )
                     self.assertEqual(adv_on["statusCode"], 303)
                     cab_adv = store.get_rule("cabinet")
                     self.assertTrue(cab_adv["predictive_enabled"])
                     self.assertFalse(cab_adv["ignore_negative_slope"])
                     self.assertEqual(cab_adv["speed_green"], "quiet")
+                    self.assertEqual(cab_adv["black_ppm"], 1380.0)
+                    self.assertEqual(cab_adv["speed_black"], "turbo")
                     self.assertEqual(cab_adv["window_minutes"], 45)
                     adv_off = runner.dispatch_http_request(
                         store,
@@ -720,11 +774,12 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                 )
                 self.assertEqual(set_ing["statusCode"], 200)
                 self.assertNotIn('target="_blank"', set_ing["body"])
-                self.assertIn('href="/api/hassio_ingress/tok123/api/v1/report?download=1"', set_ing["body"])
+                self.assertNotIn('href="/api/hassio_ingress/tok123/api/v1/report?download=1"', set_ing["body"])
+
             finally:
                 store.close()
 
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261218T1940Z-a3b4c5d6 | tests/test_smoke.py | test profile diff popup when rule differs from profile
+# BUILD_END: bld-20261219T0050Z-c4d5e6f7 | tests/test_smoke.py | test black_ppm/turbo predictive threshold and history download button

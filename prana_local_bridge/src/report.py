@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1530Z-da43f5b6 | src/report.py
+# FILE_BUILD: bld-20261219T0050Z-c4d5e6f7 | src/report.py
 import json
 import math
 from datetime import datetime, timedelta, timezone
@@ -46,6 +46,7 @@ def _compute_device_metrics(
     points: list[dict[str, Any]],
     yellow_ppm: float,
     red_ppm: float,
+    black_ppm: float = 1350.0,
 ) -> dict[str, Any]:
     total = len(points)
     on_cnt = 0
@@ -53,6 +54,7 @@ def _compute_device_metrics(
     green_cnt = 0
     yellow_cnt = 0
     red_cnt = 0
+    black_cnt = 0
     speed_counts: dict[str, int] = {sp: 0 for sp in _SPEED_ORDER}
     speed_total = 0
 
@@ -70,7 +72,9 @@ def _compute_device_metrics(
                 c_val = float(c_raw)
                 if math.isfinite(c_val) and c_val > 0:
                     co2_vals.append(c_val)
-                    if c_val >= red_ppm:
+                    if c_val >= black_ppm:
+                        black_cnt += 1
+                    elif c_val >= red_ppm:
                         red_cnt += 1
                     elif c_val >= yellow_ppm:
                         yellow_cnt += 1
@@ -95,6 +99,8 @@ def _compute_device_metrics(
         "yellow_pct": round(100.0 * yellow_cnt / co2_cnt, 1) if co2_cnt else 0.0,
         "red_cnt": red_cnt,
         "red_pct": round(100.0 * red_cnt / co2_cnt, 1) if co2_cnt else 0.0,
+        "black_cnt": black_cnt,
+        "black_pct": round(100.0 * black_cnt / co2_cnt, 1) if co2_cnt else 0.0,
         "speed_counts": speed_counts,
         "speed_total": speed_total,
         "noisy_pct": round(100.0 * noisy_cnt / speed_total, 1) if speed_total else 0.0,
@@ -149,8 +155,9 @@ def build_markdown_report(
             rule = rules_by_id.get(did) or {}
             y_ppm = float(rule.get("yellow_ppm") if rule.get("yellow_ppm") is not None else 700.0)
             r_ppm = float(rule.get("red_ppm") if rule.get("red_ppm") is not None else 1100.0)
+            b_ppm = float(rule.get("black_ppm") if rule.get("black_ppm") is not None else 1350.0)
             pts = pts_by_id.get(did) or []
-            m = _compute_device_metrics(pts, y_ppm, r_ppm)
+            m = _compute_device_metrics(pts, y_ppm, r_ppm, b_ppm)
 
             sp_parts = []
             for sp in _SPEED_ORDER:
@@ -162,7 +169,7 @@ def build_markdown_report(
                 f"### {dname} (`{_esc_md(did)}`)",
                 f"- **Точек телеметрии:** {m['total']} (включено: {m['on_cnt']}, {m['on_pct']}%)",
                 f"- **CO2 (ppm):** мин {_fmt_num(m['co2_min'], 0)} / средн. {_fmt_num(m['co2_avg'], 0)} / макс {_fmt_num(m['co2_max'], 0)} (валидных точек: {m['co2_cnt']})",
-                f"- **Зоны CO2** (пороги {int(y_ppm)} / {int(r_ppm)} ppm): зелёная {m['green_cnt']} ({m['green_pct']}%), жёлтая {m['yellow_cnt']} ({m['yellow_pct']}%), красная {m['red_cnt']} ({m['red_pct']}%)",
+                f"- **Зоны CO2** (пороги {int(y_ppm)} / {int(r_ppm)} / {int(b_ppm)} ppm): зелёная {m['green_cnt']} ({m['green_pct']}%), жёлтая {m['yellow_cnt']} ({m['yellow_pct']}%), красная {m['red_cnt']} ({m['red_pct']}%), чёрная {m['black_cnt']} ({m['black_pct']}%)",
                 f"- **Распределение скоростей:** {', '.join(sp_parts)}; шумные (`high`+`turbo`): {m['noisy_pct']}%",
                 "",
             ])
@@ -192,8 +199,8 @@ def build_markdown_report(
                 f"- **Привязка HA:** Prana=`{_esc_md(dev.get('prana_ha_device_id') or '—')}`, Датчик CO2=`{_esc_md(dev.get('sensor_ha_device_id') or '—')}`",
                 f"- **Текущее состояние:** {'вкл' if dev.get('is_on') else 'выкл'}, скорость=`{_esc_md(dev.get('speed') or '—')}`, догрев={'вкл' if dev.get('mini_heater') else 'выкл'}, Авто-CO2={auto_str}, отпуск={vac_str}",
                 f"- **Окно работы:** {win_str}",
-                f"- **Пороги CO2:** жёлтый={_fmt_num(rule.get('yellow_ppm'), 0)} ppm, красный={_fmt_num(rule.get('red_ppm'), 0)} ppm, гистерезис={_fmt_num(rule.get('hysteresis_ppm'), 0)} ppm",
-                f"- **Скорости по зонам:** зелёная=`{_esc_md(rule.get('speed_green'))}`, жёлтая=`{_esc_md(rule.get('speed_yellow'))}`, красная=`{_esc_md(rule.get('speed_red'))}`",
+                f"- **Пороги CO2:** жёлтый={_fmt_num(rule.get('yellow_ppm'), 0)} ppm, красный={_fmt_num(rule.get('red_ppm'), 0)} ppm, чёрный={_fmt_num(rule.get('black_ppm'), 0)} ppm, гистерезис={_fmt_num(rule.get('hysteresis_ppm'), 0)} ppm",
+                f"- **Скорости по зонам:** зелёная=`{_esc_md(rule.get('speed_green'))}`, жёлтая=`{_esc_md(rule.get('speed_yellow'))}`, красная=`{_esc_md(rule.get('speed_red'))}`, чёрная=`{_esc_md(rule.get('speed_black'))}`",
                 f"- **Предиктор:** {pred_str} (окно={rule.get('window_minutes')} мин, горизонт={rule.get('look_ahead_minutes')} мин, мин. R²={_fmt_num(rule.get('min_r2'), 2)}, мин. наклон={_fmt_num(rule.get('min_slope_ppm_h'), 1)} ppm/ч, удержание={rule.get('min_hold_minutes')} мин, мин. точек={rule.get('min_points')})",
                 f"- **Состояние предиктора:** hold_until=`{_esc_md(lh.get('hold_until') or '—')}`, last_target=`{_esc_md(lh.get('last_target_speed') or '—')}`",
                 "",
@@ -252,4 +259,4 @@ def build_markdown_report(
             lines.append("")
 
     return "\n".join(lines)
-# BUILD_END: bld-20261218T1530Z-da43f5b6 | src/report.py | generate Markdown telemetry and diagnostics report
+# BUILD_END: bld-20261219T0050Z-c4d5e6f7 | src/report.py | include black_ppm zone and speed_black in markdown telemetry report

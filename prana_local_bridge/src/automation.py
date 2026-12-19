@@ -1,12 +1,14 @@
-# FILE_BUILD: bld-20261218T1930Z-e1f2a3b4 | src/automation.py
+# FILE_BUILD: bld-20261219T0050Z-c4d5e6f7 | src/automation.py
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from config import (
+    AUTO_SPEED_BLACK,
     AUTO_SPEED_GREEN,
     AUTO_SPEED_RED,
     AUTO_SPEED_YELLOW,
+    CO2_BLACK_PPM,
     CO2_FRESHNESS_CUTOFF_SEC,
     CO2_SPIKE_DELTA_PPM,
     DEBUG_MODE,
@@ -256,6 +258,8 @@ def _speed_to_level(speed: str | None, rule: dict[str, Any]) -> str | None:
     sp = str(speed or "").strip()
     if not sp:
         return None
+    if sp == (rule.get("speed_black") or AUTO_SPEED_BLACK):
+        return "black"
     if sp == rule.get("speed_red"):
         return "red"
     if sp == rule.get("speed_yellow"):
@@ -266,6 +270,8 @@ def _speed_to_level(speed: str | None, rule: dict[str, Any]) -> str | None:
 
 
 def _target_speed_for_rule(level: str | None, rule: dict[str, Any]) -> str | None:
+    if level == "black":
+        return str(rule.get("speed_black") or AUTO_SPEED_BLACK)
     if level == "red":
         return str(rule.get("speed_red") or AUTO_SPEED_RED)
     if level == "yellow":
@@ -380,7 +386,7 @@ def _evaluate_predictive_control(
 
     fact_level = compute_co2_level(
         co2_val, prev_level=prev_sensor_level,
-        yellow_ppm=rule["yellow_ppm"], red_ppm=rule["red_ppm"], hysteresis_ppm=rule["hysteresis_ppm"],
+        yellow_ppm=rule["yellow_ppm"], red_ppm=rule["red_ppm"], black_ppm=rule.get("black_ppm", CO2_BLACK_PPM), hysteresis_ppm=rule["hysteresis_ppm"],
     )
     if not auto_enabled or not cur_on:
         return {
@@ -400,7 +406,7 @@ def _evaluate_predictive_control(
     prev_eff_level = _speed_to_level(cur_speed, rule) or fact_level
     eff_level = compute_co2_level(
         eff_co2, prev_level=prev_eff_level,
-        yellow_ppm=rule["yellow_ppm"], red_ppm=rule["red_ppm"], hysteresis_ppm=rule["hysteresis_ppm"],
+        yellow_ppm=rule["yellow_ppm"], red_ppm=rule["red_ppm"], black_ppm=rule.get("black_ppm", CO2_BLACK_PPM), hysteresis_ppm=rule["hysteresis_ppm"],
     )
     if trend_valid:
         reason = "predictive_boost" if eff_level != fact_level else "predictive_valid_same_level"
@@ -491,7 +497,7 @@ def _process_cron_device(
             co2_val = ha_tel.get("co2_ppm")
             rule_v = store.get_or_default_rule(dev_id, device_name=dev_name, ensure_row=False)
             fact_lvl = (
-                compute_co2_level(co2_val, prev_level=prev_sensor_level, yellow_ppm=rule_v["yellow_ppm"], red_ppm=rule_v["red_ppm"], hysteresis_ppm=rule_v["hysteresis_ppm"])
+                compute_co2_level(co2_val, prev_level=prev_sensor_level, yellow_ppm=rule_v["yellow_ppm"], red_ppm=rule_v["red_ppm"], black_ppm=rule_v.get("black_ppm", CO2_BLACK_PPM), hysteresis_ppm=rule_v["hysteresis_ppm"])
                 if co2_val is not None and co2_val > 0
                 else prev_sensor_level
             )
@@ -559,7 +565,7 @@ def _process_cron_device(
             co2_val = ha_tel.get("co2_ppm")
             eff_on = False if ch == 1 else cur_on
             fact_lvl = (
-                compute_co2_level(co2_val, prev_level=prev_sensor_level, yellow_ppm=rule["yellow_ppm"], red_ppm=rule["red_ppm"], hysteresis_ppm=rule["hysteresis_ppm"])
+                compute_co2_level(co2_val, prev_level=prev_sensor_level, yellow_ppm=rule["yellow_ppm"], red_ppm=rule["red_ppm"], black_ppm=rule.get("black_ppm", CO2_BLACK_PPM), hysteresis_ppm=rule["hysteresis_ppm"])
                 if co2_val is not None and co2_val > 0
                 else prev_sensor_level
             )
@@ -607,7 +613,7 @@ def _process_cron_device(
 
     if not auto_enabled or not cur_on:
         fact_lvl = (
-            compute_co2_level(co2_val, prev_level=prev_sensor_level, yellow_ppm=rule["yellow_ppm"], red_ppm=rule["red_ppm"], hysteresis_ppm=rule["hysteresis_ppm"])
+            compute_co2_level(co2_val, prev_level=prev_sensor_level, yellow_ppm=rule["yellow_ppm"], red_ppm=rule["red_ppm"], black_ppm=rule.get("black_ppm", CO2_BLACK_PPM), hysteresis_ppm=rule["hysteresis_ppm"])
             if co2_val is not None and co2_val > 0
             else prev_sensor_level
         )
@@ -804,4 +810,4 @@ def run_cron_cycle(
         "passive": passive,
         "ts": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
-# BUILD_END: bld-20261218T1930Z-e1f2a3b4 | src/automation.py | unconditional telemetry when sensor present and log prana_command_applied
+# BUILD_END: bld-20261219T0050Z-c4d5e6f7 | src/automation.py | support black_ppm zone and speed_black (turbo) in predictive control

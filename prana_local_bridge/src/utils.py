@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1415Z-be21d3f4 | src/utils.py
+# FILE_BUILD: bld-20261219T0050Z-c4d5e6f7 | src/utils.py
 import math
 from datetime import datetime, timezone
 
@@ -83,6 +83,7 @@ def compute_co2_level(
     prev_level: str | None = None,
     yellow_ppm: float = 700.0,
     red_ppm: float = 1300.0,
+    black_ppm: float = 1350.0,
     hysteresis_ppm: float = 50.0,
 ) -> str:
     if not math.isfinite(co2_ppm):
@@ -90,21 +91,36 @@ def compute_co2_level(
     hyst = max(0.0, float(hysteresis_ppm))
     y_thr = float(yellow_ppm)
     r_thr = max(y_thr + 1.0, float(red_ppm))
+    b_thr = max(r_thr + 1.0, float(black_ppm))
     prev = str(prev_level or "").strip().lower()
 
+    if prev == "black":
+        if co2_ppm >= b_thr - hyst:
+            return "black"
+        if co2_ppm >= r_thr - hyst:
+            return "red"
+        if co2_ppm >= y_thr - hyst:
+            return "yellow"
+        return "green"
     if prev == "red":
+        if co2_ppm >= b_thr:
+            return "black"
         if co2_ppm >= r_thr - hyst:
             return "red"
         if co2_ppm >= y_thr - hyst:
             return "yellow"
         return "green"
     if prev == "yellow":
+        if co2_ppm >= b_thr:
+            return "black"
         if co2_ppm >= r_thr:
             return "red"
         if co2_ppm >= y_thr - hyst:
             return "yellow"
         return "green"
 
+    if co2_ppm >= b_thr:
+        return "black"
     if co2_ppm >= r_thr:
         return "red"
     if co2_ppm >= y_thr:
@@ -165,4 +181,4 @@ def apply_ingress_prefix(html_text: str, base_path: str) -> str:
     out = out.replace("scope:'/'", f"scope:'{bp}/'")
     return out
 
-# BUILD_END: bld-20261218T1415Z-be21d3f4 | src/utils.py | rewrite /api/ paths in apply_ingress_prefix
+# BUILD_END: bld-20261219T0050Z-c4d5e6f7 | src/utils.py | support black_ppm fourth CO2 zone in compute_co2_level

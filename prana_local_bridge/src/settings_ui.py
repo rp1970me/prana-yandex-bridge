@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261218T1930Z-e1f2a3b4 | src/settings_ui.py
+# FILE_BUILD: bld-20261219T0050Z-c4d5e6f7 | src/settings_ui.py
 import html
 import json
 import math
@@ -9,9 +9,11 @@ from zoneinfo import ZoneInfo
 
 from utils import normalize_hhmm, parse_hhmm_tuple, parse_utc_dt
 from config import (
+    AUTO_SPEED_BLACK,
     AUTO_SPEED_GREEN,
     AUTO_SPEED_RED,
     AUTO_SPEED_YELLOW,
+    CO2_BLACK_PPM,
     CO2_HYSTERESIS_PPM,
     CO2_IGNORE_NEGATIVE_SLOPE,
     CO2_LOOK_AHEAD_MINUTES,
@@ -577,6 +579,7 @@ def _render_profiles_tab(
     win_end = normalize_hhmm(rule.get("window_end"))
     yellow_ppm = int(round(float(rule.get("yellow_ppm") if rule.get("yellow_ppm") is not None else CO2_YELLOW_PPM)))
     red_ppm = int(round(float(rule.get("red_ppm") if rule.get("red_ppm") is not None else CO2_RED_PPM)))
+    black_ppm = int(round(float(rule.get("black_ppm") if rule.get("black_ppm") is not None else CO2_BLACK_PPM)))
     hyst_ppm = int(round(float(rule.get("hysteresis_ppm") if rule.get("hysteresis_ppm") is not None else CO2_HYSTERESIS_PPM)))
     pred_on = bool(rule.get("predictive_enabled") if rule.get("predictive_enabled") is not None else CO2_PREDICTIVE_ENABLED)
     ign_neg = bool(rule.get("ignore_negative_slope") if rule.get("ignore_negative_slope") is not None else CO2_IGNORE_NEGATIVE_SLOPE)
@@ -589,6 +592,7 @@ def _render_profiles_tab(
     sp_g = str(rule.get("speed_green") or AUTO_SPEED_GREEN).strip()
     sp_y = str(rule.get("speed_yellow") or AUTO_SPEED_YELLOW).strip()
     sp_r = str(rule.get("speed_red") or AUTO_SPEED_RED).strip()
+    sp_b = str(rule.get("speed_black") or AUTO_SPEED_BLACK).strip()
 
     def _sp_opts(selected: str) -> str:
         return "".join(
@@ -642,9 +646,15 @@ def _render_profiles_tab(
     <input id="ctrl_red" type="number" name="red_ppm" min="500" max="3000" step="10" value="{red_ppm}">
   </div>
 </div>
-<div>
-  <label for="ctrl_hyst">Гистерезис CO₂ (ppm)</label>
-  <input id="ctrl_hyst" type="number" name="hysteresis_ppm" min="10" max="300" step="5" value="{hyst_ppm}">
+<div class="row">
+  <div>
+    <label for="ctrl_black">Порог Чёрный (ppm)</label>
+    <input id="ctrl_black" type="number" name="black_ppm" min="600" max="5000" step="10" value="{black_ppm}">
+  </div>
+  <div>
+    <label for="ctrl_hyst">Гистерезис CO₂ (ppm)</label>
+    <input id="ctrl_hyst" type="number" name="hysteresis_ppm" min="10" max="300" step="5" value="{hyst_ppm}">
+  </div>
 </div>
 <details class="mapping-box">
   <summary>Advanced: предиктор и скорости по зонам</summary>
@@ -665,9 +675,15 @@ def _render_profiles_tab(
       <select id="ctrl_sp_yellow" name="speed_yellow">{_sp_opts(sp_y)}</select>
     </div>
   </div>
-  <div>
-    <label for="ctrl_sp_red">Скорость: красная зона</label>
-    <select id="ctrl_sp_red" name="speed_red">{_sp_opts(sp_r)}</select>
+  <div class="row">
+    <div>
+      <label for="ctrl_sp_red">Скорость: красная зона</label>
+      <select id="ctrl_sp_red" name="speed_red">{_sp_opts(sp_r)}</select>
+    </div>
+    <div>
+      <label for="ctrl_sp_black">Скорость: чёрная зона</label>
+      <select id="ctrl_sp_black" name="speed_black">{_sp_opts(sp_b)}</select>
+    </div>
   </div>
   <div class="row">
     <div>
@@ -749,9 +765,9 @@ def _render_device_params_tables(
         ("temperature / humidity", temp_hum, "Последние показания температуры и влажности", False),
         ("Пороги и скорости (prana_co2_regulation_rules)", "", "", True),
         ("profile_id", str(rule.get("profile_id") or "—"), "Идентификатор привязанного профиля комнаты", False),
-        ("yellow_ppm / red_ppm", f"{_fmt_num(rule.get('yellow_ppm', CO2_YELLOW_PPM), digits=0)} / {_fmt_num(rule.get('red_ppm', CO2_RED_PPM), digits=0)} ppm", "Пороги перехода в жёлтую и красную зоны", False),
+        ("yellow / red / black", f"{_fmt_num(rule.get('yellow_ppm', CO2_YELLOW_PPM), digits=0)} / {_fmt_num(rule.get('red_ppm', CO2_RED_PPM), digits=0)} / {_fmt_num(rule.get('black_ppm', CO2_BLACK_PPM), digits=0)} ppm", "Пороги перехода в жёлтую, красную и чёрную зоны", False),
         ("hysteresis_ppm", _fmt_num(rule.get("hysteresis_ppm", CO2_HYSTERESIS_PPM), " ppm", digits=0), "Гистерезис при снижении CO₂", False),
-        ("speed_green / yellow / red", f"{rule.get('speed_green') or AUTO_SPEED_GREEN} / {rule.get('speed_yellow') or AUTO_SPEED_YELLOW} / {rule.get('speed_red') or AUTO_SPEED_RED}", "Целевые скорости для зон CO₂", False),
+        ("speed_green / yellow / red / black", f"{rule.get('speed_green') or AUTO_SPEED_GREEN} / {rule.get('speed_yellow') or AUTO_SPEED_YELLOW} / {rule.get('speed_red') or AUTO_SPEED_RED} / {rule.get('speed_black') or AUTO_SPEED_BLACK}", "Целевые скорости для зон CO₂", False),
         ("window_start / window_end", win_str, "Разрешённое окно работы (пустые поля = 24/7)", False),
         ("Предиктивное управление (OLS)", "", "", True),
         ("predictive_enabled", _fmt_bool(rule.get("predictive_enabled", CO2_PREDICTIVE_ENABLED)), "Упреждающее повышение скорости по тренду dCO₂/dt", False),
@@ -874,8 +890,10 @@ def _build_available_intervals(
 
 
 def _svg_speed_style(spd: str) -> tuple[str, str, str]:
-    if spd in ("high", "turbo"):
-        return "#fee2e2", "#ef4444", "T" if spd == "turbo" else "H"
+    if spd == "turbo":
+        return "#fecaca", "#7f1d1d", "T"
+    if spd == "high":
+        return "#fee2e2", "#ef4444", "H"
     if spd == "medium":
         return "#fef3c7", "#f59e0b", "M"
     if spd == "quiet":
@@ -887,6 +905,7 @@ def _prepare_co2_svg_points(
     points: list[dict[str, Any]],
     active_tz: ZoneInfo,
     red_ppm: float,
+    black_ppm: float = 1350.0,
 ) -> tuple[list[tuple[datetime, float, bool, str]], float, float]:
     co2_vals: list[float] = []
     local_pts: list[tuple[datetime, float, bool, str]] = []
@@ -908,7 +927,7 @@ def _prepare_co2_svg_points(
         local_pts.append((dt_loc, c_val, is_on, spd_raw))
 
     y_min = max(300.0, math.floor((min(co2_vals + [400.0]) - 50.0) / 100.0) * 100.0)
-    y_max = math.ceil((max(co2_vals + [red_ppm + 100.0]) + 50.0) / 100.0) * 100.0
+    y_max = math.ceil((max(co2_vals + [max(red_ppm, black_ppm) + 100.0]) + 50.0) / 100.0) * 100.0
     if y_max <= y_min:
         y_max = y_min + 400.0
     return local_pts, y_min, y_max
@@ -950,11 +969,12 @@ def _render_co2_history_svg(
     red_ppm: float,
     win_start_local: datetime | None = None,
     win_end_local: datetime | None = None,
+    black_ppm: float = 1350.0,
 ) -> tuple[str, dict[str, str]]:
     w, h = 560.0, 215.0
     ml, mr, mt, mb = 40.0, 12.0, 14.0, 26.0
     pw, ph = w - ml - mr, h - mt - mb
-    local_pts, y_min, y_max = _prepare_co2_svg_points(points, active_tz, red_ppm)
+    local_pts, y_min, y_max = _prepare_co2_svg_points(points, active_tz, red_ppm, black_ppm=black_ppm)
     total_sec = max(60.0, (end_local - start_local).total_seconds())
 
     def sx(dt_val: datetime) -> float:
@@ -1005,8 +1025,10 @@ def _render_co2_history_svg(
             svg_parts.append(f'<line x1="{bx:.1f}" y1="{mt:.1f}" x2="{bx:.1f}" y2="{mt + ph:.1f}" stroke="#94a3b8" stroke-width="1" stroke-dasharray="3,3"/>')
 
     y_red = sy(red_ppm)
+    y_blk = sy(black_ppm)
     svg_parts.append(f'<line x1="{ml:.1f}" y1="{y_yel:.1f}" x2="{ml + pw:.1f}" y2="{y_yel:.1f}" stroke="#ca8a04" stroke-width="1.2" stroke-dasharray="4,3"/>')
     svg_parts.append(f'<line x1="{ml:.1f}" y1="{y_red:.1f}" x2="{ml + pw:.1f}" y2="{y_red:.1f}" stroke="#dc2626" stroke-width="1.2" stroke-dasharray="4,3"/>')
+    svg_parts.append(f'<line x1="{ml:.1f}" y1="{y_blk:.1f}" x2="{ml + pw:.1f}" y2="{y_blk:.1f}" stroke="#1f2328" stroke-width="1.2" stroke-dasharray="4,3"/>')
 
     if local_pts:
         last_marker_x = -999.0
@@ -1120,6 +1142,12 @@ def _render_history_tab(
         yellow_ppm = 700.0
     if not math.isfinite(red_ppm) or red_ppm <= yellow_ppm:
         red_ppm = max(1100.0, yellow_ppm + 200.0)
+    try:
+        black_ppm = float(rule.get("black_ppm") if rule.get("black_ppm") is not None else CO2_BLACK_PPM)
+    except (ValueError, TypeError):
+        black_ppm = float(CO2_BLACK_PPM)
+    if not math.isfinite(black_ppm) or black_ppm <= red_ppm:
+        black_ppm = max(float(CO2_BLACK_PPM), red_ppm + 50.0)
 
     dev_options = []
     for d in ordered:
@@ -1133,16 +1161,20 @@ def _render_history_tab(
         sel = "selected" if it["key"] == selected_int["key"] else ""
         int_options.append(f'<option value="{html.escape(it["key"])}" {sel}>{html.escape(it["label"])}</option>')
 
+    dl_icon = '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M2.75 14A1.75 1.75 0 0 1 1 12.25v-2.5a.75.75 0 0 1 1.5 0v2.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25v-2.5a.75.75 0 0 1 1.5 0v2.5A1.75 1.75 0 0 1 13.25 14Z"/><path d="M7.25 7.689V2a.75.75 0 0 1 1.5 0v5.689l1.97-1.969a.749.749 0 1 1 1.06 1.06l-3.25 3.25a.749.749 0 0 1-1.06 0L4.22 6.78a.749.749 0 1 1 1.06-1.06l1.97 1.969Z"/></svg>'
     filter_html = f"""<form method="get" action="/settings" class="hist-box">
 <input type="hidden" name="tab" value="history">
-<div class="row">
-  <div>
+<div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">
+  <div style="flex:1;min-width:150px">
     <label for="hist_dev" style="margin-top:0">Рекуператор</label>
     <select id="hist_dev" name="device_id" onchange="this.form.submit()">{"".join(dev_options)}</select>
   </div>
-  <div>
+  <div style="flex:1;min-width:170px">
     <label for="hist_interval" style="margin-top:0">Интервал телеметрии</label>
     <select id="hist_interval" name="interval" onchange="this.form.submit()">{"".join(int_options)}</select>
+  </div>
+  <div>
+    <a class="btn-link" href="/api/v1/report?download=1" title="Скачать отчёт телеметрии (.md)" aria-label="Скачать отчёт (.md)" style="display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;padding:0;box-sizing:border-box">{dl_icon}</a>
   </div>
 </div>
 <noscript><button type="submit" style="margin-top:8px">Показать</button></noscript>
@@ -1152,12 +1184,12 @@ def _render_history_tab(
     if selected_int.get("is_rolling"):
         sub_html = (
             f'<div class="hist-sub">Интервал: <code>{html.escape(selected_int["label"])}</code> '
-            f'(скользящее окно 24 ч, пороги {int(round(yellow_ppm))} / {int(round(red_ppm))} ppm)</div>'
+            f'(скользящее окно 24 ч, пороги {int(round(yellow_ppm))} / {int(round(red_ppm))} / {int(round(black_ppm))} ppm)</div>'
         )
     else:
         sub_html = (
             f'<div class="hist-sub">Интервал: <code>{html.escape(selected_int["label"])}</code> '
-            f'(масштаб ±1 ч, окно {html.escape(win_desc)}, пороги {int(round(yellow_ppm))} / {int(round(red_ppm))} ppm)</div>'
+            f'(масштаб ±1 ч, окно {html.escape(win_desc)}, пороги {int(round(yellow_ppm))} / {int(round(red_ppm))} / {int(round(black_ppm))} ppm)</div>'
         )
 
     if not _has_valid_co2(points):
@@ -1173,6 +1205,7 @@ def _render_history_tab(
             red_ppm,
             win_start_local=win_s,
             win_end_local=win_e,
+            black_ppm=black_ppm,
         )
         chart_html = (
             '<div class="hist-chart-wrap">'
@@ -1181,9 +1214,11 @@ def _render_history_tab(
             '<span><i class="leg-sw" style="background:#1d4ed8"></i>CO₂ (ppm)</span>'
             '<span><i class="leg-sw" style="background:#ca8a04"></i>Жёлтый</span>'
             '<span><i class="leg-sw" style="background:#dc2626"></i>Красный</span>'
+            '<span><i class="leg-sw" style="background:#1f2328"></i>Чёрный</span>'
             '<span><i class="leg-sw" style="background:#38bdf8"></i>low</span>'
             '<span><i class="leg-sw" style="background:#f59e0b"></i>medium</span>'
             '<span><i class="leg-sw" style="background:#ef4444"></i>high</span>'
+            '<span><i class="leg-sw" style="background:#7f1d1d"></i>turbo</span>'
             '</div></div>'
         )
 
@@ -1207,4 +1242,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261218T1930Z-e1f2a3b4 | src/settings_ui.py | add Advanced predictor and zone speed settings on profiles tab
+# BUILD_END: bld-20261219T0050Z-c4d5e6f7 | src/settings_ui.py | add black_ppm/speed_black UI and move .md download button to history tab
