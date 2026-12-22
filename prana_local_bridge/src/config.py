@@ -1,5 +1,6 @@
-# FILE_BUILD: bld-20261219T0310Z-f7a8b9c0 | src/config.py
+# FILE_BUILD: bld-20261222T1120Z-7f3e1a9d | prana_local_bridge/src/config.py
 import os
+import re
 from datetime import timedelta, timezone, tzinfo
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -75,4 +76,18 @@ CO2_FRESHNESS_CUTOFF_SEC = float(os.environ.get("CO2_FRESHNESS_CUTOFF_SEC", "5.0
 PASSIVE_OUT_OF_WINDOW_POLL_INTERVAL_SEC = int(os.environ.get("PASSIVE_OUT_OF_WINDOW_POLL_INTERVAL_SEC", "600"))
 SETTINGS_COOKIE_NAME = "prana_settings_auth"
 SETTINGS_TOKEN_TTL_SEC = 31536000
-# BUILD_END: bld-20261219T0310Z-f7a8b9c0 | src/config.py | set default TELEMETRY_TTL_DAYS=7 to match 7 history intervals
+
+def _load_addon_version() -> str:
+    cfg_path = Path(__file__).resolve().parent.parent / "config.yaml"
+    try:
+        txt = cfg_path.read_text(encoding="utf-8")
+        m = re.search(r'(?m)^version:\s*["\']?([^"\'\s]+)["\']?', txt)
+        if m:
+            return m.group(1).strip()
+    except OSError:
+        pass
+    return "dev"
+
+
+ADDON_VERSION = _load_addon_version()
+# BUILD_END: bld-20261222T1120Z-7f3e1a9d | prana_local_bridge/src/config.py | add dynamic ADDON_VERSION loader from config.yaml

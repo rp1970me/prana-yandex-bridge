@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261219T0310Z-f7a8b9c0 | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T1120Z-7f3e1a9d | tests/test_smoke.py
 import base64
 import json
 import os
@@ -79,6 +79,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
+        self.assertEqual(config.ADDON_VERSION, "2.0.10")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -807,4 +808,4 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261219T0310Z-f7a8b9c0 | tests/test_smoke.py | verify TELEMETRY_TTL_DAYS=7 and 7 history windows plus last24h
+# BUILD_END: bld-20261222T1120Z-7f3e1a9d | tests/test_smoke.py | verify ADDON_VERSION in SmokeBuildHygieneTest

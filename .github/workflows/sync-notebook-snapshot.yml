@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261219T0315Z-a1b2c3d4 | .github/workflows/sync-notebook-snapshot.yml
+# FILE_BUILD: bld-20261222T1120Z-7f3e1a9d | .github/workflows/sync-notebook-snapshot.yml
 name: Sync Notebook Snapshot (local)
 
 on:
@@ -58,7 +58,7 @@ jobs:
           release_tag = os.environ.get("RELEASE_TAG", "verified-release").strip()
 
           skip_parts = {".git", "dist", "__pycache__", ".venv", "venv", "node_modules"}
-          include_exts = {".py", ".yml", ".yaml", ".sh", ".txt"}
+          include_exts = {".py", ".yml", ".yaml", ".sh", ".txt", ".json", ".html", ".css", ".js"}
           include_names = {"Dockerfile"}
           max_bytes = 300_000
 
@@ -120,6 +120,10 @@ jobs:
                   "yaml" if ext in ("yml", "yaml")
                   else "python" if ext == "py"
                   else "bash" if ext == "sh"
+                  else "json" if ext == "json"
+                  else "html" if ext == "html"
+                  else "css" if ext == "css"
+                  else "javascript" if ext == "js"
                   else "dockerfile" if p.name == "Dockerfile"
                   else ""
               )
@@ -134,4 +138,4 @@ jobs:
           name: ${{ env.SNAPSHOT_ARTIFACT }}
           path: ${{ env.SNAPSHOT_FILE }}
           if-no-files-found: error
-# BUILD_END: bld-20261219T0315Z-a1b2c3d4 | .github/workflows/sync-notebook-snapshot.yml | adapt notebook snapshot workflow for local HAOS add-on branch
+# BUILD_END: bld-20261222T1120Z-7f3e1a9d | .github/workflows/sync-notebook-snapshot.yml | include json/html/css/js in snapshot

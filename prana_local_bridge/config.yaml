@@ -1,6 +1,6 @@
-# FILE_BUILD: bld-20261219T0305Z-e6f7a8b9 | prana_local_bridge/config.yaml
+# FILE_BUILD: bld-20261222T1120Z-7f3e1a9d | prana_local_bridge/config.yaml
 name: "Prana Local Bridge"
-version: "2.0.9"
+version: "2.0.10"
 slug: "prana_local_bridge"
 description: "Автономное предиктивное управление рекуператорами Prana по CO2 через Home Assistant API"
 arch:
@@ -26,4 +26,4 @@ schema:
   tz_name: str
   cron_interval_sec: int(30,3600)
   debug: bool
-# BUILD_END: bld-20261219T0305Z-e6f7a8b9 | prana_local_bridge/config.yaml | bump add-on version to 2.0.9
+# BUILD_END: bld-20261222T1120Z-7f3e1a9d | prana_local_bridge/config.yaml | bump add-on version to 2.0.10 (CI FILE_BUILD guard & ADDON_VERSION)
