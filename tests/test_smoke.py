@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1330Z-2d4f6a8c | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T1400Z-8e2f4a9c | tests/test_smoke.py
 import base64
 import json
 import os
@@ -79,7 +79,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.17")
+        self.assertEqual(config.ADDON_VERSION, "2.0.18")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -1127,6 +1127,20 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                 store.close()
 
 
+
+    def test_log_rotation_and_debug_filter(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            log_dir = Path(tmpdir) / "logs"
+            with patch.object(local_storage, "LOCAL_LOG_DIR", log_dir), \
+                 patch.object(local_storage, "DEBUG_MODE", False), \
+                 patch.object(local_storage, "_DEFAULT_LOG_MAX_BYTES", 120):
+                local_storage.append_log("dbg_skip", {"k": 1}, level="debug")
+                self.assertFalse((log_dir / "prana.jsonl").exists())
+                local_storage.append_log("evt_one", {"msg": "a" * 80})
+                local_storage.append_log("evt_two", {"msg": "b" * 80})
+                self.assertTrue((log_dir / "prana.jsonl").exists())
+                self.assertTrue((log_dir / "prana.jsonl.1").exists())
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T1330Z-2d4f6a8c | tests/test_smoke.py | test auto-filled profile description when empty
+# BUILD_END: bld-20261222T1400Z-8e2f4a9c | tests/test_smoke.py | bump version 2.0.18 and test log rotation/debug filter

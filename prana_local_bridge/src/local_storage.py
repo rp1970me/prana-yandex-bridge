@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1140Z-9a2e4c1d | prana_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261222T1400Z-8e2f4a9c | prana_local_bridge/src/local_storage.py
 import json
 import os
 import sqlite3
@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from config import LOCAL_LOG_DIR
+from config import DEBUG_MODE, LOCAL_LOG_DIR
 from storage_devices import _DevicesMixin
 from storage_helpers import (
     _opt_bool_int,
@@ -74,30 +74,46 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
         append_log(event_type, details, level=level)
 
 
+_LOG_LOCK = threading.Lock()
+_DEFAULT_LOG_MAX_BYTES = 10 * 1024 * 1024
+
+
 def append_log(event_type: str, details: dict[str, Any] | None = None, level: str = "info") -> None:
+    lvl = str(level or "info").lower()
+    if lvl == "debug" and not DEBUG_MODE:
+        return
     payload = {
         "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "level": str(level or "info"),
+        "level": lvl,
         "event": str(event_type),
         "details": sanitize_for_log(details or {}),
     }
     line = json.dumps(payload, ensure_ascii=False)
     print(line, flush=True)
-    try:
-        LOCAL_LOG_DIR.mkdir(parents=True, exist_ok=True)
-        with (LOCAL_LOG_DIR / "prana.jsonl").open("a", encoding="utf-8") as fh:
-            fh.write(line + "\n")
-    except OSError:
-        pass
+    lp = LOCAL_LOG_DIR / "prana.jsonl"
+    with _LOG_LOCK:
+        try:
+            LOCAL_LOG_DIR.mkdir(parents=True, exist_ok=True)
+            if lp.exists() and lp.stat().st_size > _DEFAULT_LOG_MAX_BYTES:
+                bak = lp.with_suffix(".jsonl.1")
+                if bak.exists():
+                    bak.unlink(missing_ok=True)
+                lp.replace(bak)
+            with lp.open("a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+        except OSError:
+            pass
+
 
 def read_raw_log_text() -> str:
     lp = LOCAL_LOG_DIR / "prana.jsonl"
-    if not lp.exists():
-        return ""
-    try:
-        return lp.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return ""
+    with _LOG_LOCK:
+        if not lp.exists():
+            return ""
+        try:
+            return lp.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
 
 def read_recent_logs(tail: int = 200) -> list[dict[str, Any]]:
     raw = read_raw_log_text()
@@ -136,4 +152,4 @@ __all__ = [
     "resolve_effective_window",
 ]
 
-# BUILD_END: bld-20261222T1140Z-9a2e4c1d | prana_local_bridge/src/local_storage.py | modular StateStore facade with schema migrations and backup/restore
+# BUILD_END: bld-20261222T1400Z-8e2f4a9c | prana_local_bridge/src/local_storage.py | add thread lock, debug filter, and log rotation
