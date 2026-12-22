@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1250Z-9c4f2a8b | prana_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261222T1320Z-7a9c3e1b | prana_local_bridge/src/settings_ui.py
 import html
 import json
 from pathlib import Path
@@ -311,6 +311,7 @@ def _render_profiles_tab(
     req_dev_id: str,
     active_tz: ZoneInfo,
     load_profiles_fn: Any = None,
+    profile_usages: dict[str, list[str]] | None = None,
 ) -> str:
     ordered, dev, dev_id = _select_active_device(devices, req_dev_id)
     if not dev:
@@ -536,17 +537,36 @@ def _render_profiles_tab(
 </div>"""
 
     if profiles:
+        usages_map = profile_usages if isinstance(profile_usages, dict) else {}
+        if not usages_map:
+            for d_item in devices:
+                did_u = str(d_item.get("id") or "")
+                r_u = rules_by_id.get(did_u) or {}
+                pid_u = str(r_u.get("profile_id") or "").strip()
+                if pid_u:
+                    usages_map.setdefault(pid_u, []).append(str(d_item.get("name") or did_u))
         prof_rows: list[str] = []
         for idx, p in enumerate(profiles):
             pid = str(p.get("profile_id") or "")
             pname = str(p.get("profile_name") or pid)
             pdesc = str(p.get("description") or "")
+            used_rooms = usages_map.get(pid) or []
+            used_badge = (
+                f' <span class="badge vac">Используется: {html.escape(", ".join(used_rooms))}</span>'
+                if used_rooms
+                else ""
+            )
+            del_prompt = (
+                f"Профиль «{pname}» сейчас используется в: {', '.join(used_rooms)}. Удалить и сбросить привязку (текущие параметры комнат сохранятся)?"
+                if used_rooms
+                else f"Удалить профиль «{pname}»?"
+            )
             ren_id = f"prof-ren-{idx}"
             desc_id = f"prof-desc-{idx}"
             prof_rows.append(
                 f'<div class="prof-row">'
                 f'<div class="prof-main">'
-                f'<div><strong>{html.escape(pname)}</strong> <span class="meta">(<code>{html.escape(pid)}</code>)</span></div>'
+                f'<div><strong>{html.escape(pname)}</strong> <span class="meta">(<code>{html.escape(pid)}</code>)</span>{used_badge}</div>'
                 f'<div class="meta">{html.escape(pdesc) if pdesc else "<em>Без описания</em>"}</div>'
                 f'<div id="{ren_id}" class="prof-edit-box">'
                 f'<form method="post" action="/settings?tab=profiles&device_id={dev_q}" class="inline-form">'
@@ -568,7 +588,7 @@ def _render_profiles_tab(
                 f'<div class="prof-acts">'
                 f'<button type="button" class="btn-icon" title="Переименовать" onclick="toggleProfileBox(\'{ren_id}\')">&#9998;</button>'
                 f'<button type="button" class="btn-icon" title="Изменить описание" onclick="toggleProfileBox(\'{desc_id}\')">&#128196;</button>'
-                f'<form method="post" action="/settings?tab=profiles&device_id={dev_q}" style="margin:0" onsubmit="return confirm(\'Удалить профиль?\');">'
+                f'<form method="post" action="/settings?tab=profiles&device_id={dev_q}" style="margin:0" onsubmit="return confirm({html.escape(json.dumps(del_prompt, ensure_ascii=False), quote=True)});">'
                 f'<input type="hidden" name="action" value="delete_room_profile">'
                 f'<input type="hidden" name="device_id" value="{html.escape(dev_id)}">'
                 f'<input type="hidden" name="profile_id" value="{html.escape(pid)}">'
@@ -1038,4 +1058,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261222T1250Z-9c4f2a8b | prana_local_bridge/src/settings_ui.py | replace profile restore textarea with file picker
+# BUILD_END: bld-20261222T1320Z-7a9c3e1b | prana_local_bridge/src/settings_ui.py | show profile usage badge and confirm warning on delete

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1230Z-5e8a1b4c | prana_local_bridge/src/storage_profiles.py
+# FILE_BUILD: bld-20261222T1320Z-7a9c3e1b | prana_local_bridge/src/storage_profiles.py
 import json
 import re
 import sqlite3
@@ -324,10 +324,48 @@ class _ProfilesRulesMixin:
                 ),
             )
             conn.commit()
+    def find_profile_by_name(self, profile_name: str, *, exclude_id: str = "") -> dict[str, Any] | None:
+        clean_name = str(profile_name or "").strip().lower()
+        excl = str(exclude_id or "").strip()
+        if not clean_name:
+            return None
+        for p in self.list_profiles():
+            pid = str(p.get("profile_id") or "").strip()
+            if excl and pid == excl:
+                continue
+            if str(p.get("profile_name") or "").strip().lower() == clean_name:
+                return p
+        return None
+
+    def list_profile_usage(self, profile_id: str) -> list[str]:
+        pid = str(profile_id or "").strip()
+        if not pid:
+            return []
+        with self._lock:
+            rows = self._get_conn().execute(
+                "SELECT device_id, device_name FROM prana_co2_regulation_rules WHERE profile_id = ? ORDER BY device_name, device_id",
+                (pid,),
+            ).fetchall()
+            return [str(r["device_name"] or r["device_id"]) for r in rows]
+
+    def get_all_profile_usages(self) -> dict[str, list[str]]:
+        out: dict[str, list[str]] = {}
+        with self._lock:
+            rows = self._get_conn().execute(
+                "SELECT profile_id, device_id, device_name FROM prana_co2_regulation_rules WHERE profile_id IS NOT NULL AND profile_id != '' ORDER BY device_name, device_id"
+            ).fetchall()
+            for r in rows:
+                pid = str(r["profile_id"] or "").strip()
+                if pid:
+                    out.setdefault(pid, []).append(str(r["device_name"] or r["device_id"]))
+        return out
+
     def rename_room_profile(self, profile_id: str, new_name: str) -> bool:
         pid = str(profile_id or "").strip()
         clean_name = str(new_name or "").strip()
         if not pid or not clean_name:
+            return False
+        if self.find_profile_by_name(clean_name, exclude_id=pid) is not None:
             return False
         now_iso = _to_utc_iso()
         with self._lock:
@@ -353,12 +391,29 @@ class _ProfilesRulesMixin:
             conn.commit()
             return cur.rowcount > 0
 
-    def delete_profile(self, profile_id: str) -> bool:
+    def delete_profile_with_report(self, profile_id: str) -> tuple[bool, list[str]]:
+        pid = str(profile_id or "").strip()
+        if not pid:
+            return False, []
+        now_iso = _to_utc_iso()
         with self._lock:
             conn = self._get_conn()
-            cur = conn.execute("DELETE FROM prana_room_profiles WHERE profile_id = ?", (str(profile_id),))
+            rows = conn.execute(
+                "SELECT device_id, device_name FROM prana_co2_regulation_rules WHERE profile_id = ? ORDER BY device_name, device_id",
+                (pid,),
+            ).fetchall()
+            detached = [str(r["device_name"] or r["device_id"]) for r in rows]
+            cur = conn.execute("DELETE FROM prana_room_profiles WHERE profile_id = ?", (pid,))
+            conn.execute(
+                "UPDATE prana_co2_regulation_rules SET profile_id = '', updated_at = ? WHERE profile_id = ?",
+                (now_iso, pid),
+            )
             conn.commit()
-            return cur.rowcount > 0
+            return cur.rowcount > 0, detached
+
+    def delete_profile(self, profile_id: str) -> bool:
+        deleted, _ = self.delete_profile_with_report(profile_id)
+        return deleted
     def apply_room_profile(self, device_id: str, profile_id: str) -> dict[str, Any] | None:
         prof = self.get_profile(profile_id)
         if prof is None:
@@ -546,4 +601,4 @@ class _ProfilesRulesMixin:
             "rules": len(rules),
         }
 
-# BUILD_END: bld-20261222T1230Z-5e8a1b4c | prana_local_bridge/src/storage_profiles.py | store pending_window_off and device_unavailable_since in lookahead state
+# BUILD_END: bld-20261222T1320Z-7a9c3e1b | prana_local_bridge/src/storage_profiles.py | clear rule refs on profile delete and enforce unique names

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1250Z-9c4f2a8b | prana_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261222T1320Z-7a9c3e1b | prana_local_bridge/src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -459,6 +459,7 @@ def handle_settings_get(
             req_dev_id,
             active_tz,
             load_profiles_fn=lambda _uid, **_kw: store.list_profiles(),
+            profile_usages=store.get_all_profile_usages(),
         )
     elif tab == "history":
         inner = _render_history_tab(
@@ -783,9 +784,13 @@ def _post_save_profile(ctx: _PostCtx) -> dict[str, Any]:
 def _post_profile_rename(ctx: _PostCtx) -> dict[str, Any]:
     pid = str(ctx.form.get("profile_id") or "").strip()
     new_name = str(ctx.form.get("new_profile_name") or "").strip()
-    if pid and new_name and ctx.store.rename_room_profile(pid, new_name):
+    if not pid or not new_name:
+        return ctx.redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=err&msg={urllib.parse.quote('Укажите профиль и новое имя')}")
+    if ctx.store.find_profile_by_name(new_name, exclude_id=pid) is not None:
+        return ctx.redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=err&msg={urllib.parse.quote(f'Профиль с именем «{new_name}» уже существует')}")
+    if ctx.store.rename_room_profile(pid, new_name):
         return ctx.redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=ok&msg={urllib.parse.quote('Профиль переименован')}")
-    return ctx.redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=err&msg={urllib.parse.quote('Не удалось переименовать профиль')}")
+    return ctx.redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=err&msg={urllib.parse.quote('Профиль не найден')}")
 
 
 def _post_profile_update_desc(ctx: _PostCtx) -> dict[str, Any]:
@@ -806,9 +811,12 @@ def _post_restore_profiles(ctx: _PostCtx) -> dict[str, Any]:
 
 def _post_delete_profile(ctx: _PostCtx) -> dict[str, Any]:
     pid = str(ctx.form.get("profile_id") or "").strip()
+    msg_txt = "Профиль удалён"
     if pid:
-        ctx.store.delete_profile(pid)
-    return ctx.redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=ok&msg={urllib.parse.quote('Профиль удалён')}")
+        deleted, detached = ctx.store.delete_profile_with_report(pid)
+        if deleted and detached:
+            msg_txt = f"Профиль удалён (отвязан от: {', '.join(detached)})"
+    return ctx.redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=ok&msg={urllib.parse.quote(msg_txt)}")
 
 
 _POST_HANDLERS: dict[str, Callable[[_PostCtx], dict[str, Any]]] = {
@@ -882,4 +890,4 @@ def handle_settings_post(
     if handler is not None:
         return handler(ctx)
     return ctx.redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261222T1250Z-9c4f2a8b | prana_local_bridge/src/web_ui.py | replace settings restore textarea with file picker
+# BUILD_END: bld-20261222T1320Z-7a9c3e1b | prana_local_bridge/src/web_ui.py | report detached rooms on profile delete and check duplicate names on rename

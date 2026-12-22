@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1250Z-9c4f2a8b | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T1320Z-7a9c3e1b | tests/test_smoke.py
 import base64
 import json
 import os
@@ -79,7 +79,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.15")
+        self.assertEqual(config.ADDON_VERSION, "2.0.16")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -1087,7 +1087,43 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
             finally:
                 store.close()
 
+    def test_profile_delete_clears_rule_ref_and_rename_checks_uniqueness(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = local_storage.StateStore(Path(tmpdir) / "prof_ref.db")
+            gw = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok")
+            try:
+                store.upsert_device_state("bed", {"device_name": "Спальня", "is_on": True})
+                store.save_room_profile_from_device("bed", "Ночь", profile_id="p_night")
+                store.save_room_profile_from_device("bed", "День", profile_id="p_day")
+                store.apply_room_profile("bed", "p_night")
+                self.assertEqual(store.get_rule("bed")["profile_id"], "p_night")
+                self.assertEqual(store.list_profile_usage("p_night"), ["Спальня"])
+
+                # Duplicate rename blocked (case-insensitive)
+                r_dup = runner.dispatch_http_request(
+                    store, gw, "POST", "/settings",
+                    body_text="action=profile_rename&device_id=bed&profile_id=p_night&new_profile_name=%D0%B4%D0%B5%D0%BD%D1%8C",
+                )
+                self.assertEqual(r_dup["statusCode"], 303)
+                self.assertIn("kind=err", r_dup["headers"]["Location"])
+                self.assertEqual(store.get_profile("p_night")["profile_name"], "Ночь")
+
+                # Delete active profile clears rule.profile_id and reports detached room
+                r_ui = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "profiles", "device_id": "bed"})
+                self.assertIn("Используется: Спальня", r_ui["body"])
+
+                r_del = runner.dispatch_http_request(
+                    store, gw, "POST", "/settings",
+                    body_text="action=delete_room_profile&device_id=bed&profile_id=p_night",
+                )
+                self.assertEqual(r_del["statusCode"], 303)
+                self.assertIn("%D0%A1%D0%BF%D0%B0%D0%BB%D1%8C%D0%BD%D1%8F", r_del["headers"]["Location"])
+                self.assertIsNone(store.get_profile("p_night"))
+                self.assertEqual(store.get_rule("bed")["profile_id"], "")
+            finally:
+                store.close()
+
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T1250Z-9c4f2a8b | tests/test_smoke.py | assert file-picker backup restore UI and JS handlers
+# BUILD_END: bld-20261222T1320Z-7a9c3e1b | tests/test_smoke.py | test profile ref cleanup on delete and unique name check on rename
