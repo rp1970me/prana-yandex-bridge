@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1200Z-3c7d9e1a | .github/workflows/deploy.yml
+# FILE_BUILD: bld-20261222T2050Z-9a4e2c1d | .github/workflows/deploy.yml
 name: Local CI Gate (prana)
 
 on:
@@ -220,4 +220,14 @@ jobs:
           DEBUG: 'false'
           TZ_NAME: 'Europe/Podgorica'
         run: python3 -m unittest discover -s tests -v
-# BUILD_END: bld-20261222T1200Z-3c7d9e1a | .github/workflows/deploy.yml | add node --check validation for assets/app.js
+
+      - name: Install Playwright & run UI E2E
+        env:
+          PYTHONPATH: prana_local_bridge/src
+          DEBUG: 'false'
+          TZ_NAME: 'Europe/Podgorica'
+        run: |
+          python3 -m pip install --quiet playwright
+          python3 -m playwright install chromium --with-deps
+          python3 tests/ui_e2e.py
+# BUILD_END: bld-20261222T2050Z-9a4e2c1d | .github/workflows/deploy.yml | add Playwright UI E2E step to local CI gate

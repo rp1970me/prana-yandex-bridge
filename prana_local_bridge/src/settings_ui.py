@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1320Z-7a9c3e1b | prana_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261222T2050Z-9a4e2c1d | prana_local_bridge/src/settings_ui.py
 import html
 import json
 from pathlib import Path
@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from utils import normalize_hhmm, parse_hhmm_tuple, parse_utc_dt
 from config import (
     ADDON_VERSION,
+    CRON_INTERVAL_SEC,
     AUTO_SPEED_BLACK,
     AUTO_SPEED_GREEN,
     AUTO_SPEED_RED,
@@ -61,7 +62,7 @@ def _load_onboarding_html() -> str:
     except OSError:
         return "<p>Добавьте первую пару «Prana + Датчик CO₂» на вкладке «Настройки».</p>"
 
-def _html_page(title: str, body_html: str, extra_headers: dict[str, str] | None = None, onboarding_modal_html: str = "") -> dict[str, Any]:
+def _html_page(title: str, body_html: str, extra_headers: dict[str, str] | None = None, onboarding_modal_html: str = "", active_tab: str = "", last_cron_at: str = "") -> dict[str, Any]:
     page = f"""<!doctype html>
 <html lang="ru">
 <head>
@@ -78,7 +79,7 @@ def _html_page(title: str, body_html: str, extra_headers: dict[str, str] | None 
 <title>{html.escape(title)}</title>
 <link rel="stylesheet" href="/assets/app.css?v={html.escape(ADDON_VERSION, quote=True)}">
 </head>
-<body>{onboarding_modal_html}<div class="card"><div id="pwaInstallWrap" class="pwa-bar"><span>Установить Prana как приложение</span><button type="button" id="pwaInstallBtn" class="pwa-btn">Установить</button></div><div id="pwaIosHint" class="pwa-bar"><span>Для установки на iPhone: <b>Поделиться</b> &rarr; <b>На экран &laquo;Домой&raquo;</b></span><button type="button" id="pwaIosClose" class="pwa-close" aria-label="Скрыть">&times;</button></div>{body_html}</div>
+<body data-active-tab="{html.escape(active_tab, quote=True)}" data-cron-interval="{CRON_INTERVAL_SEC}" data-last-cron-at="{html.escape(last_cron_at, quote=True)}">{onboarding_modal_html}<div class="card"><div id="pwaInstallWrap" class="pwa-bar"><span>Установить Prana как приложение</span><button type="button" id="pwaInstallBtn" class="pwa-btn">Установить</button></div><div id="pwaIosHint" class="pwa-bar"><span>Для установки на iPhone: <b>Поделиться</b> &rarr; <b>На экран &laquo;Домой&raquo;</b></span><button type="button" id="pwaIosClose" class="pwa-close" aria-label="Скрыть">&times;</button></div>{body_html}</div>
 <div id="histZoomOverlay" class="hist-zoom-ov" role="dialog" aria-modal="true" aria-label="Увеличенный график"><button type="button" id="histZoomClose" class="hist-zoom-close" aria-label="Закрыть">&times;</button><div id="histZoomStage" class="hist-zoom-stage"></div></div>
 <div id="navSpinner" class="nav-spin-ov" aria-hidden="true"><div class="nav-spin-ring"></div></div>
 <script src="/assets/app.js?v={html.escape(ADDON_VERSION, quote=True)}"></script>
@@ -1058,4 +1059,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261222T1320Z-7a9c3e1b | prana_local_bridge/src/settings_ui.py | show profile usage badge and confirm warning on delete
+# BUILD_END: bld-20261222T2050Z-9a4e2c1d | prana_local_bridge/src/settings_ui.py | expose data-active-tab, data-cron-interval, and data-last-cron-at on body

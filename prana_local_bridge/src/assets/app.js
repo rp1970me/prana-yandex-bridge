@@ -1,4 +1,4 @@
-// FILE_BUILD: bld-20261222T1250Z-9c4f2a8b | prana_local_bridge/src/assets/app.js
+// FILE_BUILD: bld-20261222T2050Z-9a4e2c1d | prana_local_bridge/src/assets/app.js
 if('serviceWorker' in navigator){var mfLink=document.querySelector('link[rel="manifest"]');var mfHref=mfLink?(mfLink.getAttribute('href')||''):'';var swBase=mfHref.replace(/\/manifest\.json.*$/,'');navigator.serviceWorker.register((swBase||'')+'/sw.js',{scope:(swBase||'')+'/'}).catch(function(){});}
 (function(){
   var isStandalone=(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)||window.navigator.standalone===true;
@@ -149,4 +149,89 @@ async function submitAllSettingsRestore(form) {
   form.submit();
   return false;
 }
-// BUILD_END: bld-20261222T1250Z-9c4f2a8b | prana_local_bridge/src/assets/app.js | add file-picker restore handlers for settings and profiles
+
+(function() {
+  const activeTab = document.body ? (document.body.getAttribute('data-active-tab') || '') : '';
+  if (activeTab !== 'control' && activeTab !== 'history') return;
+  const ov = document.getElementById('histZoomOverlay');
+  let refreshTimer = null;
+  let refreshing = false;
+  const getRefreshTargetMs = () => {
+    const ivSec = Math.max(30, parseInt(document.body.getAttribute('data-cron-interval') || '300', 10) || 300);
+    const rawLast = document.body.getAttribute('data-last-cron-at') || '';
+    const parsedLast = rawLast ? Date.parse(rawLast) : NaN;
+    if (Number.isFinite(parsedLast)) return parsedLast + ivSec * 1000 + 5000;
+    return Date.now() + ivSec * 1000;
+  };
+  const canAutoRefreshNow = () => {
+    if (document.hidden || refreshing) return false;
+    if (ov && ov.classList.contains('open')) return false;
+    const ae = document.activeElement;
+    if (ae && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)) return false;
+    return true;
+  };
+  const buildCleanRefreshUrl = () => {
+    const u = new URL(window.location.href);
+    u.searchParams.delete('msg');
+    u.searchParams.delete('kind');
+    return u.toString();
+  };
+  const rebindCardHandlers = (cardEl) => {
+    if (!cardEl) return;
+    cardEl.querySelectorAll('.hist-chart-wrap svg').forEach((svg) => {
+      svg.addEventListener('click', () => {
+        const stage = document.getElementById('histZoomStage');
+        if (!ov || !stage) return;
+        stage.innerHTML = '';
+        const clone = svg.cloneNode(true);
+        clone.removeAttribute('width');
+        clone.removeAttribute('height');
+        clone.style.width = '100%';
+        clone.style.height = 'auto';
+        clone.style.display = 'block';
+        stage.appendChild(clone);
+        ov.classList.add('open');
+      });
+    });
+  };
+  const runAutoRefresh = async () => {
+    if (!canAutoRefreshNow()) {
+      scheduleAutoRefresh(10000);
+      return;
+    }
+    refreshing = true;
+    try {
+      const resp = await fetch(buildCleanRefreshUrl(), { credentials: 'same-origin', cache: 'no-store' });
+      if (resp.ok) {
+        const htmlText = await resp.text();
+        const doc = new DOMParser().parseFromString(htmlText, 'text/html');
+        const newCard = doc.querySelector('body > .card');
+        const curCard = document.querySelector('body > .card');
+        if (newCard && curCard && doc.body && doc.body.getAttribute('data-active-tab') === activeTab) {
+          const newLast = doc.body.getAttribute('data-last-cron-at') || '';
+          if (newLast) document.body.setAttribute('data-last-cron-at', newLast);
+          curCard.innerHTML = newCard.innerHTML;
+          rebindCardHandlers(curCard);
+        }
+      }
+    } catch (_e) {
+    } finally {
+      refreshing = false;
+      scheduleAutoRefresh();
+    }
+  };
+  const scheduleAutoRefresh = (overrideDelayMs) => {
+    if (refreshTimer) clearTimeout(refreshTimer);
+    const delay = (typeof overrideDelayMs === 'number')
+      ? overrideDelayMs
+      : Math.max(10000, getRefreshTargetMs() - Date.now());
+    refreshTimer = setTimeout(runAutoRefresh, delay);
+  };
+  scheduleAutoRefresh();
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && Date.now() >= getRefreshTargetMs()) {
+      runAutoRefresh();
+    }
+  });
+})();
+// BUILD_END: bld-20261222T2050Z-9a4e2c1d | prana_local_bridge/src/assets/app.js | add cron-aligned auto-refresh for control and history tabs

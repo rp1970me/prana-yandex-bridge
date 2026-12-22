@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1500Z-4b8d2f1a | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T2050Z-9a4e2c1d | tests/test_smoke.py
 import base64
 import json
 import os
@@ -79,7 +79,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.19")
+        self.assertEqual(config.ADDON_VERSION, "2.0.20")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -1163,6 +1163,57 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                 store.close()
 
 
+
+    def test_v220_html_js_cross_check_and_cron_refresh(self) -> None:
+        import re as _re
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = local_storage.StateStore(Path(tmp) / "test_v220.db")
+            gw = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok")
+            gw.list_available_devices = lambda: {"ha_loaded": True, "pranas": [], "sensors": [], "areas": []}
+            store.upsert_device_state("cab", {
+                "device_name": "Cabinet",
+                "prana_ha_device_id": "ha_p_cab",
+                "prana_ha_device_name": "Prana Cabinet",
+                "sensor_ha_device_id": "ha_s_cab",
+                "sensor_ha_device_name": "CO2 Cabinet",
+            })
+            store.upsert_rule("cab", local_storage.default_regulation_rule("cab", "Cabinet"))
+
+            pages: dict[str, str] = {}
+            for tab in ("control", "history", "profiles", "settings"):
+                res = runner.dispatch_http_request(
+                    store,
+                    gw,
+                    "GET",
+                    "/settings",
+                    query_params={"tab": tab, "device_id": "cab"},
+                    cron_status={"last_cron_at": "2026-12-22T14:00:00Z", "last_cron_ok": True},
+                )
+                self.assertEqual(res["statusCode"], 200)
+                pages[tab] = res["body"]
+
+        self.assertIn('data-active-tab="control"', pages["control"])
+        self.assertIn('data-active-tab="history"', pages["history"])
+        self.assertIn('data-last-cron-at="2026-12-22T14:00:00Z"', pages["control"])
+        self.assertIn('data-cron-interval="', pages["history"])
+
+        src_dir = Path(__file__).resolve().parents[1] / "prana_local_bridge" / "src"
+        js_txt = (src_dir / "assets" / "app.js").read_text(encoding="utf-8")
+        js_funcs = set(_re.findall(r"(?m)^(?:async\s+)?function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", js_txt))
+
+        all_html = "\n".join(pages.values())
+        dom_methods = {"if", "return", "function", "document", "getElementById", "Boolean", "String", "submit", "click", "focus", "select", "confirm", "alert"}
+        called_funcs: set[str] = set()
+        for attr in ("onclick", "onchange", "onsubmit"):
+            for m in _re.finditer(rf'{attr}="([^"]*)"', all_html):
+                for fm in _re.finditer(r"([A-Za-z_][A-Za-z0-9_]*)\s*\(", m.group(1)):
+                    fn = fm.group(1)
+                    if fn not in dom_methods:
+                        called_funcs.add(fn)
+        self.assertEqual(sorted(called_funcs - js_funcs), [], f"Missing JS handlers: {sorted(called_funcs - js_funcs)}")
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T1500Z-4b8d2f1a | tests/test_smoke.py | bump version 2.0.19 and test asset cache-busting & no-cache
+# BUILD_END: bld-20261222T2050Z-9a4e2c1d | tests/test_smoke.py | add HTML-JS cross-check and cron auto-refresh tests

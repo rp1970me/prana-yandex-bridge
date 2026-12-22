@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1320Z-7a9c3e1b | prana_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261222T2050Z-9a4e2c1d | prana_local_bridge/src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -395,6 +395,7 @@ def _wrap_local_page(
     extra_headers: dict[str, str] | None = None,
     base_path: str = "",
     onboarding_modal_html: str = "",
+    last_cron_at: str = "",
 ) -> dict[str, Any]:
     nav = _render_nav_header(tab, req_dev_id)
     res = _html_page(
@@ -402,6 +403,8 @@ def _wrap_local_page(
         toast_html + nav + inner_html,
         extra_headers=extra_headers,
         onboarding_modal_html=onboarding_modal_html,
+        active_tab=tab,
+        last_cron_at=last_cron_at,
     )
     if base_path and isinstance(res.get("body"), str):
         res["body"] = apply_ingress_prefix(res["body"], base_path)
@@ -427,6 +430,7 @@ def handle_settings_get(
     gateway: DeviceGateway,
     query_params: dict[str, str],
     headers: dict[str, str],
+    cron_status: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     base_path = extract_ingress_path(headers)
     if not is_request_authenticated(headers):
@@ -486,6 +490,7 @@ def handle_settings_get(
         toast_html=toast,
         base_path=base_path,
         onboarding_modal_html=onb_modal,
+        last_cron_at=str((cron_status or {}).get("last_cron_at") or ""),
     )
 
 
@@ -890,4 +895,4 @@ def handle_settings_post(
     if handler is not None:
         return handler(ctx)
     return ctx.redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261222T1320Z-7a9c3e1b | prana_local_bridge/src/web_ui.py | report detached rooms on profile delete and check duplicate names on rename
+# BUILD_END: bld-20261222T2050Z-9a4e2c1d | prana_local_bridge/src/web_ui.py | pass last_cron_at and active_tab to settings HTML

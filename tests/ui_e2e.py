@@ -1,0 +1,112 @@
+# FILE_BUILD: bld-20261222T2050Z-9a4e2c1d | tests/ui_e2e.py
+"""Headless browser UI E2E smoke tests for Prana Local Bridge."""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import threading
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+ROOT_DIR = Path(__file__).resolve().parents[1]
+SRC_DIR = ROOT_DIR / "prana_local_bridge" / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+os.environ.setdefault("DEBUG", "false")
+os.environ.setdefault("TZ_NAME", "Europe/Podgorica")
+os.environ.setdefault("SETTINGS_PIN", "")
+
+from playwright.sync_api import sync_playwright  # noqa: E402
+
+import config  # noqa: E402
+import ha_client  # noqa: E402
+import local_auth  # noqa: E402
+import local_storage  # noqa: E402
+import runner  # noqa: E402
+
+
+class _MockGateway(ha_client.DeviceGateway):
+    def __init__(self) -> None:
+        super().__init__(ha_url="http://ha.local:8123", ha_token="mock")
+
+    def list_available_devices(self) -> dict[str, Any]:
+        return {
+            "ha_loaded": True,
+            "pranas": [{"ha_device_id": "ha_p1", "name": "Prana Bedroom", "area_name": "Bedroom"}],
+            "sensors": [{"ha_device_id": "ha_s1", "name": "CO2 Bedroom", "area_name": "Bedroom"}],
+            "areas": [{"area_id": "bedroom", "name": "Bedroom"}],
+        }
+
+    def get_states(self) -> list[dict[str, Any]]:
+        return [
+            {"entity_id": "sensor.bed_co2", "state": "650", "attributes": {"device_class": "carbon_dioxide"}},
+        ]
+
+
+def run_e2e() -> None:
+    with tempfile.TemporaryDirectory() as tmpdir:
+        store = local_storage.StateStore(Path(tmpdir) / "e2e.db")
+        gw = _MockGateway()
+        store.set_onboarding_dismissed(True)
+        store.upsert_device_state("bed", {
+            "device_name": "Bedroom",
+            "prana_ha_device_id": "ha_p1",
+            "prana_ha_device_name": "Prana Bedroom",
+            "sensor_ha_device_id": "ha_s1",
+            "sensor_ha_device_name": "CO2 Bedroom",
+            "co2_ppm": 650.0,
+            "temp_c": 21.0,
+        })
+        store.upsert_rule("bed", local_storage.default_regulation_rule("bed", "Bedroom"))
+        cron_status: dict[str, Any] = {"last_cron_at": "2026-12-22T12:00:00Z", "last_cron_ok": True}
+        with patch.object(config, "SETTINGS_PIN", ""), patch.object(local_auth, "SETTINGS_PIN", ""):
+            handler_cls = runner.make_http_handler(store, gw, cron_status)
+            server = ThreadingHTTPServer(("localhost", 0), handler_cls)
+            port = server.server_address[1]
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                base_url = f"http://localhost:{port}"
+                with sync_playwright() as p:
+                    browser = p.chromium.launch(headless=True)
+                    page = browser.new_page()
+                    page_errors: list[str] = []
+                    console_errors: list[str] = []
+                    bad_responses: list[str] = []
+                    asset_checks: dict[str, dict[str, str]] = {}
+                    page.on("pageerror", lambda err: page_errors.append(str(err)))
+                    page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
+
+                    def _on_response(resp: Any) -> None:
+                        u = resp.url
+                        if resp.status >= 400 and not u.endswith(("/favicon.ico", "/prana-192.png")):
+                            bad_responses.append(f"{resp.status} {u}")
+                        if "/assets/app.js" in u or "/assets/app.css" in u:
+                            asset_checks[u] = {"status": str(resp.status), "cache_control": str(resp.headers.get("cache-control") or "")}
+
+                    page.on("response", _on_response)
+                    page.goto(f"{base_url}/settings?tab=control&device_id=bed", wait_until="networkidle")
+                    assert asset_checks, "No app.js/app.css requests captured"
+                    for u, meta in asset_checks.items():
+                        assert meta["status"] == "200", f"Bad asset status: {u} {meta}"
+                        assert "v=dev" not in u, f"Unexpected v=dev in {u}"
+                        assert "no-cache" in meta["cache_control"].lower(), f"Missing no-cache: {u} {meta}"
+                    for tab_href in ("tab=history", "tab=settings", "tab=profiles"):
+                        page.locator(f"nav.tabs a[href*='{tab_href}']").first.click()
+                        page.wait_for_load_state("networkidle")
+                    assert not page_errors, f"Page errors: {page_errors}"
+                    assert not console_errors, f"Console errors: {console_errors}"
+                    assert not bad_responses, f"Bad HTTP responses: {bad_responses}"
+                    browser.close()
+            finally:
+                server.shutdown()
+
+
+if __name__ == "__main__":
+    run_e2e()
+    print("Prana UI E2E smoke test passed.")
+# BUILD_END: bld-20261222T2050Z-9a4e2c1d | tests/ui_e2e.py | add Playwright UI E2E smoke tests for Prana Local Bridge
