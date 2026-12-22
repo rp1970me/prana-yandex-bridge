@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1120Z-7f3e1a9d | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T1140Z-9a2e4c1d | tests/test_smoke.py
 import base64
 import json
 import os
@@ -79,7 +79,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.10")
+        self.assertEqual(config.ADDON_VERSION, "2.0.11")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -806,6 +806,84 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                 store.close()
 
 
+
+
+class SmokeStage2StorageMigrationBackupTest(unittest.TestCase):
+    def test_sqlite_migration_v0_to_v1_backup_and_idempotency(self) -> None:
+        import sqlite3
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / 'legacy_prana.db'
+            conn = sqlite3.connect(str(db_path))
+            conn.execute('CREATE TABLE local_settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT)')
+            conn.execute('CREATE TABLE prana_device_states (device_id TEXT PRIMARY KEY, device_name TEXT, prana_ha_device_id TEXT, prana_ha_device_name TEXT, sensor_ha_device_id TEXT, sensor_ha_device_name TEXT, auto_co2 INTEGER, vacation_mode INTEGER, mini_heater INTEGER, is_on INTEGER, speed TEXT, co2_ppm REAL, co2_level TEXT, temperature REAL, humidity REAL, last_command_at TEXT, updated_at TEXT)')
+            conn.execute('CREATE TABLE prana_co2_regulation_rules (device_id TEXT PRIMARY KEY, device_name TEXT, yellow_ppm REAL, red_ppm REAL, updated_at TEXT)')
+            conn.execute('CREATE TABLE prana_room_profiles (profile_id TEXT PRIMARY KEY, profile_name TEXT, yellow_ppm REAL, red_ppm REAL, updated_at TEXT)')
+            conn.execute("INSERT INTO prana_device_states(device_id, device_name, is_on, speed, updated_at) VALUES ('cab', 'Кабинет', 1, 'medium', '2026-12-19T00:00:00Z')")
+            conn.execute('PRAGMA user_version = 0')
+            conn.commit()
+            conn.close()
+            store = local_storage.StateStore(db_path)
+            try:
+                self.assertEqual(store.get_schema_version(), local_storage.SCHEMA_VERSION)
+                baks = list((Path(tmpdir) / 'backups').glob('legacy_prana_pre_v1_from_v0_*.db'))
+                self.assertEqual(len(baks), 1)
+                dev = store.get_device_state('cab')
+                self.assertIsNotNone(dev)
+                self.assertEqual(dev['speed'], 'medium')
+                cols = {r[1] for r in store._get_conn().execute('PRAGMA table_info(prana_device_states)').fetchall()}
+                self.assertIn('defrost', cols)
+                self.assertIn('entity_mapping_json', cols)
+            finally:
+                store.close()
+            reopened = local_storage.StateStore(db_path)
+            try:
+                self.assertEqual(reopened.get_schema_version(), local_storage.SCHEMA_VERSION)
+                self.assertEqual(len(list((Path(tmpdir) / 'backups').glob('legacy_prana_pre_v1_from_v0_*.db'))), 1)
+            finally:
+                reopened.close()
+            fresh = local_storage.StateStore(Path(tmpdir) / 'fresh_prana.db')
+            try:
+                self.assertEqual(fresh.get_schema_version(), local_storage.SCHEMA_VERSION)
+                self.assertEqual(list((Path(tmpdir) / 'backups').glob('fresh_prana_pre_v*.db')), [])
+            finally:
+                fresh.close()
+
+    def test_settings_and_profiles_backup_restore_and_api_routes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = local_storage.StateStore(Path(tmpdir) / 'backup_prana.db')
+            try:
+                store.set_setting('tz_name', 'Europe/Podgorica')
+                store.upsert_device_state('cab', {'device_id': 'cab', 'device_name': 'Кабинет', 'is_on': True, 'speed': 'low'})
+                store.upsert_rule('cab', local_storage.default_regulation_rule('cab', 'Кабинет'))
+                store.upsert_profile('prof_day', {'profile_id': 'prof_day', 'profile_name': 'День', 'yellow_ppm': 700.0})
+                store.append_telemetry_point('cab', {'ts': '2026-12-22T10:00:00Z', 'co2_ppm': 650.0, 'is_on': True})
+                store.append_telemetry_point('orphan_dev', {'ts': '2026-12-22T10:00:00Z', 'co2_ppm': 900.0, 'is_on': False})
+                store.upsert_lookahead_state('orphan_dev', {'last_target_speed': 'high'})
+                from local_auth import create_session_token
+                hdrs = {'Cookie': f'{config.SETTINGS_COOKIE_NAME}={create_session_token()}'}
+                gw = ha_client.DeviceGateway('http://localhost:8123', 'test-token')
+                r_set = runner.dispatch_http_request(store, gw, 'GET', '/api/v1/settings/backup', query_params={'download': '1'}, headers=hdrs)
+                self.assertEqual(r_set['statusCode'], 200)
+                self.assertEqual(json.loads(r_set['body'])['schema'], 'prana-settings-v1')
+                r_prof = runner.dispatch_http_request(store, gw, 'GET', '/api/v1/profiles/backup', query_params={'download': '1'}, headers=hdrs)
+                self.assertEqual(r_prof['statusCode'], 200)
+                self.assertEqual(json.loads(r_prof['body'])['schema'], 'prana-profiles-v1')
+                self.assertEqual(store.restore_room_profiles(r_prof['body']), 1)
+                self.assertEqual(len(store.list_profiles()), 2)
+                store.set_setting('tz_name', 'UTC')
+                cnts = store.import_all_settings_backup(r_set['body'])
+                self.assertEqual(cnts['devices'], 1)
+                self.assertEqual(cnts['profiles'], 1)
+                self.assertEqual(store.get_setting('tz_name'), 'Europe/Podgorica')
+                self.assertEqual(len(store.list_profiles()), 1)
+                t0 = datetime(2026, 12, 22, 0, 0, tzinfo=timezone.utc)
+                t1 = datetime(2026, 12, 22, 23, 59, tzinfo=timezone.utc)
+                self.assertEqual(len(store.load_telemetry_range('orphan_dev', t0, t1)), 0)
+                self.assertIsNone(store.get_lookahead_state('orphan_dev'))
+                self.assertEqual(len(store.load_telemetry_range('cab', t0, t1)), 1)
+            finally:
+                store.close()
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T1120Z-7f3e1a9d | tests/test_smoke.py | verify ADDON_VERSION in SmokeBuildHygieneTest
+# BUILD_END: bld-20261222T1140Z-9a2e4c1d | tests/test_smoke.py | add SQLite migration and backup/restore tests

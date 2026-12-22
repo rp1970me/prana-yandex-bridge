@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261219T0245Z-d5e6f7a8 | src/runner.py
+# FILE_BUILD: bld-20261222T1140Z-9a2e4c1d | prana_local_bridge/src/runner.py
 import base64
 import json
 import argparse
@@ -157,6 +157,20 @@ def dispatch_http_request(
                 manual=True,
             )
             return _json_response(res, status_code=200 if res.get("ok") else 400)
+        if clean_path == "/api/v1/settings/backup" and m == "GET":
+            dl = str(q.get("download") or "").strip().lower()
+            bkp_json = store.export_all_settings_backup()
+            hdrs_out = {"Content-Type": "application/json; charset=utf-8"}
+            if dl in ("1", "true", "yes"):
+                hdrs_out["Content-Disposition"] = 'attachment; filename="prana_settings_backup.json"'
+            return {"statusCode": 200, "headers": hdrs_out, "body": bkp_json}
+        if clean_path == "/api/v1/profiles/backup" and m == "GET":
+            dl = str(q.get("download") or "").strip().lower()
+            bkp_json = store.export_room_profiles_backup()
+            hdrs_out = {"Content-Type": "application/json; charset=utf-8"}
+            if dl in ("1", "true", "yes"):
+                hdrs_out["Content-Disposition"] = 'attachment; filename="prana_profiles_backup.json"'
+            return {"statusCode": 200, "headers": hdrs_out, "body": bkp_json}
         if clean_path == "/api/v1/cron/run" and m == "POST":
             res = run_cron_cycle(store, gateway)
             if cron_status is not None:
@@ -321,4 +335,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261219T0245Z-d5e6f7a8 | src/runner.py | wait for active cron tick before closing SQLite store on shutdown
+# BUILD_END: bld-20261222T1140Z-9a2e4c1d | prana_local_bridge/src/runner.py | add /api/v1/settings/backup and /api/v1/profiles/backup routes
