@@ -1,4 +1,4 @@
-// FILE_BUILD: bld-20261222T1210Z-8a4c2e5f | prana_local_bridge/src/assets/app.js
+// FILE_BUILD: bld-20261222T1250Z-9c4f2a8b | prana_local_bridge/src/assets/app.js
 if('serviceWorker' in navigator){var mfLink=document.querySelector('link[rel="manifest"]');var mfHref=mfLink?(mfLink.getAttribute('href')||''):'';var swBase=mfHref.replace(/\/manifest\.json.*$/,'');navigator.serviceWorker.register((swBase||'')+'/sw.js',{scope:(swBase||'')+'/'}).catch(function(){});}
 (function(){
   var isStandalone=(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)||window.navigator.standalone===true;
@@ -134,4 +134,19 @@ function onProfileSelectChange(sel) {
   const b = document.getElementById('ctrl_profile_apply_btn');
   if (b) b.disabled = !sel.value;
 }
-// BUILD_END: bld-20261222T1210Z-8a4c2e5f | prana_local_bridge/src/assets/app.js | derive serviceWorker base path from manifest link for ingress
+async function submitProfileRestore(form) {
+  const inp = document.getElementById('profile-restore-input');
+  if (!inp || !inp.files || inp.files.length === 0) { alert('Выберите файл бэкапа профилей (.json или .txt)'); return false; }
+  form.querySelector('input[name="profiles_backup_text"]').value = await inp.files[0].text();
+  form.submit();
+  return false;
+}
+async function submitAllSettingsRestore(form) {
+  const inp = document.getElementById('settings-restore-input');
+  if (!inp || !inp.files || inp.files.length === 0) { alert('Выберите файл настроек (.json)'); return false; }
+  if (!confirm('Перезаписать все текущие пары, правила и профили?')) return false;
+  form.querySelector('input[name="settings_backup_text"]').value = await inp.files[0].text();
+  form.submit();
+  return false;
+}
+// BUILD_END: bld-20261222T1250Z-9c4f2a8b | prana_local_bridge/src/assets/app.js | add file-picker restore handlers for settings and profiles

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1230Z-5e8a1b4c | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T1250Z-9c4f2a8b | tests/test_smoke.py
 import base64
 import json
 import os
@@ -79,7 +79,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.14")
+        self.assertEqual(config.ADDON_VERSION, "2.0.15")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -877,6 +877,7 @@ class SmokeStage2StorageMigrationBackupTest(unittest.TestCase):
                 self.assertEqual(json.loads(r_prof['body'])['schema'], 'prana-profiles-v1')
                 self.assertEqual(store.restore_room_profiles(r_prof['body']), 1)
                 self.assertEqual(len(store.list_profiles()), 2)
+
                 store.set_setting('tz_name', 'UTC')
                 cnts = store.import_all_settings_backup(r_set['body'])
                 self.assertEqual(cnts['devices'], 1)
@@ -953,6 +954,20 @@ class SmokeStage3UiAssetsValidatorTest(unittest.TestCase):
             bkp_prof = store.export_room_profiles_backup()
             runner.dispatch_http_request(store, gw, "POST", "/settings", headers=hdrs, body_text=f"action=restore_profiles&device_id=cab&profiles_backup_text={urllib.parse.quote(bkp_prof)}")
             self.assertEqual(len(store.list_profiles()), 2)
+
+            # 4. File-picker backup restore UI & JS (no textarea)
+            r_sett_ui = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "settings"}, headers=hdrs)
+            self.assertIn("settings-restore-input", r_sett_ui["body"])
+            self.assertIn("submitAllSettingsRestore", r_sett_ui["body"])
+            self.assertNotIn("settings_bkp_txt", r_sett_ui["body"])
+            r_prof_ui = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "profiles", "device_id": "cab"}, headers=hdrs)
+            self.assertIn("profile-restore-input", r_prof_ui["body"])
+            self.assertIn("submitProfileRestore", r_prof_ui["body"])
+            self.assertNotIn("restore_prof_txt", r_prof_ui["body"])
+            r_js_bkp = runner.dispatch_http_request(store, gw, "GET", "/assets/app.js", headers=hdrs)
+            js_bkp_txt = base64.b64decode(r_js_bkp["body"]).decode("utf-8") if r_js_bkp.get("isBase64Encoded") else str(r_js_bkp["body"])
+            self.assertIn("submitAllSettingsRestore", js_bkp_txt)
+            self.assertIn("submitProfileRestore", js_bkp_txt)
             store.close()
 
 
@@ -1075,4 +1090,4 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T1230Z-5e8a1b4c | tests/test_smoke.py | test disabled PIN, schema v2 migration, and pending_window_off recovery
+# BUILD_END: bld-20261222T1250Z-9c4f2a8b | tests/test_smoke.py | assert file-picker backup restore UI and JS handlers

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1200Z-3c7d9e1a | src/settings_ui.py
+# FILE_BUILD: bld-20261222T1250Z-9c4f2a8b | prana_local_bridge/src/settings_ui.py
 import html
 import json
 from pathlib import Path
@@ -581,16 +581,20 @@ def _render_profiles_tab(
 
     backup_html = f"""<div class="dev">
 <h2 style="margin-top:0">Резервное копирование профилей</h2>
-<div class="actions-row" style="margin-top:0;margin-bottom:10px">
+<div class="actions-row" style="margin-top:0;justify-content:space-between;gap:12px">
   <a class="btn-link" href="/api/v1/profiles/backup?download=1">Сохранить все профили в файл</a>
+  <button type="button" class="btn-link" style="width:auto;margin-top:0;cursor:pointer" onclick="var b=document.getElementById('restore-prof-box');b.style.display=(b.style.display==='none'?'block':'none');">Восстановить профили из файла</button>
 </div>
-<form method="post" action="/settings?tab=profiles&device_id={dev_q}">
-  <input type="hidden" name="action" value="restore_profiles">
-  <input type="hidden" name="device_id" value="{html.escape(dev_id)}">
-  <label for="restore_prof_txt">Восстановить / дозаписать профили из JSON или NDJSON</label>
-  <textarea id="restore_prof_txt" name="profiles_backup_text" rows="3" style="width:100%;box-sizing:border-box;padding:8px;border:1px solid #d0d7de;border-radius:8px;font-family:monospace;font-size:12px" placeholder="Вставьте содержимое prana_profiles_backup.json..."></textarea>
-  <button type="submit" class="btn-neutral" style="margin-top:8px">Дозаписать профили</button>
-</form>
+<div id="restore-prof-box" style="display:none;margin-top:12px;padding:12px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px">
+  <form method="post" action="/settings?tab=profiles&device_id={dev_q}" class="inline-form" onsubmit="return submitProfileRestore(this);">
+    <input type="hidden" name="action" value="restore_profiles">
+    <input type="hidden" name="device_id" value="{html.escape(dev_id)}">
+    <input type="hidden" name="profiles_backup_text" value="">
+    <input type="file" accept=".json,.txt" id="profile-restore-input" style="width:auto;max-width:280px">
+    <button type="submit" class="btn-primary">Загрузить</button>
+  </form>
+  <p class="meta" style="margin-top:8px">Восстановление добавляет профили к существующим (append). При совпадении названия к нему добавляется ID профиля.</p>
+</div>
 </div>"""
 
     return selector_html + apply_html + save_html + manage_html + backup_html + params_html
@@ -1034,4 +1038,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261222T1200Z-3c7d9e1a | src/settings_ui.py | move CSS/JS to assets, add onboarding & profile management UI
+# BUILD_END: bld-20261222T1250Z-9c4f2a8b | prana_local_bridge/src/settings_ui.py | replace profile restore textarea with file picker

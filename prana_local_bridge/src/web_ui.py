@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1200Z-3c7d9e1a | src/web_ui.py
+# FILE_BUILD: bld-20261222T1250Z-9c4f2a8b | prana_local_bridge/src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -364,20 +364,22 @@ def _render_ha_pair_settings_tab(
     """
 
 
-    backup_card = f"""
+    backup_card = """
     <div class="card" style="margin-top:12px;">
       <h2>Резервное копирование настроек</h2>
-      <div class="actions-row" style="margin-top:0;margin-bottom:10px;">
+      <div class="actions-row" style="margin-top:0;justify-content:space-between;gap:12px;">
         <a class="btn-link" href="/api/v1/settings/backup?download=1">Сохранить все настройки в файл</a>
+        <button type="button" class="btn-link" style="width:auto;margin-top:0;cursor:pointer;" onclick="var b=document.getElementById('restore-settings-box');b.style.display=(b.style.display==='none'?'block':'none');">Загрузить все настройки</button>
       </div>
-      <form method="post" action="/settings?tab=settings">
-        <input type="hidden" name="action" value="restore_all_settings">
-        <div class="field-row">
-          <label for="settings_bkp_txt">Восстановить настройки из JSON-файла (перезапишет пары, правила и профили)</label>
-          <textarea id="settings_bkp_txt" name="settings_backup_text" rows="3" style="width:100%;box-sizing:border-box;padding:8px;border:1px solid #d0d7de;border-radius:8px;font-family:monospace;font-size:12px;" placeholder="Вставьте содержимое prana_settings_backup.json..."></textarea>
-        </div>
-        <button type="submit" class="btn-danger" style="margin-top:8px;" onclick="return confirm('Перезаписать текущие настройки, пары и профили?');">Восстановить из бэкапа</button>
-      </form>
+      <div id="restore-settings-box" style="display:none;margin-top:12px;padding:12px;background:#fff8c5;border:1px solid #d4a72c;border-radius:8px;">
+        <form method="post" action="/settings?tab=settings" class="inline-form" onsubmit="return submitAllSettingsRestore(this);">
+          <input type="hidden" name="action" value="restore_all_settings">
+          <input type="hidden" name="settings_backup_text" value="">
+          <input type="file" accept=".json" id="settings-restore-input" style="width:auto;max-width:280px;">
+          <button type="submit" class="btn-danger">Загрузить с перезаписью</button>
+        </form>
+        <p class="meta" style="margin-top:8px;color:#6f4f00;">Внимание: загрузка полностью перезапишет все текущие пары, правила и профили, а также удалит телеметрию отсутствующих в файле пар.</p>
+      </div>
     </div>
     """
     return pair_card + tz_card + backup_card
@@ -880,4 +882,4 @@ def handle_settings_post(
     if handler is not None:
         return handler(ctx)
     return ctx.redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261222T1200Z-3c7d9e1a | src/web_ui.py | decompose handle_settings_post via _POST_HANDLERS, reorder tabs, drop params tab, add validator & onboarding
+# BUILD_END: bld-20261222T1250Z-9c4f2a8b | prana_local_bridge/src/web_ui.py | replace settings restore textarea with file picker
