@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1400Z-8e2f4a9c | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T1500Z-4b8d2f1a | tests/test_smoke.py
 import base64
 import json
 import os
@@ -79,7 +79,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.18")
+        self.assertEqual(config.ADDON_VERSION, "2.0.19")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -1141,6 +1141,28 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                 self.assertTrue((log_dir / "prana.jsonl").exists())
                 self.assertTrue((log_dir / "prana.jsonl.1").exists())
 
+    def test_v219_asset_version_fallback_and_no_cache_headers(self) -> None:
+        df = (ADDON_DIR / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("COPY config.yaml /app/config.yaml", df)
+        with patch.object(Path, "read_text", side_effect=OSError("missing config.yaml")):
+            v = config._load_addon_version()
+        self.assertTrue(v.startswith("h-"), f"Unexpected fallback version: {v}")
+        self.assertNotEqual(v, "dev")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = local_storage.StateStore(Path(tmpdir) / "assets_hdr.db")
+            gw = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok")
+            try:
+                r_js = runner.dispatch_http_request(store, gw, "GET", "/assets/app.js")
+                r_css = runner.dispatch_http_request(store, gw, "GET", "/assets/app.css")
+                self.assertEqual(r_js["statusCode"], 200)
+                self.assertEqual(r_css["statusCode"], 200)
+                self.assertEqual(r_js["headers"].get("Cache-Control"), "no-cache")
+                self.assertEqual(r_css["headers"].get("Cache-Control"), "no-cache")
+            finally:
+                store.close()
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T1400Z-8e2f4a9c | tests/test_smoke.py | bump version 2.0.18 and test log rotation/debug filter
+# BUILD_END: bld-20261222T1500Z-4b8d2f1a | tests/test_smoke.py | bump version 2.0.19 and test asset cache-busting & no-cache

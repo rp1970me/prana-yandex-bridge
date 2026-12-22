@@ -1,4 +1,5 @@
-# FILE_BUILD: bld-20261222T1120Z-7f3e1a9d | prana_local_bridge/src/config.py
+# FILE_BUILD: bld-20261222T1500Z-4b8d2f1a | prana_local_bridge/src/config.py
+import hashlib
 import os
 import re
 from datetime import timedelta, timezone, tzinfo
@@ -77,6 +78,21 @@ PASSIVE_OUT_OF_WINDOW_POLL_INTERVAL_SEC = int(os.environ.get("PASSIVE_OUT_OF_WIN
 SETTINGS_COOKIE_NAME = "prana_settings_auth"
 SETTINGS_TOKEN_TTL_SEC = 31536000
 
+def _assets_fingerprint() -> str:
+    assets_dir = Path(__file__).resolve().parent / "assets"
+    h = hashlib.sha256()
+    any_file = False
+    for name in ("app.js", "app.css"):
+        fp = assets_dir / name
+        if fp.is_file():
+            try:
+                h.update(fp.read_bytes())
+                any_file = True
+            except OSError:
+                pass
+    return f"h-{h.hexdigest()[:8]}" if any_file else "h-0"
+
+
 def _load_addon_version() -> str:
     cfg_path = Path(__file__).resolve().parent.parent / "config.yaml"
     try:
@@ -86,8 +102,8 @@ def _load_addon_version() -> str:
             return m.group(1).strip()
     except OSError:
         pass
-    return "dev"
+    return _assets_fingerprint()
 
 
 ADDON_VERSION = _load_addon_version()
-# BUILD_END: bld-20261222T1120Z-7f3e1a9d | prana_local_bridge/src/config.py | add dynamic ADDON_VERSION loader from config.yaml
+# BUILD_END: bld-20261222T1500Z-4b8d2f1a | prana_local_bridge/src/config.py | fallback ADDON_VERSION to assets sha256 fingerprint instead of static dev
