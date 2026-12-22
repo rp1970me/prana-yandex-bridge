@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1120Z-7f3e1a9d | .github/workflows/deploy.yml
+# FILE_BUILD: bld-20261222T1200Z-3c7d9e1a | .github/workflows/deploy.yml
 name: Local CI Gate (prana)
 
 on:
@@ -72,6 +72,9 @@ jobs:
 
       - name: Validate Python syntax
         run: python3 -m py_compile prana_local_bridge/src/*.py tests/*.py
+
+      - name: Validate JS syntax
+        run: node --check prana_local_bridge/src/assets/app.js
 
       - name: Check undefined names and unused imports
         run: |
@@ -217,4 +220,4 @@ jobs:
           DEBUG: 'false'
           TZ_NAME: 'Europe/Podgorica'
         run: python3 -m unittest discover -s tests -v
-# BUILD_END: bld-20261222T1120Z-7f3e1a9d | .github/workflows/deploy.yml | add monotonic FILE_BUILD rollback guard in CI gate
+# BUILD_END: bld-20261222T1200Z-3c7d9e1a | .github/workflows/deploy.yml | add node --check validation for assets/app.js

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1140Z-9a2e4c1d | prana_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261222T1200Z-3c7d9e1a | src/runner.py
 import base64
 import json
 import argparse
@@ -119,6 +119,10 @@ def dispatch_http_request(
         return _asset_response("prana-192.png", "image/png")
     if clean_path == "/prana-512.png":
         return _asset_response("prana-512.png", "image/png")
+    if clean_path == "/assets/app.css":
+        return _asset_response("app.css", "text/css; charset=utf-8")
+    if clean_path == "/assets/app.js":
+        return _asset_response("app.js", "application/javascript; charset=utf-8")
 
     if clean_path == "/settings":
         if m == "POST":
@@ -335,4 +339,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261222T1140Z-9a2e4c1d | prana_local_bridge/src/runner.py | add /api/v1/settings/backup and /api/v1/profiles/backup routes
+# BUILD_END: bld-20261222T1200Z-3c7d9e1a | src/runner.py | serve /assets/app.css and /assets/app.js

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1140Z-9a2e4c1d | prana_local_bridge/src/storage_devices.py
+# FILE_BUILD: bld-20261222T1200Z-3c7d9e1a | src/storage_devices.py
 import json
 import sqlite3
 from datetime import tzinfo
@@ -33,6 +33,12 @@ class _DevicesMixin:
                 (str(key), str(value), now_utc),
             )
             conn.commit()
+    def is_onboarding_dismissed(self) -> bool:
+        return str(self.get_setting("onboarding_dismissed") or "").strip() == "1"
+
+    def set_onboarding_dismissed(self, dismissed: bool = True) -> None:
+        self.set_setting("onboarding_dismissed", "1" if dismissed else "0")
+
     def get_tz_name(self) -> str:
         val = str(self.get_setting("tz_name", TZ_NAME) or TZ_NAME).strip()
         return val if val in SUPPORTED_TIMEZONES else TZ_NAME
@@ -167,4 +173,4 @@ class _DevicesMixin:
             conn.commit()
             return cur.rowcount > 0
 
-# BUILD_END: bld-20261222T1140Z-9a2e4c1d | prana_local_bridge/src/storage_devices.py | extract device state and settings methods
+# BUILD_END: bld-20261222T1200Z-3c7d9e1a | src/storage_devices.py | add onboarding_dismissed setting helpers

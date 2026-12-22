@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1140Z-9a2e4c1d | prana_local_bridge/src/storage_profiles.py
+# FILE_BUILD: bld-20261222T1200Z-3c7d9e1a | src/storage_profiles.py
 import json
 import re
 import sqlite3
@@ -318,6 +318,35 @@ class _ProfilesRulesMixin:
                 ),
             )
             conn.commit()
+    def rename_room_profile(self, profile_id: str, new_name: str) -> bool:
+        pid = str(profile_id or "").strip()
+        clean_name = str(new_name or "").strip()
+        if not pid or not clean_name:
+            return False
+        now_iso = _to_utc_iso()
+        with self._lock:
+            conn = self._get_conn()
+            cur = conn.execute(
+                "UPDATE prana_room_profiles SET profile_name = ?, updated_at = ? WHERE profile_id = ?",
+                (clean_name, now_iso, pid),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def update_room_profile_description(self, profile_id: str, description: str) -> bool:
+        pid = str(profile_id or "").strip()
+        if not pid:
+            return False
+        now_iso = _to_utc_iso()
+        with self._lock:
+            conn = self._get_conn()
+            cur = conn.execute(
+                "UPDATE prana_room_profiles SET description = ?, updated_at = ? WHERE profile_id = ?",
+                (str(description or "").strip(), now_iso, pid),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
     def delete_profile(self, profile_id: str) -> bool:
         with self._lock:
             conn = self._get_conn()
@@ -511,4 +540,4 @@ class _ProfilesRulesMixin:
             "rules": len(rules),
         }
 
-# BUILD_END: bld-20261222T1140Z-9a2e4c1d | prana_local_bridge/src/storage_profiles.py | extract rules, lookahead, profiles, and backup/restore
+# BUILD_END: bld-20261222T1200Z-3c7d9e1a | src/storage_profiles.py | add rename_room_profile and update_room_profile_description

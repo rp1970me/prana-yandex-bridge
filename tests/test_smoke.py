@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1140Z-9a2e4c1d | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T1200Z-3c7d9e1a | tests/test_smoke.py
 import base64
 import json
 import os
@@ -79,7 +79,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.11")
+        self.assertEqual(config.ADDON_VERSION, "2.0.12")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -484,7 +484,7 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                             "status": "ok",
                         },
                     )
-                    for tab in ("control", "profiles", "params", "history", "settings"):
+                    for tab in ("control", "history", "profiles", "settings"):
                         t_res = runner.dispatch_http_request(
                             store, gw, "GET", "/settings", query_params={"tab": tab}, headers=auth_hdrs
                         )
@@ -595,9 +595,13 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
 
                     params_res = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "params", "device_id": "cabinet"}, headers=auth_hdrs)
                     self.assertEqual(params_res["statusCode"], 200)
-                    self.assertIn("<code>prana_ha_device_id</code>", params_res["body"])
-                    self.assertIn("<code>sensor_ha_device_id</code>", params_res["body"])
-                    self.assertIn("width:max-content;min-width:100%", params_res["body"])
+                    self.assertIn("Сохранить профиль", params_res["body"])
+                    self.assertIn(f"/assets/app.css?v={config.ADDON_VERSION}", params_res["body"])
+                    self.assertIn(f"/assets/app.js?v={config.ADDON_VERSION}", params_res["body"])
+                    css_res = runner.dispatch_http_request(store, gw, "GET", "/assets/app.css")
+                    self.assertEqual(css_res["statusCode"], 200)
+                    js_res = runner.dispatch_http_request(store, gw, "GET", "/assets/app.js")
+                    self.assertEqual(js_res["statusCode"], 200)
 
                     # Profiles tab renders Advanced block and toggles auto_co2 + predictive_enabled + zone speeds
                     prof_res = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "profiles", "device_id": "cabinet"}, headers=auth_hdrs)
@@ -884,6 +888,71 @@ class SmokeStage2StorageMigrationBackupTest(unittest.TestCase):
             finally:
                 store.close()
 
+import urllib.parse
+
+
+class SmokeStage3UiAssetsValidatorTest(unittest.TestCase):
+    def test_onboarding_profile_mgmt_and_validator(self) -> None:
+        from validator import validate_room_settings
+        import local_auth
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = local_storage.StateStore(Path(tmpdir) / "stage3.db")
+            devices, entities, areas, states = _sample_ha_registries()
+
+            class _Gw:
+                def list_available_devices(self):
+                    return {"prana_devices": [{"ha_device_id": "ha-dev-prana-cab", "name": "CABINET", "area_name": "Cabinet"}], "co2_devices": [{"ha_device_id": "ha-dev-air-bed", "name": "AirQuality Bedroom"}], "areas": areas}
+                def resolve_pair_entities(self, *_a, **_kw):
+                    return {}
+                def get_state(self, eid):
+                    return next((s for s in states if s["entity_id"] == eid), None)
+
+            gw = _Gw()
+            tok = local_auth.create_session_token()
+            hdrs = {"Cookie": f"{config.SETTINGS_COOKIE_NAME}={tok}"}
+
+            # 1. Onboarding modal when empty -> dismiss -> help=1 reopens
+            r_empty = runner.dispatch_http_request(store, gw, "GET", "/settings", headers=hdrs)
+            self.assertEqual(r_empty["statusCode"], 200)
+            self.assertIn("Быстрый старт", r_empty["body"])
+            r_dis = runner.dispatch_http_request(store, gw, "POST", "/settings", query_params={"tab": "settings"}, headers=hdrs, body_text="action=dismiss_onboarding")
+            self.assertEqual(r_dis["statusCode"], 303)
+            r_after = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "settings"}, headers=hdrs)
+            self.assertNotIn("Быстрый старт", r_after["body"])
+            r_help = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "settings", "help": "1"}, headers=hdrs)
+            self.assertIn("Быстрый старт", r_help["body"])
+
+            # 2. Validator: invalid thresholds fail, valid pass
+            store.upsert_device_state("cab", {
+                "device_name": "Кабинет",
+                "entity_mapping": {"supply_fan": "fan.cabinet_cabinet_supply_fan", "co2_sensor": "sensor.airquality_bedroom_carbon_dioxide"},
+                "auto_co2": True,
+            })
+            store.upsert_rule("cab", {**local_storage.default_regulation_rule("cab", "Кабинет"), "yellow_ppm": 900.0, "red_ppm": 800.0, "black_ppm": 1000.0})
+            v_bad = validate_room_settings(store, gw, "cab")
+            self.assertFalse(v_bad["ok"])
+            self.assertTrue(any("порогов" in e for e in v_bad["errors"]))
+
+            store.upsert_rule("cab", {**local_storage.default_regulation_rule("cab", "Кабинет"), "yellow_ppm": 700.0, "red_ppm": 1200.0, "black_ppm": 1350.0})
+            v_ok = validate_room_settings(store, gw, "cab")
+            self.assertTrue(v_ok["ok"])
+
+            r_val = runner.dispatch_http_request(store, gw, "POST", "/settings", query_params={"tab": "settings"}, headers=hdrs, body_text="action=validate_room&device_id=cab")
+            self.assertEqual(r_val["statusCode"], 200)
+            self.assertIn("Диагностика пройдена успешно", r_val["body"])
+
+            # 3. Profile rename, update_desc, restore_profiles
+            store.save_room_profile_from_device("cab", "Базовый", description="Старое", profile_id="p_base")
+            runner.dispatch_http_request(store, gw, "POST", "/settings", headers=hdrs, body_text="action=profile_rename&device_id=cab&profile_id=p_base&new_profile_name=%D0%9D%D0%BE%D0%B2%D1%8B%D0%B9")
+            self.assertEqual(store.get_profile("p_base")["profile_name"], "Новый")
+            runner.dispatch_http_request(store, gw, "POST", "/settings", headers=hdrs, body_text="action=profile_update_desc&device_id=cab&profile_id=p_base&new_profile_description=%D0%9D%D0%BE%D0%B2%D0%BE%D0%B5")
+            self.assertEqual(store.get_profile("p_base")["description"], "Новое")
+            bkp_prof = store.export_room_profiles_backup()
+            runner.dispatch_http_request(store, gw, "POST", "/settings", headers=hdrs, body_text=f"action=restore_profiles&device_id=cab&profiles_backup_text={urllib.parse.quote(bkp_prof)}")
+            self.assertEqual(len(store.list_profiles()), 2)
+            store.close()
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T1140Z-9a2e4c1d | tests/test_smoke.py | add SQLite migration and backup/restore tests
+# BUILD_END: bld-20261222T1200Z-3c7d9e1a | tests/test_smoke.py | update tab order, drop params tab, test assets, onboarding, validator & profiles

@@ -1,6 +1,7 @@
-# FILE_BUILD: bld-20261219T0310Z-f7a8b9c0 | src/settings_ui.py
+# FILE_BUILD: bld-20261222T1200Z-3c7d9e1a | src/settings_ui.py
 import html
 import json
+from pathlib import Path
 import math
 import urllib.parse
 from datetime import date, datetime, time as dt_time, timedelta, timezone
@@ -9,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from utils import normalize_hhmm, parse_hhmm_tuple, parse_utc_dt
 from config import (
+    ADDON_VERSION,
     AUTO_SPEED_BLACK,
     AUTO_SPEED_GREEN,
     AUTO_SPEED_RED,
@@ -51,7 +53,15 @@ def load_prana_room_profiles(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]
     return []
 
 
-def _html_page(title: str, body_html: str, extra_headers: dict[str, str] | None = None) -> dict[str, Any]:
+
+def _load_onboarding_html() -> str:
+    fp = Path(__file__).resolve().parent / "assets" / "onboarding.html"
+    try:
+        return fp.read_text(encoding="utf-8")
+    except OSError:
+        return "<p>Добавьте первую пару «Prana + Датчик CO₂» на вкладке «Настройки».</p>"
+
+def _html_page(title: str, body_html: str, extra_headers: dict[str, str] | None = None, onboarding_modal_html: str = "") -> dict[str, Any]:
     page = f"""<!doctype html>
 <html lang="ru">
 <head>
@@ -66,218 +76,12 @@ def _html_page(title: str, body_html: str, extra_headers: dict[str, str] | None 
 <link rel="shortcut icon" type="image/x-icon" href="/favicon.ico">
 <link rel="apple-touch-icon" href="/prana-192.png">
 <title>{html.escape(title)}</title>
-<style>
-body{{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;max-width:600px;margin:24px auto;padding:0 16px;background:#f7f8fa;color:#1f2328}}
-.card{{background:#fff;border:1px solid #d0d7de;border-radius:12px;padding:20px;box-shadow:0 2px 8px rgba(0,0,0,.04)}}
-h1{{font-size:20px;margin:0 0 14px}}
-h2{{font-size:15px;margin:16px 0 8px;color:#0969da}}
-label{{display:block;font-size:13px;font-weight:600;margin:12px 0 4px}}
-input[type=text],input[type=password],input[type=email],input[type=number],input[type=time],input[type=date],select{{width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid #d0d7de;border-radius:8px;font-size:14px}}
-.row{{display:grid;grid-template-columns:1fr 1fr;gap:8px}}
-.meta{{font-size:12px;color:#57606a;margin-top:4px}}
-.dev{{border:1px solid #e5e8ec;border-radius:10px;padding:12px;margin:12px 0;background:#fbfcfd}}
-button{{margin-top:16px;width:100%;padding:11px;border:0;border-radius:8px;background:#1f6feb;color:#fff;font-size:15px;font-weight:600;cursor:pointer}}
-button.sec{{background:#6e7781}}
-.err{{color:#cf222e;font-size:13px;margin-bottom:10px}}
-.ok{{color:#1a7f37;font-size:13px;margin-bottom:10px}}
-.tabs{{display:flex;gap:8px;margin:12px 0 14px;border-bottom:1px solid #d0d7de;padding-bottom:8px}}
-.tab{{font-size:13px;font-weight:600;padding:6px 12px;border-radius:6px;text-decoration:none;color:#57606a;background:#f6f8fa;border:1px solid #d0d7de}}
-.tab.active{{color:#fff;background:#1f6feb;border-color:#1f6feb}}
-.tbl-wrap{{overflow-x:auto;-webkit-overflow-scrolling:touch}}
-.ptbl{{width:max-content;min-width:100%;border-collapse:collapse;margin:8px 0 16px;font-size:11px;line-height:1.35}}
-.ptbl th,.ptbl td{{border:1px solid #d0d7de;padding:4px 8px;text-align:left;vertical-align:middle;white-space:nowrap}}
-.ptbl th{{background:#f6f8fa;font-size:11px;font-weight:600}}
-.ptbl tr.sec td{{background:#f0f3f6;font-weight:600;font-size:10.5px;color:#24292f}}
-.ptbl code{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;white-space:nowrap}}
-.ptbl td.val{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;white-space:nowrap}}
-.ptbl td.desc{{font-size:11px;color:#424a53;white-space:nowrap}}
-.hist-box{{border:1px solid #d0d7de;border-radius:10px;padding:12px;margin:10px 0 14px;background:#f6f8fa}}
-.hist-sub{{font-size:11.5px;color:#57606a;margin:4px 0 10px}}
-.hist-chart-wrap{{border:1px solid #d0d7de;border-radius:10px;padding:8px;background:#fff;margin-bottom:10px}}
-.hist-legend{{display:flex;flex-wrap:wrap;gap:10px;font-size:10.5px;color:#57606a;margin:6px 4px 2px}}
-.hist-legend span{{display:inline-flex;align-items:center;gap:4px}}
-.leg-sw{{display:inline-block;width:10px;height:10px;border-radius:2px}}
-.hist-stats{{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:8px}}
-@media (max-width:520px){{.hist-stats{{grid-template-columns:repeat(2,1fr)}}}}
-.stat-card{{border:1px solid #d0d7de;border-radius:8px;padding:8px 10px;background:#f6f8fa}}
-.stat-lbl{{font-size:10px;color:#57606a;margin-bottom:2px}}
-.stat-val{{font-size:13px;font-weight:700;color:#1f2328}}
-.tabs{{flex-wrap:wrap}}
-.btn-grid{{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}}
-.btn-grid button{{margin-top:0}}
-button.ok-btn{{background:#1a7f37}}
-button.warn-btn{{background:#bf8700}}
-button.off-btn{{background:#cf222e}}
-button.btn-neutral{{background:#f6f8fa;color:#24292f;border:2px solid #d0d7de}}
-button.btn-neutral.is-active{{background:#ddf4ff;color:#0969da;border-color:#1f6feb;box-shadow:0 0 0 1px rgba(31,111,235,.25)}}
-button:disabled{{opacity:0.48;cursor:not-allowed}}
-.badge{{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:#eef1f4;color:#24292f}}
-.badge.on{{background:#dafbe1;color:#1a7f37}}
-.badge.vac{{background:#fff8c5;color:#9a6700}}
-.badge-btn{{cursor:pointer;border:1px solid #d4a72c;margin:0;width:auto;display:inline-flex;align-items:center;gap:4px;padding:3px 9px;font-size:11px;font-weight:600}}
-.diff-pop{{display:none;margin-top:6px;padding:8px 10px;border:1px solid #d4a72c;border-radius:8px;background:#fffdf2;font-size:11.5px;color:#24292f}}
-.diff-pop.open{{display:block}}
-.diff-pop ul{{margin:4px 0 0;padding-left:16px}}
-.diff-pop li{{margin:2px 0}}
-.toast-wrap{{position:fixed;top:12px;left:50%;transform:translateX(-50%);width:calc(100% - 24px);max-width:560px;z-index:9999;pointer-events:none}}
-.toast{{pointer-events:auto;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:11px 14px;border-radius:10px;font-size:13px;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,.16);border:1px solid transparent;transition:opacity .3s ease,transform .3s ease}}
-.toast.ok{{background:#dafbe1;color:#116329;border-color:#4ac26b}}
-.toast.err{{background:#ffebe9;color:#a40e26;border-color:#ff8182}}
-.toast.hide{{opacity:0;transform:translateY(-8px);pointer-events:none}}
-.toast-close{{margin:0;padding:0 4px;width:auto;background:transparent;color:inherit;font-size:16px;line-height:1;font-weight:700;cursor:pointer;border:0;flex-shrink:0}}
-.pwa-bar{{display:none;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px;padding:8px 12px;border:1px solid #bfdbfe;border-radius:10px;background:#eff6ff;font-size:12.5px;color:#1e3a8a}}
-.pwa-bar.show{{display:flex}}
-.pwa-btn{{margin:0;width:auto;padding:6px 12px;font-size:12.5px;border-radius:7px;background:#1f6feb;color:#fff;flex-shrink:0}}
-.pwa-close{{margin:0;width:auto;padding:2px 6px;background:transparent;color:#1e3a8a;font-size:15px;line-height:1;border:0}}
-@media (display-mode: standalone){{[data-pwa-hide="1"]{{display:none}}}}
-body.is-pwa{{max-width:100%;margin:0;padding:0}}
-body.is-pwa .card{{border:0;border-radius:0;padding:12px;min-height:100vh;box-shadow:none}}
-body.is-pwa [data-pwa-hide="1"]{{display:none}}
-body.is-pwa .tabs{{flex-wrap:nowrap;overflow-x:auto;gap:6px;padding-bottom:8px}}
-body.is-pwa .tab{{flex:1 0 auto;text-align:center;padding:8px 10px}}
-body.is-pwa .row{{grid-template-columns:1fr}}
-body.is-pwa input[type=text],body.is-pwa input[type=password],body.is-pwa input[type=email],body.is-pwa input[type=number],body.is-pwa input[type=time],body.is-pwa input[type=date],body.is-pwa select{{font-size:16px;padding:10px 12px}}
-.hist-chart-wrap svg{{cursor:zoom-in}}
-.hist-zoom-ov{{display:none;position:fixed;inset:0;z-index:9998;background:rgba(15,23,42,.92);align-items:center;justify-content:center;padding:14px}}
-.hist-zoom-ov.open{{display:flex}}
-.hist-zoom-stage{{position:relative;background:#fff;border-radius:10px;padding:10px 12px;width:94vw;max-width:1100px;max-height:92vh;overflow:auto;box-shadow:0 12px 32px rgba(0,0,0,.35)}}
-.hist-zoom-stage svg{{width:100%;height:auto;display:block}}
-.hist-zoom-close{{position:fixed;top:12px;right:14px;z-index:9999;width:36px;height:36px;margin:0;padding:0;border-radius:999px;background:#fff;color:#1f2328;font-size:22px;line-height:1;font-weight:700;border:1px solid #d0d7de;box-shadow:0 4px 12px rgba(0,0,0,.22)}}
-@media (orientation:portrait){{
-  .hist-zoom-stage{{width:92vh;max-width:none;max-height:92vw;transform:rotate(90deg)}}
-}}
-.nav-spin-ov{{display:none;position:fixed;inset:0;z-index:9998;background:rgba(255,255,255,.55);align-items:center;justify-content:center}}
-.nav-spin-ov.show{{display:flex}}
-.nav-spin-ring{{width:34px;height:34px;border:3px solid #d0d7de;border-top-color:#1f6feb;border-radius:50%;animation:navspin .7s linear infinite}}
-@keyframes navspin{{to{{transform:rotate(360deg)}}}}
-</style>
+<link rel="stylesheet" href="/assets/app.css?v={html.escape(ADDON_VERSION, quote=True)}">
 </head>
-<body><div class="card"><div id="pwaInstallWrap" class="pwa-bar"><span>Установить Prana как приложение</span><button type="button" id="pwaInstallBtn" class="pwa-btn">Установить</button></div><div id="pwaIosHint" class="pwa-bar"><span>Для установки на iPhone: <b>Поделиться</b> &rarr; <b>На экран &laquo;Домой&raquo;</b></span><button type="button" id="pwaIosClose" class="pwa-close" aria-label="Скрыть">&times;</button></div>{body_html}</div>
+<body>{onboarding_modal_html}<div class="card"><div id="pwaInstallWrap" class="pwa-bar"><span>Установить Prana как приложение</span><button type="button" id="pwaInstallBtn" class="pwa-btn">Установить</button></div><div id="pwaIosHint" class="pwa-bar"><span>Для установки на iPhone: <b>Поделиться</b> &rarr; <b>На экран &laquo;Домой&raquo;</b></span><button type="button" id="pwaIosClose" class="pwa-close" aria-label="Скрыть">&times;</button></div>{body_html}</div>
 <div id="histZoomOverlay" class="hist-zoom-ov" role="dialog" aria-modal="true" aria-label="Увеличенный график"><button type="button" id="histZoomClose" class="hist-zoom-close" aria-label="Закрыть">&times;</button><div id="histZoomStage" class="hist-zoom-stage"></div></div>
 <div id="navSpinner" class="nav-spin-ov" aria-hidden="true"><div class="nav-spin-ring"></div></div>
-<script>
-if('serviceWorker' in navigator){{navigator.serviceWorker.register('/sw.js',{{scope:'/'}}).catch(function(){{}});}}
-(function(){{
-  var isStandalone=(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)||window.navigator.standalone===true;
-  if(isStandalone){{
-    document.body.classList.add('is-pwa');
-    var activeTabLink=document.querySelector('.tabs .tab.active');
-    var activeHref=activeTabLink?(activeTabLink.getAttribute('href')||''):'';
-    var isSettingsTab=activeTabLink&&(activeHref==='/settings'||activeHref.indexOf('tab=settings')!==-1);
-    if(isSettingsTab){{document.body.classList.add('pwa-tab-settings');}}
-    return;
-  }}
-  var wrap=document.getElementById('pwaInstallWrap');
-  var btn=document.getElementById('pwaInstallBtn');
-  var iosHint=document.getElementById('pwaIosHint');
-  var iosClose=document.getElementById('pwaIosClose');
-  var deferredPrompt=null;
-  window.addEventListener('beforeinstallprompt',function(e){{
-    e.preventDefault();
-    deferredPrompt=e;
-    if(wrap)wrap.classList.add('show');
-    if(iosHint)iosHint.classList.remove('show');
-  }});
-  if(btn){{
-    btn.addEventListener('click',function(){{
-      if(!deferredPrompt)return;
-      deferredPrompt.prompt();
-      deferredPrompt.userChoice.then(function(){{deferredPrompt=null;if(wrap)wrap.classList.remove('show');}}).catch(function(){{}});
-    }});
-  }}
-  var isIos=/iphone|ipad|ipod/i.test(navigator.userAgent||'');
-  var dismissed=false;
-  try{{dismissed=localStorage.getItem('prana_pwa_ios_dismissed')==='1';}}catch(_e){{}}
-  if(isIos&&!dismissed&&iosHint){{iosHint.classList.add('show');}}
-  if(iosClose&&iosHint){{
-    iosClose.addEventListener('click',function(){{
-      iosHint.classList.remove('show');
-      try{{localStorage.setItem('prana_pwa_ios_dismissed','1');}}catch(_e){{}}
-    }});
-  }}
-}})();
-(function(){{
-  var wraps=document.querySelectorAll('.toast-wrap');
-  function clearToasts(){{
-    document.querySelectorAll('.toast-wrap').forEach(function(w){{if(w&&w.parentNode)w.parentNode.removeChild(w);}});
-  }}
-  window.addEventListener('pageshow',function(e){{if(e.persisted)clearToasts();}});
-  try{{
-    var nav=window.performance&&performance.getEntriesByType?performance.getEntriesByType('navigation')[0]:null;
-    if(nav&&nav.type==='back_forward'){{clearToasts();}}
-  }}catch(_e){{}}
-  wraps.forEach(function(w){{
-    var t=w.querySelector('.toast');
-    if(!t)return;
-    var closeBtn=t.querySelector('.toast-close');
-    function dismiss(){{t.classList.add('hide');setTimeout(function(){{if(w&&w.parentNode)w.parentNode.removeChild(w);}},320);}}
-    if(closeBtn)closeBtn.addEventListener('click',function(e){{e.stopPropagation();dismiss();}});
-    t.addEventListener('click',dismiss);
-    if(t.getAttribute('data-toast-kind')==='ok'){{setTimeout(dismiss,3500);}}
-  }});
-}})();
-document.querySelectorAll('form[data-dirty-guard="1"]').forEach(function(form){{
-  var btn=form.querySelector('button[type="submit"]');
-  if(!btn)return;
-  var fields=Array.prototype.slice.call(form.querySelectorAll('select,input:not([type=hidden])'));
-  var init=fields.map(function(el){{return el.type==='checkbox'?String(el.checked):String(el.value);}});
-  function sync(){{
-    var dirty=fields.some(function(el,i){{
-      var cur=el.type==='checkbox'?String(el.checked):String(el.value);
-      return cur!==init[i];
-    }});
-    btn.disabled=!dirty;
-  }}
-  fields.forEach(function(el){{
-    el.addEventListener('change',sync);
-    el.addEventListener('input',sync);
-  }});
-  sync();
-}});
-(function(){{
-  var ov=document.getElementById('histZoomOverlay');
-  var st=document.getElementById('histZoomStage');
-  var cl=document.getElementById('histZoomClose');
-  if(!ov||!st)return;
-  function closeOv(){{ov.classList.remove('open');st.innerHTML='';}}
-  document.querySelectorAll('.hist-chart-wrap svg').forEach(function(svg){{
-    svg.addEventListener('click',function(){{
-      st.innerHTML='';
-      st.appendChild(svg.cloneNode(true));
-      ov.classList.add('open');
-    }});
-  }});
-  if(cl)cl.addEventListener('click',closeOv);
-  ov.addEventListener('click',function(e){{if(e.target===ov)closeOv();}});
-  document.addEventListener('keydown',function(e){{if(e.key==='Escape'&&ov.classList.contains('open'))closeOv();}});
-}})();
-(function(){{
-  var sp=document.getElementById('navSpinner');
-  if(!sp)return;
-  var tm=null;
-  function startSpin(){{
-    if(tm)clearTimeout(tm);
-    tm=setTimeout(function(){{sp.classList.add('show');}},180);
-  }}
-  function stopSpin(){{
-    if(tm){{clearTimeout(tm);tm=null;}}
-    sp.classList.remove('show');
-  }}
-  document.querySelectorAll('.tabs .tab').forEach(function(a){{
-    a.addEventListener('click',function(e){{
-      if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.button!==0)return;
-      startSpin();
-    }});
-  }});
-  document.querySelectorAll('form').forEach(function(f){{
-    f.addEventListener('submit',startSpin);
-  }});
-  document.querySelectorAll('form.hist-box select').forEach(function(s){{
-    s.addEventListener('change',startSpin);
-  }});
-  window.addEventListener('pageshow',stopSpin);
-}})();
-</script>
+<script src="/assets/app.js?v={html.escape(ADDON_VERSION, quote=True)}"></script>
 </body>
 </html>"""
     headers = {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", **(extra_headers or {})}
@@ -563,7 +367,7 @@ def _render_profiles_tab(
 <input type="hidden" name="action" value="control_apply_profile">
 <input type="hidden" name="device_id" value="{html.escape(dev_id)}">
 <label for="ctrl_room_profile">Выберите профиль из БД</label>
-<select id="ctrl_room_profile" name="profile_id" data-profiles="{meta_json}" onchange="var m=JSON.parse(this.getAttribute('data-profiles')||'{{}}');var x=m[this.value]||{{}};var d=document.getElementById('ctrl_profile_desc');if(d)d.textContent=x.desc||'';var c=document.getElementById('ctrl_profile_created');if(c)c.textContent=x.created||'—';var b=document.getElementById('ctrl_profile_apply_btn');if(b)b.disabled=!this.value;">
+<select id="ctrl_room_profile" name="profile_id" data-profiles="{meta_json}" onchange="onProfileSelectChange(this)">
 {opts_html}
 </select>
 {diff_badge}
@@ -731,83 +535,65 @@ def _render_profiles_tab(
 </form>
 </div>"""
 
-    return selector_html + apply_html + save_html + params_html
-
-
-def _render_device_params_tables(
-    devices: list[dict[str, Any]],
-    rules_by_id: dict[str, dict[str, Any]],
-    lookahead_by_id: dict[str, dict[str, Any]],
-    active_tz: ZoneInfo,
-    req_dev_id: str = "",
-) -> str:
-    ordered, dev, dev_id = _select_active_device(devices, req_dev_id)
-    if not dev:
-        return _render_no_devices_notice()
-
-    selector_html = _render_device_selector_form("params", ordered, dev_id)
-    dev_name = str(dev.get("name") or dev_id or "Prana").strip()
-    rule = rules_by_id.get(dev_id) or {}
-    lh = lookahead_by_id.get(dev_id) or {}
-    st = dev.get("state") if isinstance(dev.get("state"), dict) else {}
-    ls = dev.get("last_sensor") if isinstance(dev.get("last_sensor"), dict) else {}
-
-    win_start = normalize_hhmm(rule.get("window_start"))
-    win_end = normalize_hhmm(rule.get("window_end"))
-    win_str = f"{win_start} – {win_end}" if (win_start and win_end) else "24/7"
-
-    co2_str = f"{_fmt_num(ls.get('co2_ppm'), ' ppm', digits=0)} ({ls.get('co2_level') or '—'})"
-    temp_hum = f"{_fmt_num(ls.get('temperature'), ' °C', digits=1)} / {_fmt_num(ls.get('humidity'), '%', digits=0)}"
-
-    rows: list[tuple[str, str, str, bool]] = [
-        ("Профиль устройства (prana_device_states)", "", "", True),
-        ("prana_ha_device_id", str(dev.get("prana_ha_device_id") or "—"), "Идентификатор рекуператора Prana в Home Assistant", False),
-        ("sensor_ha_device_id", str(dev.get("sensor_ha_device_id") or "—"), "Идентификатор датчика CO₂ в Home Assistant", False),
-        ("auto_co2", _fmt_bool(rule.get("auto_co2") if rule.get("auto_co2") is not None else dev.get("auto_co2", True)), "Включено ли автоматическое регулирование скорости по CO₂", False),
-        ("vacation_mode", _fmt_bool(dev.get("vacation_mode", False)), "Режим «Отпуск» (блокировка автоматики)", False),
-        ("is_on / speed", f"{_fmt_bool(st.get('is_on', False))} / {st.get('speed') or '—'}", "Текущее питание и активная скорость", False),
-        ("mini_heater", _fmt_bool(st.get("mini_heater", False)), "Состояние мини-догрева", False),
-        ("co2_ppm (level)", co2_str, "Последнее измерение CO₂ и уровень", False),
-        ("temperature / humidity", temp_hum, "Последние показания температуры и влажности", False),
-        ("Пороги и скорости (prana_co2_regulation_rules)", "", "", True),
-        ("profile_id", str(rule.get("profile_id") or "—"), "Идентификатор привязанного профиля комнаты", False),
-        ("yellow / red / black", f"{_fmt_num(rule.get('yellow_ppm', CO2_YELLOW_PPM), digits=0)} / {_fmt_num(rule.get('red_ppm', CO2_RED_PPM), digits=0)} / {_fmt_num(rule.get('black_ppm', CO2_BLACK_PPM), digits=0)} ppm", "Пороги перехода в жёлтую, красную и чёрную зоны", False),
-        ("hysteresis_ppm", _fmt_num(rule.get("hysteresis_ppm", CO2_HYSTERESIS_PPM), " ppm", digits=0), "Гистерезис при снижении CO₂", False),
-        ("speed_green / yellow / red / black", f"{rule.get('speed_green') or AUTO_SPEED_GREEN} / {rule.get('speed_yellow') or AUTO_SPEED_YELLOW} / {rule.get('speed_red') or AUTO_SPEED_RED} / {rule.get('speed_black') or AUTO_SPEED_BLACK}", "Целевые скорости для зон CO₂", False),
-        ("window_start / window_end", win_str, "Разрешённое окно работы (пустые поля = 24/7)", False),
-        ("Предиктивное управление (OLS)", "", "", True),
-        ("predictive_enabled", _fmt_bool(rule.get("predictive_enabled", CO2_PREDICTIVE_ENABLED)), "Упреждающее повышение скорости по тренду dCO₂/dt", False),
-        ("window_minutes", _fmt_num(rule.get("window_minutes", CO2_WINDOW_MINUTES), " мин", digits=0), "Окно истории из prana_telemetry_points для расчёта тренда", False),
-        ("look_ahead_minutes", _fmt_num(rule.get("look_ahead_minutes", CO2_LOOK_AHEAD_MINUTES), " мин", digits=0), "Горизонт прогноза CO₂ вперёд", False),
-        ("min_r2 / min_slope_ppm_h", f"{_fmt_num(rule.get('min_r2', CO2_MIN_R2), digits=2)} / {_fmt_num(rule.get('min_slope_ppm_h', CO2_MIN_SLOPE_PPM_H), ' ppm/ч', digits=0)}", "Мин. достоверность R² и мин. наклон тренда", False),
-        ("min_hold_minutes", _fmt_num(rule.get("min_hold_minutes", CO2_MIN_HOLD_MINUTES), " мин", digits=0), "Минимальное удержание повышенной скорости (и запас закрытия окна)", False),
-        ("min_points / ignore_neg", f"{_fmt_num(rule.get('min_points', CO2_MIN_POINTS), digits=0)} / {_fmt_bool(rule.get('ignore_negative_slope', CO2_IGNORE_NEGATIVE_SLOPE))}", "Мин. точек в окне и игнорирование падения CO₂", False),
-        ("Состояние предиктора (prana_co2_lookahead_state)", "", "", True),
-        ("hold_until", _fmt_local_ts(lh.get("hold_until"), active_tz), "Время окончания активного удержания (hold)", False),
-        ("last_slope_ppm_h", _fmt_num(lh.get("last_slope_ppm_h"), " ppm/ч", signed=True, digits=1), "Последняя оценённая скорость изменения CO₂", False),
-        ("last_predicted_co2", _fmt_num(lh.get("last_predicted_co2"), " ppm", digits=0), "Последний прогноз CO₂ на горизонте", False),
-        ("last_target_speed", str(lh.get("last_target_speed") or "—"), "Последняя целевая скорость автоматики", False),
-    ]
-
-    tr_html: list[str] = []
-    for var_name, val_str, desc_str, is_sec in rows:
-        if is_sec:
-            tr_html.append(f'<tr class="sec"><td colspan="3">{html.escape(var_name)}</td></tr>')
-        else:
-            tr_html.append(
-                f'<tr><td><code>{html.escape(var_name)}</code></td>'
-                f'<td class="val">{html.escape(val_str)}</td>'
-                f'<td class="desc">{html.escape(desc_str)}</td></tr>'
+    if profiles:
+        prof_rows: list[str] = []
+        for idx, p in enumerate(profiles):
+            pid = str(p.get("profile_id") or "")
+            pname = str(p.get("profile_name") or pid)
+            pdesc = str(p.get("description") or "")
+            ren_id = f"prof-ren-{idx}"
+            desc_id = f"prof-desc-{idx}"
+            prof_rows.append(
+                f'<div class="prof-row">'
+                f'<div class="prof-main">'
+                f'<div><strong>{html.escape(pname)}</strong> <span class="meta">(<code>{html.escape(pid)}</code>)</span></div>'
+                f'<div class="meta">{html.escape(pdesc) if pdesc else "<em>Без описания</em>"}</div>'
+                f'<div id="{ren_id}" class="prof-edit-box">'
+                f'<form method="post" action="/settings?tab=profiles&device_id={dev_q}" class="inline-form">'
+                f'<input type="hidden" name="action" value="profile_rename">'
+                f'<input type="hidden" name="device_id" value="{html.escape(dev_id)}">'
+                f'<input type="hidden" name="profile_id" value="{html.escape(pid)}">'
+                f'<input type="text" name="new_profile_name" value="{html.escape(pname)}" required maxlength="80" style="flex:1;min-width:140px;">'
+                f'<button type="submit" class="btn-primary btn-sm">ОК</button>'
+                f'</form></div>'
+                f'<div id="{desc_id}" class="prof-edit-box">'
+                f'<form method="post" action="/settings?tab=profiles&device_id={dev_q}" class="inline-form">'
+                f'<input type="hidden" name="action" value="profile_update_desc">'
+                f'<input type="hidden" name="device_id" value="{html.escape(dev_id)}">'
+                f'<input type="hidden" name="profile_id" value="{html.escape(pid)}">'
+                f'<input type="text" name="new_profile_description" value="{html.escape(pdesc)}" maxlength="400" placeholder="Описание профиля" style="flex:1;min-width:160px;">'
+                f'<button type="submit" class="btn-primary btn-sm">ОК</button>'
+                f'</form></div>'
+                f'</div>'
+                f'<div class="prof-acts">'
+                f'<button type="button" class="btn-icon" title="Переименовать" onclick="toggleProfileBox(\'{ren_id}\')">&#9998;</button>'
+                f'<button type="button" class="btn-icon" title="Изменить описание" onclick="toggleProfileBox(\'{desc_id}\')">&#128196;</button>'
+                f'<form method="post" action="/settings?tab=profiles&device_id={dev_q}" style="margin:0" onsubmit="return confirm(\'Удалить профиль?\');">'
+                f'<input type="hidden" name="action" value="delete_room_profile">'
+                f'<input type="hidden" name="device_id" value="{html.escape(dev_id)}">'
+                f'<input type="hidden" name="profile_id" value="{html.escape(pid)}">'
+                f'<button type="submit" class="btn-icon danger" title="Удалить">&times;</button>'
+                f'</form></div></div>'
             )
+        manage_html = '<div class="dev"><h2 style="margin-top:0">Управление профилями</h2>' + "".join(prof_rows) + '</div>'
+    else:
+        manage_html = ""
 
-    return (
-        selector_html
-        + f'<h2>{html.escape(dev_name)} (<code>{html.escape(dev_id)}</code>)</h2>'
-        '<div class="tbl-wrap"><table class="ptbl">'
-        '<thead><tr><th>Переменная</th><th>Значение</th><th>Описание</th></tr></thead>'
-        f'<tbody>{"".join(tr_html)}</tbody>'
-        '</table></div>'
-    )
+    backup_html = f"""<div class="dev">
+<h2 style="margin-top:0">Резервное копирование профилей</h2>
+<div class="actions-row" style="margin-top:0;margin-bottom:10px">
+  <a class="btn-link" href="/api/v1/profiles/backup?download=1">Сохранить все профили в файл</a>
+</div>
+<form method="post" action="/settings?tab=profiles&device_id={dev_q}">
+  <input type="hidden" name="action" value="restore_profiles">
+  <input type="hidden" name="device_id" value="{html.escape(dev_id)}">
+  <label for="restore_prof_txt">Восстановить / дозаписать профили из JSON или NDJSON</label>
+  <textarea id="restore_prof_txt" name="profiles_backup_text" rows="3" style="width:100%;box-sizing:border-box;padding:8px;border:1px solid #d0d7de;border-radius:8px;font-family:monospace;font-size:12px" placeholder="Вставьте содержимое prana_profiles_backup.json..."></textarea>
+  <button type="submit" class="btn-neutral" style="margin-top:8px">Дозаписать профили</button>
+</form>
+</div>"""
+
+    return selector_html + apply_html + save_html + manage_html + backup_html + params_html
 
 
 _parse_hhmm_tuple = parse_hhmm_tuple
@@ -1248,4 +1034,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261219T0310Z-f7a8b9c0 | src/settings_ui.py | limit history intervals to 7 windows plus last24h
+# BUILD_END: bld-20261222T1200Z-3c7d9e1a | src/settings_ui.py | move CSS/JS to assets, add onboarding & profile management UI
