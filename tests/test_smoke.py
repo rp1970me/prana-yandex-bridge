@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1200Z-3c7d9e1a | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T1210Z-8a4c2e5f | tests/test_smoke.py
 import base64
 import json
 import os
@@ -79,7 +79,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.12")
+        self.assertEqual(config.ADDON_VERSION, "2.0.13")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -780,6 +780,8 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                 self.assertIn('href="/api/hassio_ingress/tok123/settings?tab=profiles"', ctrl_res["body"])
                 self.assertIn('src="/api/hassio_ingress/tok123/prana-192.png"', ctrl_res["body"])
                 self.assertIn('href="/api/hassio_ingress/tok123/manifest.json"', ctrl_res["body"])
+                self.assertIn(f'href="/api/hassio_ingress/tok123/assets/app.css?v={config.ADDON_VERSION}"', ctrl_res["body"])
+                self.assertIn(f'src="/api/hassio_ingress/tok123/assets/app.js?v={config.ADDON_VERSION}"', ctrl_res["body"])
 
                 tz_res = runner.dispatch_http_request(
                     store,
@@ -955,4 +957,4 @@ class SmokeStage3UiAssetsValidatorTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T1200Z-3c7d9e1a | tests/test_smoke.py | update tab order, drop params tab, test assets, onboarding, validator & profiles
+# BUILD_END: bld-20261222T1210Z-8a4c2e5f | tests/test_smoke.py | assert ingress prefix on /assets/app.css and /assets/app.js

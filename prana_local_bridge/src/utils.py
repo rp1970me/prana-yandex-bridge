@@ -1,5 +1,6 @@
-# FILE_BUILD: bld-20261219T0050Z-c4d5e6f7 | src/utils.py
+# FILE_BUILD: bld-20261222T1210Z-8a4c2e5f | prana_local_bridge/src/utils.py
 import math
+import re
 from datetime import datetime, timezone
 
 _SECRET_LOG_KEYS = (
@@ -163,22 +164,6 @@ def apply_ingress_prefix(html_text: str, base_path: str) -> str:
     bp = str(base_path or "").strip().rstrip("/")
     if not bp or not html_text:
         return html_text
-    out = html_text
-    for attr in ("href=", "action=", "src="):
-        for q in ('"', "'"):
-            for target in (
-                "/settings",
-                "/manifest.json",
-                "/favicon.ico",
-                "/prana.ico",
-                "/prana-192.png",
-                "/prana-512.png",
-                "/sw.js",
-                "/api/v1/",
-            ):
-                out = out.replace(f"{attr}{q}{target}", f"{attr}{q}{bp}{target}")
-    out = out.replace("register('/sw.js'", f"register('{bp}/sw.js'")
-    out = out.replace("scope:'/'", f"scope:'{bp}/'")
-    return out
-
-# BUILD_END: bld-20261219T0050Z-c4d5e6f7 | src/utils.py | support black_ppm fourth CO2 zone in compute_co2_level
+    pattern = re.compile(r'(href|action|src)=([\'"])(/(?!/))([^\'"]*)\2')
+    return pattern.sub(lambda m: f'{m.group(1)}={m.group(2)}{bp}/{m.group(4)}{m.group(2)}', html_text)
+# BUILD_END: bld-20261222T1210Z-8a4c2e5f | prana_local_bridge/src/utils.py | apply ingress prefix to all local href/action/src incl /assets/*

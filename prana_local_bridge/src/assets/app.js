@@ -1,5 +1,5 @@
-// FILE_BUILD: bld-20261222T1200Z-3c7d9e1a | prana_local_bridge/src/assets/app.js
-if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js',{scope:'/'}).catch(function(){});}
+// FILE_BUILD: bld-20261222T1210Z-8a4c2e5f | prana_local_bridge/src/assets/app.js
+if('serviceWorker' in navigator){var mfLink=document.querySelector('link[rel="manifest"]');var mfHref=mfLink?(mfLink.getAttribute('href')||''):'';var swBase=mfHref.replace(/\/manifest\.json.*$/,'');navigator.serviceWorker.register((swBase||'')+'/sw.js',{scope:(swBase||'')+'/'}).catch(function(){});}
 (function(){
   var isStandalone=(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)||window.navigator.standalone===true;
   if(isStandalone){
@@ -134,4 +134,4 @@ function onProfileSelectChange(sel) {
   const b = document.getElementById('ctrl_profile_apply_btn');
   if (b) b.disabled = !sel.value;
 }
-// BUILD_END: bld-20261222T1200Z-3c7d9e1a | prana_local_bridge/src/assets/app.js | extracted JS assets
+// BUILD_END: bld-20261222T1210Z-8a4c2e5f | prana_local_bridge/src/assets/app.js | derive serviceWorker base path from manifest link for ingress
