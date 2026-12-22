@@ -1,10 +1,10 @@
-# FILE_BUILD: bld-20261222T1140Z-9a2e4c1d | prana_local_bridge/src/storage_schema.py
+# FILE_BUILD: bld-20261222T1230Z-5e8a1b4c | prana_local_bridge/src/storage_schema.py
 import sqlite3
 from pathlib import Path
 
 from storage_helpers import _utc_now
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 SCHEMA_BACKUP_KEEP = 5
 
 
@@ -104,6 +104,8 @@ class _SchemaMixin:
                 last_target_speed TEXT,
                 window_override_mode TEXT,
                 window_override_until TEXT,
+                pending_window_off INTEGER NOT NULL DEFAULT 0,
+                device_unavailable_since TEXT,
                 updated_at TEXT
             );
 
@@ -180,6 +182,13 @@ class _SchemaMixin:
             if "speed_black" not in t_cols:
                 conn.execute(f"ALTER TABLE {tbl} ADD COLUMN speed_black TEXT;")
 
+    def _migrate_v1_to_v2_locked(self, conn: sqlite3.Connection) -> None:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(prana_co2_lookahead_state)").fetchall()}
+        if "pending_window_off" not in cols:
+            conn.execute("ALTER TABLE prana_co2_lookahead_state ADD COLUMN pending_window_off INTEGER NOT NULL DEFAULT 0;")
+        if "device_unavailable_since" not in cols:
+            conn.execute("ALTER TABLE prana_co2_lookahead_state ADD COLUMN device_unavailable_since TEXT;")
+
     def init_schema(self) -> None:
         with self._lock:
             conn = self._get_conn()
@@ -215,6 +224,7 @@ class _SchemaMixin:
 
             migrations = {
                 1: self._migrate_v0_to_v1_locked,
+                2: self._migrate_v1_to_v2_locked,
             }
             for target_ver in range(current_ver + 1, SCHEMA_VERSION + 1):
                 fn = migrations.get(target_ver)
@@ -240,4 +250,4 @@ class _SchemaMixin:
                     )
                     raise
 
-# BUILD_END: bld-20261222T1140Z-9a2e4c1d | prana_local_bridge/src/storage_schema.py | SQLite schema, backup rotation, and migration engine
+# BUILD_END: bld-20261222T1230Z-5e8a1b4c | prana_local_bridge/src/storage_schema.py | add schema v2 migration for pending_window_off and device_unavailable_since

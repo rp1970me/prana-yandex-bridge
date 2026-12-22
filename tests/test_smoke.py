@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1210Z-8a4c2e5f | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T1230Z-5e8a1b4c | tests/test_smoke.py
 import base64
 import json
 import os
@@ -79,7 +79,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.13")
+        self.assertEqual(config.ADDON_VERSION, "2.0.14")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -417,10 +417,12 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                     self.assertEqual(h_res["statusCode"], 200)
                     self.assertTrue(json.loads(h_res["body"])["db_ok"])
 
-                # Unauthenticated -> PIN login form
+                # PIN disabled -> /settings renders directly without pin_login
+                import local_auth
+                self.assertFalse(local_auth.is_pin_enabled())
                 unauth = runner.dispatch_http_request(store, gw, "GET", "/settings")
                 self.assertEqual(unauth["statusCode"], 200)
-                self.assertIn("pin_login", unauth["body"])
+                self.assertNotIn("pin_login", unauth["body"])
 
                 # Wrong PIN -> 401
                 bad_pin = runner.dispatch_http_request(
@@ -685,7 +687,7 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                     self.assertIn("yellow_ppm", prof_diff_res["body"])
 
                     unauth_logs = runner.dispatch_http_request(store, gw, "GET", "/api/v1/logs")
-                    self.assertEqual(unauth_logs["statusCode"], 401)
+                    self.assertEqual(unauth_logs["statusCode"], 200)
                     api_logs = runner.dispatch_http_request(store, gw, "GET", "/api/v1/logs", query_params={"tail": "20"}, headers=auth_hdrs)
                     self.assertEqual(api_logs["statusCode"], 200)
                     self.assertTrue(json.loads(api_logs["body"])["ok"])
@@ -694,7 +696,7 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                     self.assertIn("prana.jsonl", dl_logs["headers"]["Content-Disposition"])
 
                     unauth_rep = runner.dispatch_http_request(store, gw, "GET", "/api/v1/report")
-                    self.assertEqual(unauth_rep["statusCode"], 401)
+                    self.assertEqual(unauth_rep["statusCode"], 200)
                     rep_inline = runner.dispatch_http_request(store, gw, "GET", "/api/v1/report", headers=auth_hdrs)
                     self.assertEqual(rep_inline["statusCode"], 200)
                     self.assertEqual(rep_inline["headers"]["Content-Type"], "text/plain; charset=utf-8")
@@ -757,7 +759,6 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
 
                 unauth_res = runner.dispatch_http_request(store, gw, "GET", "/settings", headers=ing_hdrs)
                 self.assertEqual(unauth_res["statusCode"], 200)
-                self.assertIn('action="/api/hassio_ingress/tok123/settings"', unauth_res["body"])
                 self.assertIn('href="/api/hassio_ingress/tok123/favicon.ico"', unauth_res["body"])
 
                 pin_res = runner.dispatch_http_request(
@@ -831,7 +832,7 @@ class SmokeStage2StorageMigrationBackupTest(unittest.TestCase):
             store = local_storage.StateStore(db_path)
             try:
                 self.assertEqual(store.get_schema_version(), local_storage.SCHEMA_VERSION)
-                baks = list((Path(tmpdir) / 'backups').glob('legacy_prana_pre_v1_from_v0_*.db'))
+                baks = list((Path(tmpdir) / 'backups').glob('legacy_prana_pre_v*_from_v0_*.db'))
                 self.assertEqual(len(baks), 1)
                 dev = store.get_device_state('cab')
                 self.assertIsNotNone(dev)
@@ -844,7 +845,7 @@ class SmokeStage2StorageMigrationBackupTest(unittest.TestCase):
             reopened = local_storage.StateStore(db_path)
             try:
                 self.assertEqual(reopened.get_schema_version(), local_storage.SCHEMA_VERSION)
-                self.assertEqual(len(list((Path(tmpdir) / 'backups').glob('legacy_prana_pre_v1_from_v0_*.db'))), 1)
+                self.assertEqual(len(list((Path(tmpdir) / 'backups').glob('legacy_prana_pre_v*_from_v0_*.db'))), 1)
             finally:
                 reopened.close()
             fresh = local_storage.StateStore(Path(tmpdir) / 'fresh_prana.db')
@@ -955,6 +956,123 @@ class SmokeStage3UiAssetsValidatorTest(unittest.TestCase):
             store.close()
 
 
+
+class SmokeStage4AutomationPinTest(unittest.TestCase):
+    def test_pin_disabled_schema_v2_and_pending_window_off(self) -> None:
+        import sqlite3
+        import local_auth
+        from storage_schema import SCHEMA_VERSION
+
+        self.assertFalse(local_auth.is_pin_enabled())
+        self.assertEqual(SCHEMA_VERSION, 2)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # 1. Test v1 -> v2 migration adds pending_window_off & device_unavailable_since
+            v1_db = Path(tmpdir) / "v1_prana.db"
+            conn = sqlite3.connect(str(v1_db))
+            conn.executescript(
+                '''
+                CREATE TABLE local_settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
+                CREATE TABLE prana_device_states (device_id TEXT PRIMARY KEY, device_name TEXT, updated_at TEXT);
+                CREATE TABLE prana_telemetry_points (device_id TEXT NOT NULL, ts TEXT NOT NULL, expires_at TEXT, PRIMARY KEY (device_id, ts));
+                CREATE TABLE prana_co2_regulation_rules (device_id TEXT PRIMARY KEY, device_name TEXT, updated_at TEXT);
+                CREATE TABLE prana_co2_lookahead_state (
+                    device_id TEXT PRIMARY KEY,
+                    hold_until TEXT,
+                    window_reset_at TEXT,
+                    last_predictive_at TEXT,
+                    last_slope_ppm_h REAL,
+                    last_r2 REAL,
+                    last_predicted_co2 REAL,
+                    last_eff_co2 REAL,
+                    last_target_speed TEXT,
+                    window_override_mode TEXT,
+                    window_override_until TEXT,
+                    updated_at TEXT
+                );
+                CREATE TABLE prana_room_profiles (profile_id TEXT PRIMARY KEY, profile_name TEXT, updated_at TEXT);
+                PRAGMA user_version = 1;
+                '''
+            )
+            conn.commit()
+            conn.close()
+
+            mig = local_storage.StateStore(str(v1_db))
+            try:
+                self.assertEqual(mig.get_schema_version(), 2)
+                cols = {r[1] for r in mig._conn.execute("PRAGMA table_info(prana_co2_lookahead_state)").fetchall()}
+                self.assertIn("pending_window_off", cols)
+                self.assertIn("device_unavailable_since", cols)
+            finally:
+                mig.close()
+
+            # 2. Test out-of-window pending_window_off on device outage and recovery
+            store = local_storage.StateStore(Path(tmpdir) / "auto_s4.db")
+            gw = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok")
+            try:
+                store.upsert_device_state(
+                    "cab",
+                    {
+                        "device_name": "Кабинет",
+                        "is_on": True,
+                        "speed": "low",
+                        "auto_co2": True,
+                        "entity_mapping": {
+                            "supply_fan": "fan.cab_supply",
+                            "extract_fan": "fan.cab_extract",
+                            "co2_sensor": "sensor.cab_co2",
+                        },
+                    },
+                )
+                store.upsert_rule(
+                    "cab",
+                    {
+                        **local_storage.default_regulation_rule("cab", "Кабинет"),
+                        "window_start": "22:00",
+                        "window_end": "10:00",
+                        "min_hold_minutes": 30,
+                    },
+                )
+                dev_row = store.get_device_state("cab")
+                tz = config.resolve_timezone("Europe/Podgorica")
+                now_utc = datetime(2026, 12, 22, 9, 5, 0, tzinfo=timezone.utc)  # 10:05 local (close_grace)
+                now_local = now_utc.astimezone(tz)
+
+                # Device unavailable during window close grace -> deferred
+                unavail_states = {
+                    "fan.cab_supply": {"entity_id": "fan.cab_supply", "state": "unavailable", "attributes": {}},
+                    "fan.cab_extract": {"entity_id": "fan.cab_extract", "state": "unavailable", "attributes": {}},
+                    "sensor.cab_co2": {"entity_id": "sensor.cab_co2", "state": "650.0", "attributes": {}},
+                }
+                with patch.object(gw, "call_service") as mock_call:
+                    automation._process_cron_device(store, gw, dev_row, now_local, now_utc, unavail_states, None)
+                    mock_call.assert_not_called()
+
+                lh1 = store.get_lookahead_state("cab")
+                self.assertTrue(lh1["pending_window_off"])
+                self.assertIsNotNone(lh1["device_unavailable_since"])
+
+                # Device recovers 40 min later (even outside close_grace) -> immediate forced OFF
+                avail_states = {
+                    "fan.cab_supply": {"entity_id": "fan.cab_supply", "state": "on", "attributes": {"percentage": 20}},
+                    "fan.cab_extract": {"entity_id": "fan.cab_extract", "state": "on", "attributes": {"percentage": 30}},
+                    "sensor.cab_co2": {"entity_id": "sensor.cab_co2", "state": "640.0", "attributes": {}},
+                }
+                with patch.object(gw, "call_service", return_value=(True, {"status": 200, "elapsed_ms": 5.0})) as mock_call2:
+                    automation._process_cron_device(
+                        store, gw, store.get_device_state("cab"),
+                        now_local + timedelta(minutes=40), now_utc + timedelta(minutes=40),
+                        avail_states, None,
+                    )
+                    self.assertGreaterEqual(mock_call2.call_count, 1)
+
+                lh2 = store.get_lookahead_state("cab")
+                self.assertFalse(lh2["pending_window_off"])
+                self.assertIsNone(lh2["device_unavailable_since"])
+            finally:
+                store.close()
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T1210Z-8a4c2e5f | tests/test_smoke.py | assert ingress prefix on /assets/app.css and /assets/app.js
+# BUILD_END: bld-20261222T1230Z-5e8a1b4c | tests/test_smoke.py | test disabled PIN, schema v2 migration, and pending_window_off recovery

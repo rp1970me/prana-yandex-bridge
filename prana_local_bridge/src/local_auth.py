@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261219T0245Z-d5e6f7a8 | src/local_auth.py
+# FILE_BUILD: bld-20261222T1230Z-5e8a1b4c | src/local_auth.py
 import base64
 import hashlib
 import hmac
@@ -20,7 +20,8 @@ def _get_signing_key() -> bytes:
 
 
 def is_pin_enabled() -> bool:
-    return bool(str(SETTINGS_PIN or "").strip())
+    # Disabled for HA Ingress convenience
+    return False
 
 
 def verify_pin(candidate: str) -> bool:
@@ -136,4 +137,4 @@ def render_pin_login_page(error_msg: str = "", next_url: str = "/settings", base
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261219T0245Z-d5e6f7a8 | src/local_auth.py | narrow token decode exception and drop unused logout helper
+# BUILD_END: bld-20261222T1230Z-5e8a1b4c | src/local_auth.py | disable PIN gate for HA Ingress convenience
