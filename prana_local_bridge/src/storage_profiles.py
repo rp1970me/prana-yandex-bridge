@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1320Z-7a9c3e1b | prana_local_bridge/src/storage_profiles.py
+# FILE_BUILD: bld-20261222T1330Z-2d4f6a8c | prana_local_bridge/src/storage_profiles.py
 import json
 import re
 import sqlite3
@@ -14,6 +14,7 @@ from storage_helpers import (
     _parse_ndjson_or_json_rows,
     _row_bool,
     _to_utc_iso,
+    build_prana_profile_description,
     default_regulation_rule,
 )
 
@@ -447,7 +448,7 @@ class _ProfilesRulesMixin:
         payload = {
             "profile_id": pid,
             "profile_name": str(profile_name or pid).strip(),
-            "description": str(description or "").strip(),
+            "description": (str(description or "").strip() or build_prana_profile_description(rule))[:400],
             **{k: rule.get(k) for k in _RULE_PROFILE_KEYS},
             "window_start": str(rule.get("window_start") or ""),
             "window_end": str(rule.get("window_end") or ""),
@@ -601,4 +602,4 @@ class _ProfilesRulesMixin:
             "rules": len(rules),
         }
 
-# BUILD_END: bld-20261222T1320Z-7a9c3e1b | prana_local_bridge/src/storage_profiles.py | clear rule refs on profile delete and enforce unique names
+# BUILD_END: bld-20261222T1330Z-2d4f6a8c | prana_local_bridge/src/storage_profiles.py | auto-fill profile description from rule params when omitted

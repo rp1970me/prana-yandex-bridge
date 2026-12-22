@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1140Z-9a2e4c1d | prana_local_bridge/src/storage_helpers.py
+# FILE_BUILD: bld-20261222T1330Z-2d4f6a8c | prana_local_bridge/src/storage_helpers.py
 import json
 import math
 from datetime import datetime, timedelta, timezone
@@ -323,4 +323,44 @@ def device_row_to_ui_dict(row: dict[str, Any]) -> dict[str, Any]:
         },
     }
 
-# BUILD_END: bld-20261222T1140Z-9a2e4c1d | prana_local_bridge/src/storage_helpers.py | extract shared Prana storage helpers
+def build_prana_profile_description(rule: dict[str, Any]) -> str:
+    def _num(key: str, default: float) -> str:
+        val = rule.get(key)
+        try:
+            f = float(default if val is None else val)
+            return str(int(round(f))) if f.is_integer() else f"{f:.2f}"
+        except (TypeError, ValueError):
+            return str(int(round(default)))
+
+    y_ppm = _num("yellow_ppm", CO2_YELLOW_PPM)
+    r_ppm = _num("red_ppm", CO2_RED_PPM)
+    b_ppm = _num("black_ppm", CO2_BLACK_PPM)
+    h_ppm = _num("hysteresis_ppm", CO2_HYSTERESIS_PPM)
+    ws = normalize_hhmm(rule.get("window_start"))
+    we = normalize_hhmm(rule.get("window_end"))
+    win_str = f"{ws}–{we}" if (ws and we and ws != we) else "24/7"
+    auto_str = "вкл" if (True if rule.get("auto_co2") is None else bool(rule.get("auto_co2"))) else "выкл"
+    pred_on = bool(CO2_PREDICTIVE_ENABLED if rule.get("predictive_enabled") is None else rule.get("predictive_enabled"))
+    if pred_on:
+        w_m = _num("window_minutes", CO2_WINDOW_MINUTES)
+        la_m = _num("look_ahead_minutes", CO2_LOOK_AHEAD_MINUTES)
+        try:
+            r2_s = f"{float(CO2_MIN_R2 if rule.get('min_r2') is None else rule.get('min_r2')):.2f}"
+        except (TypeError, ValueError):
+            r2_s = f"{CO2_MIN_R2:.2f}"
+        sl_s = _num("min_slope_ppm_h", CO2_MIN_SLOPE_PPM_H)
+        hm_s = _num("min_hold_minutes", CO2_MIN_HOLD_MINUTES)
+        pred_str = f"вкл (окно {w_m}м, гориз. {la_m}м, R²>={r2_s}, наклон>={sl_s}, удерж. {hm_s}м)"
+    else:
+        pred_str = "выкл"
+    sp_g = str(rule.get("speed_green") or AUTO_SPEED_GREEN).strip()
+    sp_y = str(rule.get("speed_yellow") or AUTO_SPEED_YELLOW).strip()
+    sp_r = str(rule.get("speed_red") or AUTO_SPEED_RED).strip()
+    sp_b = str(rule.get("speed_black") or AUTO_SPEED_BLACK).strip()
+    desc = (
+        f"CO₂: {y_ppm}/{r_ppm}/{b_ppm} ppm (гист. {h_ppm}) | "
+        f"Окно: {win_str} | Авто: {auto_str}, OLS: {pred_str} | "
+        f"Скорости: {sp_g}/{sp_y}/{sp_r}/{sp_b}"
+    )
+    return desc[:400]
+# BUILD_END: bld-20261222T1330Z-2d4f6a8c | prana_local_bridge/src/storage_helpers.py | add build_prana_profile_description helper

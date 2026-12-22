@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1320Z-7a9c3e1b | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T1330Z-2d4f6a8c | tests/test_smoke.py
 import base64
 import json
 import os
@@ -79,7 +79,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.16")
+        self.assertEqual(config.ADDON_VERSION, "2.0.17")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -1093,8 +1093,11 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
             gw = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok")
             try:
                 store.upsert_device_state("bed", {"device_name": "Спальня", "is_on": True})
-                store.save_room_profile_from_device("bed", "Ночь", profile_id="p_night")
-                store.save_room_profile_from_device("bed", "День", profile_id="p_day")
+                p_night = store.save_room_profile_from_device("bed", "Ночь", profile_id="p_night")
+                self.assertIn("CO₂:", p_night["description"])
+                self.assertIn("Скорости:", p_night["description"])
+                p_day = store.save_room_profile_from_device("bed", "День", description="Ручное описание", profile_id="p_day")
+                self.assertEqual(p_day["description"], "Ручное описание")
                 store.apply_room_profile("bed", "p_night")
                 self.assertEqual(store.get_rule("bed")["profile_id"], "p_night")
                 self.assertEqual(store.list_profile_usage("p_night"), ["Спальня"])
@@ -1126,4 +1129,4 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T1320Z-7a9c3e1b | tests/test_smoke.py | test profile ref cleanup on delete and unique name check on rename
+# BUILD_END: bld-20261222T1330Z-2d4f6a8c | tests/test_smoke.py | test auto-filled profile description when empty
