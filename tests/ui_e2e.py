@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T2050Z-9a4e2c1d | tests/ui_e2e.py
+# FILE_BUILD: bld-20261222T2055Z-4f7c1e2a | tests/ui_e2e.py
 """Headless browser UI E2E smoke tests for Prana Local Bridge."""
 
 from __future__ import annotations
@@ -37,8 +37,8 @@ class _MockGateway(ha_client.DeviceGateway):
     def list_available_devices(self) -> dict[str, Any]:
         return {
             "ha_loaded": True,
-            "pranas": [{"ha_device_id": "ha_p1", "name": "Prana Bedroom", "area_name": "Bedroom"}],
-            "sensors": [{"ha_device_id": "ha_s1", "name": "CO2 Bedroom", "area_name": "Bedroom"}],
+            "prana_devices": [{"ha_device_id": "ha_p1", "name": "Prana Bedroom", "area_name": "Bedroom", "entities": {}, "needs_mapping": False}],
+            "co2_devices": [{"ha_device_id": "ha_s1", "name": "CO2 Bedroom", "area_name": "Bedroom", "entities": {}, "needs_mapping": False}],
             "areas": [{"area_id": "bedroom", "name": "Bedroom"}],
         }
 
@@ -83,7 +83,7 @@ def run_e2e() -> None:
 
                     def _on_response(resp: Any) -> None:
                         u = resp.url
-                        if resp.status >= 400 and not u.endswith(("/favicon.ico", "/prana-192.png")):
+                        if resp.status >= 400 and not u.endswith(("/favicon.ico", "/prana.ico", "/prana-192.png")):
                             bad_responses.append(f"{resp.status} {u}")
                         if "/assets/app.js" in u or "/assets/app.css" in u:
                             asset_checks[u] = {"status": str(resp.status), "cache_control": str(resp.headers.get("cache-control") or "")}
@@ -96,7 +96,7 @@ def run_e2e() -> None:
                         assert "v=dev" not in u, f"Unexpected v=dev in {u}"
                         assert "no-cache" in meta["cache_control"].lower(), f"Missing no-cache: {u} {meta}"
                     for tab_href in ("tab=history", "tab=settings", "tab=profiles"):
-                        page.locator(f"nav.tabs a[href*='{tab_href}']").first.click()
+                        page.locator(f".tabs a[href*='{tab_href}']").first.click()
                         page.wait_for_load_state("networkidle")
                     assert not page_errors, f"Page errors: {page_errors}"
                     assert not console_errors, f"Console errors: {console_errors}"
@@ -109,4 +109,4 @@ def run_e2e() -> None:
 if __name__ == "__main__":
     run_e2e()
     print("Prana UI E2E smoke test passed.")
-# BUILD_END: bld-20261222T2050Z-9a4e2c1d | tests/ui_e2e.py | add Playwright UI E2E smoke tests for Prana Local Bridge
+# BUILD_END: bld-20261222T2055Z-4f7c1e2a | tests/ui_e2e.py | fix .tabs selector and ha_client catalog keys in Playwright UI E2E

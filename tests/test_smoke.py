@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T2050Z-9a4e2c1d | tests/test_smoke.py
+# FILE_BUILD: bld-20261222T2055Z-4f7c1e2a | tests/test_smoke.py
 import base64
 import json
 import os
@@ -79,7 +79,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.20")
+        self.assertEqual(config.ADDON_VERSION, "2.0.21")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -1216,4 +1216,4 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T2050Z-9a4e2c1d | tests/test_smoke.py | add HTML-JS cross-check and cron auto-refresh tests
+# BUILD_END: bld-20261222T2055Z-4f7c1e2a | tests/test_smoke.py | update ADDON_VERSION assertion to 2.0.21
