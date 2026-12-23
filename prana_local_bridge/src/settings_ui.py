@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1155Z-7d3e9a2c | prana_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261223T1400Z-4d7e2a9c | prana_local_bridge/src/settings_ui.py
 import html
 import json
 from pathlib import Path
@@ -200,6 +200,8 @@ def _render_control_tab(
     lookahead_by_id: dict[str, dict[str, Any]],
     req_dev_id: str,
     active_tz: Any = None,
+    season_cfg: dict[str, Any] | None = None,
+    season_note: str = "",
 ) -> str:
     ordered, dev, dev_id = _select_active_device(devices, req_dev_id)
     if not dev:
@@ -302,7 +304,25 @@ def _render_control_tab(
 </form>
 </div>"""
 
-    return selector_html + status_html + cmd_html + modes_html
+    sc = season_cfg if isinstance(season_cfg, dict) else {"mode": "auto"}
+    s_mode = str(sc.get("mode") or "auto").lower()
+    s_note_txt = season_note or ("Авто" if s_mode == "auto" else ("Зима" if s_mode == "winter" else "Лето"))
+    season_html = f"""<div class="dev">
+<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+  <h2 style="margin:0">Глобальный сезон</h2>
+  <span class="badge {'on' if s_mode != 'auto' else ''}">{html.escape(s_note_txt)}</span>
+</div>
+<form method="post" action="/settings?tab=control&device_id={urllib.parse.quote(dev_id)}">
+<input type="hidden" name="action" value="set_season">
+<input type="hidden" name="device_id" value="{html.escape(dev_id)}">
+<div class="btn-grid-3">
+  <button type="submit" name="season_mode" value="auto" class="btn-neutral{' is-active' if s_mode == 'auto' else ''}">Авто</button>
+  <button type="submit" name="season_mode" value="winter" class="btn-neutral{' is-active' if s_mode == 'winter' else ''}">Зима</button>
+  <button type="submit" name="season_mode" value="summer" class="btn-neutral{' is-active' if s_mode == 'summer' else ''}">Лето</button>
+</div>
+</form>
+</div>"""
+    return selector_html + status_html + cmd_html + modes_html + season_html
 
 
 def _render_profiles_tab(
@@ -1047,7 +1067,7 @@ def _render_history_tab(
 
 
 def _toast_html(kind: str, msg: str) -> str:
-    k = "err" if kind == "err" else "ok"
+    k = "err" if kind == "err" else ("warn" if kind == "warn" else "ok")
     return (
         '<div class="toast-wrap" role="status" aria-live="polite">'
         f'<div class="toast {k}" data-toast-kind="{k}">'
@@ -1055,4 +1075,272 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261223T1155Z-7d3e9a2c | prana_local_bridge/src/settings_ui.py | remove report download button from History tab
+
+
+_WEATHER_CONDITIONS_RU = {
+    "clear-night": "Ясно (ночь)",
+    "cloudy": "Облачно",
+    "exceptional": "Особые условия",
+    "fog": "Туман",
+    "hail": "Град",
+    "lightning": "Гроза",
+    "lightning-rainy": "Гроза с дождём",
+    "partlycloudy": "Переменная облачность",
+    "pouring": "Ливень",
+    "rainy": "Дождь",
+    "snowy": "Снег",
+    "snowy-rainy": "Дождь со снегом",
+    "sunny": "Ясно",
+    "windy": "Ветрено",
+    "windy-variant": "Ветрено",
+}
+
+
+def _render_weather_tab(
+    store: Any,
+    ha_catalog: dict[str, Any] | None,
+    active_tz: Any = None,
+) -> str:
+    from local_storage import resolve_effective_season
+    w_cfg = store.get_weather_config()
+    s_cfg = store.get_season_config()
+    now_local = datetime.now(active_tz) if active_tz is not None else datetime.now(timezone.utc)
+    eff_season, season_note = resolve_effective_season(s_cfg, now_local)
+
+    src = str(w_cfg.get("source") or "none")
+    is_ignored = src == "none"
+    ui_src = str(w_cfg.get("last_source") or "sensor") if is_ignored else src
+    if ui_src not in ("sensor", "weather", "manual"):
+        ui_src = "sensor"
+    eid = str(w_cfg.get("entity_id") or "")
+    manual_t = float(w_cfg.get("manual_temp_c") or 18.0)
+
+    cat = ha_catalog if isinstance(ha_catalog, dict) else {}
+    sensors = list(cat.get("temperature_sensors") or [])
+    weathers = list(cat.get("weather_entities") or [])
+
+    cur_temp: float | None = None
+    weather_details_html = ""
+    if not is_ignored:
+        if src == "manual":
+            cur_temp = manual_t
+            weather_details_html = (
+                '<div class="section-box" style="margin-bottom:12px;">'
+                '<div class="section-title">Текущая погода (ручной ввод)</div>'
+                f'<div><b>{cur_temp:.1f} °C</b></div></div>'
+            )
+        elif src == "sensor":
+            found = next((x for x in sensors if x.get("entity_id") == eid), None)
+            if found and found.get("temperature") is not None:
+                cur_temp = float(found["temperature"])
+                weather_details_html = (
+                    '<div class="section-box" style="margin-bottom:12px;">'
+                    '<div class="section-title">Текущая погода (датчик)</div>'
+                    f'<div><b>{cur_temp:.1f} °C</b> (<code>{html.escape(eid)}</code>)</div></div>'
+                )
+            elif eid:
+                weather_details_html = (
+                    '<div class="section-box" style="margin-bottom:12px;">'
+                    '<div class="section-title">Текущая погода</div>'
+                    f'<div class="warn-txt">Датчик <code>{html.escape(eid)}</code> недоступен — погодная автоматика пропускается.</div></div>'
+                )
+        elif src == "weather":
+            found_w = next((x for x in weathers if x.get("entity_id") == eid), None)
+            if found_w and found_w.get("temperature") is not None:
+                cur_temp = float(found_w["temperature"])
+                cond_raw = str(found_w.get("state") or "").strip().lower()
+                cond_ru = _WEATHER_CONDITIONS_RU.get(cond_raw, cond_raw or "—")
+                chips = [f"<b>{cur_temp:.1f} °C</b>", html.escape(cond_ru)]
+                if found_w.get("humidity") is not None:
+                    chips.append(f"Влажность: {float(found_w['humidity']):.0f}%")
+                if found_w.get("pressure") is not None:
+                    p_u = str(found_w.get("pressure_unit") or "гПа").replace("hPa", "гПа")
+                    chips.append(f"Давление: {float(found_w['pressure']):.0f} {html.escape(p_u)}")
+                if found_w.get("wind_speed") is not None:
+                    w_u = str(found_w.get("wind_speed_unit") or "м/с")
+                    chips.append(f"Ветер: {float(found_w['wind_speed']):.1f} {html.escape(w_u)}")
+                weather_details_html = (
+                    '<div class="section-box" style="margin-bottom:12px;">'
+                    '<div class="section-title">Текущая погода</div>'
+                    f'<div>{" · ".join(chips)}</div></div>'
+                )
+            elif eid:
+                weather_details_html = (
+                    '<div class="section-box" style="margin-bottom:12px;">'
+                    '<div class="section-title">Текущая погода</div>'
+                    f'<div class="warn-txt">Прогноз <code>{html.escape(eid)}</code> недоступен — погодная автоматика пропускается.</div></div>'
+                )
+
+    def _build_opts(items: list[dict[str, Any]], selected_id: str, empty_lbl: str) -> str:
+        opts = [f'<option value="">{html.escape(empty_lbl)}</option>']
+        seen = set()
+        for it in items:
+            it_id = str(it.get("entity_id") or "")
+            if not it_id:
+                continue
+            seen.add(it_id)
+            t_v = it.get("temperature")
+            t_sfx = f" ({float(t_v):.1f} °C)" if t_v is not None else " (н/д)"
+            lbl = f"{it.get('name') or it_id} [{it_id}]{t_sfx}"
+            sel = " selected" if it_id == selected_id else ""
+            opts.append(f'<option value="{html.escape(it_id, quote=True)}"{sel}>{html.escape(lbl)}</option>')
+        if selected_id and selected_id not in seen:
+            opts.append(f'<option value="{html.escape(selected_id, quote=True)}" selected>{html.escape(selected_id)} (не найден в HA)</option>')
+        return "".join(opts)
+
+    sensor_opts = _build_opts(sensors, eid if ui_src == "sensor" else "", "— Выберите температурный датчик —")
+    weather_opts = _build_opts(weathers, eid if ui_src == "weather" else "", "— Выберите встроенный прогноз HA —")
+
+    src_opts = "".join(
+        f'<option value="{k}"{" selected" if ui_src == k else ""}>{html.escape(lbl)}</option>'
+        for k, lbl in (
+            ("sensor", "Физический датчик (sensor.*)"),
+            ("weather", "Прогноз HA (weather.*)"),
+            ("manual", "Ручной ввод (°C)"),
+        )
+    )
+
+    def _speed_opts(sel_val: str, items: tuple[tuple[str, str], ...]) -> str:
+        return "".join(
+            f'<option value="{k}"{" selected" if sel_val == k else ""}>{html.escape(lbl)}</option>'
+            for k, lbl in items
+        )
+
+    min_spd_opts = _speed_opts(
+        str(w_cfg.get("limit_min_speed") or "quiet"),
+        (("quiet", "Тихая (quiet)"), ("low", "Низкая (low)"), ("medium", "Средняя (medium)"), ("high", "Высокая (high)")),
+    )
+    max_spd_opts = _speed_opts(
+        str(w_cfg.get("comfort_max_speed") or "high"),
+        (("low", "Низкая (low)"), ("medium", "Средняя (medium)"), ("high", "Высокая (high)"), ("turbo", "Турбо (turbo)")),
+    )
+
+    disp_sensor = "block" if ui_src == "sensor" else "none"
+    disp_weather = "block" if ui_src == "weather" else "none"
+    disp_manual = "block" if ui_src == "manual" else "none"
+    dis_attr = " disabled" if is_ignored else ""
+    dis_cls = " weather-disabled" if is_ignored else ""
+
+    dev_ctrl_on = bool(w_cfg.get("device_ctrl_enabled", False))
+    limit_on = bool(w_cfg.get("limit_enabled", False))
+    comfort_on = bool(w_cfg.get("comfort_enabled", False))
+
+    season_hint = f"Активный сезон: <b>{html.escape(season_note)}</b>."
+    if eff_season is None:
+        season_hint += ' <span class="warn-txt">Для сезонных правил выберите сезон вручную на вкладке «Управление» или задайте даты в «Настройках».</span>'
+
+    return f"""
+    <div class="dev" style="margin-top:0;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+        <h2 style="margin:0">Погода</h2>
+        <span class="meta" style="margin:0">{season_hint}</span>
+      </div>
+      {weather_details_html}
+      <form method="post" action="/settings?tab=weather">
+        <input type="hidden" name="action" value="save_weather">
+        <label class="chk" style="margin:0 0 12px 0;">
+          <input type="checkbox" name="weather_ignore" id="chk-weather-ignore" value="1"{' checked' if is_ignored else ''} onchange="onWeatherIgnoreChange(this)">
+          <span>Не учитывать</span>
+        </label>
+        <div id="weather-form-body" class="{dis_cls}">
+          <div class="section-box" style="margin-bottom:12px;">
+            <div class="section-title">Источник данных</div>
+            <div class="grid2">
+              <div class="field-row">
+                <label for="sel-weather-source">Тип источника</label>
+                <select name="weather_source" id="sel-weather-source" onchange="onWeatherSourceChange(this)"{dis_attr}>{src_opts}</select>
+              </div>
+              <div class="field-row" id="weather-sensor-wrap" style="display:{disp_sensor};">
+                <label for="sel-weather-sensor">Сущность HA</label>
+                <select name="weather_sensor_entity" id="sel-weather-sensor"{dis_attr}>{sensor_opts}</select>
+              </div>
+              <div class="field-row" id="weather-forecast-wrap" style="display:{disp_weather};">
+                <label for="sel-weather-forecast">Сущность HA</label>
+                <select name="weather_forecast_entity" id="sel-weather-forecast"{dis_attr}>{weather_opts}</select>
+              </div>
+              <div class="field-row" id="weather-manual-wrap" style="display:{disp_manual};">
+                <label for="inp-weather-manual">Температура (°C)</label>
+                <input type="number" name="weather_manual_temp_c" id="inp-weather-manual" step="0.5" min="-40" max="55" value="{float(w_cfg['manual_temp_c']):.1f}"{dis_attr}>
+              </div>
+            </div>
+          </div>
+
+          <div class="section-box" style="margin-bottom:12px;">
+            <label class="chk" style="margin:0 0 10px 0;">
+              <input type="checkbox" name="weather_device_ctrl_enabled" id="chk-weather-devctrl" value="1"{' checked' if dev_ctrl_on else ''} onchange="onWeatherBlockToggle('chk-weather-devctrl','weather-devctrl-fields')"{dis_attr}>
+              <span class="section-title" style="margin:0">Управление устройством</span>
+            </label>
+            <div id="weather-devctrl-fields" class="grid2{' weather-disabled' if not dev_ctrl_on else ''}">
+              <div class="field-row">
+                <label for="inp-heater-below">Автоматическое включение догрева при температуре ниже, чем (°C)</label>
+                <input type="number" id="inp-heater-below" name="weather_heater_below_c" step="0.5" min="-30" max="25" value="{float(w_cfg['heater_below_c']):.1f}"{dis_attr or (' disabled' if not dev_ctrl_on else '')}>
+              </div>
+              <div class="field-row">
+                <label for="inp-winter-below">Автоматическое включение зимнего режима при температуре ниже, чем (°C)</label>
+                <input type="number" id="inp-winter-below" name="weather_winter_below_c" step="0.5" min="-30" max="20" value="{float(w_cfg['winter_below_c']):.1f}"{dis_attr or (' disabled' if not dev_ctrl_on else '')}>
+              </div>
+            </div>
+            <p class="hint" style="margin-bottom:0;">Отключение догрева и зимнего режима происходит с гистерезисом +2.0 °C выше порога включения.</p>
+          </div>
+
+          <div class="section-box" style="margin-bottom:12px;">
+            <label class="chk" style="margin:0 0 10px 0;">
+              <input type="checkbox" name="weather_limit_enabled" id="chk-weather-limit" value="1"{' checked' if limit_on else ''} onchange="onWeatherBlockToggle('chk-weather-limit','weather-limit-fields')"{dis_attr}>
+              <span class="section-title" style="margin:0">Ограничение скорости</span>
+            </label>
+            <div id="weather-limit-fields" class="{'weather-disabled' if not limit_on else ''}">
+              <div class="grid2">
+                <div class="field-row">
+                  <label for="inp-lim-winter">Ограничение скорости зимой при температуре ниже, чем (°C)</label>
+                  <input type="number" id="inp-lim-winter" name="weather_limit_winter_below_c" step="0.5" min="-40" max="20" value="{float(w_cfg['limit_winter_below_c']):.1f}"{dis_attr or (' disabled' if not limit_on else '')}>
+                </div>
+                <div class="field-row">
+                  <label for="inp-lim-summer">Ограничение скорости летом при температуре выше, чем (°C)</label>
+                  <input type="number" id="inp-lim-summer" name="weather_limit_summer_above_c" step="0.5" min="15" max="50" value="{float(w_cfg['limit_summer_above_c']):.1f}"{dis_attr or (' disabled' if not limit_on else '')}>
+                </div>
+                <div class="field-row">
+                  <label for="inp-lim-step">Снижать скорость на (ступеней)</label>
+                  <input type="number" id="inp-lim-step" name="weather_limit_step" step="1" min="1" max="4" value="{int(w_cfg['limit_step'])}"{dis_attr or (' disabled' if not limit_on else '')}>
+                </div>
+                <div class="field-row">
+                  <label for="sel-lim-min">Но не ниже, чем</label>
+                  <select id="sel-lim-min" name="weather_limit_min_speed"{dis_attr or (' disabled' if not limit_on else '')}>{min_spd_opts}</select>
+                </div>
+              </div>
+            </div>
+            <p class="hint" style="margin-bottom:0;">При достижении критического уровня CO₂ (<code>black_ppm</code>) ограничение скорости игнорируется.</p>
+          </div>
+
+          <div class="section-box" style="margin-bottom:12px;">
+            <label class="chk" style="margin:0 0 10px 0;">
+              <input type="checkbox" name="weather_comfort_enabled" id="chk-weather-comfort" value="1"{' checked' if comfort_on else ''} onchange="onWeatherBlockToggle('chk-weather-comfort','weather-comfort-fields')"{dis_attr}>
+              <span class="section-title" style="margin:0">Комфорт</span>
+            </label>
+            <div id="weather-comfort-fields" class="{'weather-disabled' if not comfort_on else ''}">
+              <div class="grid2">
+                <div class="field-row">
+                  <label for="inp-comf-winter">Увеличивать скорость зимой при температуре выше, чем (°C)</label>
+                  <input type="number" id="inp-comf-winter" name="weather_comfort_winter_above_c" step="0.5" min="-20" max="30" value="{float(w_cfg['comfort_winter_above_c']):.1f}"{dis_attr or (' disabled' if not comfort_on else '')}>
+                </div>
+                <div class="field-row">
+                  <label for="inp-comf-summer">Увеличивать скорость летом при температуре ниже, чем (°C)</label>
+                  <input type="number" id="inp-comf-summer" name="weather_comfort_summer_below_c" step="0.5" min="5" max="35" value="{float(w_cfg['comfort_summer_below_c']):.1f}"{dis_attr or (' disabled' if not comfort_on else '')}>
+                </div>
+                <div class="field-row">
+                  <label for="inp-comf-step">Увеличивать скорость на (ступеней)</label>
+                  <input type="number" id="inp-comf-step" name="weather_comfort_step" step="1" min="1" max="4" value="{int(w_cfg['comfort_step'])}"{dis_attr or (' disabled' if not comfort_on else '')}>
+                </div>
+                <div class="field-row">
+                  <label for="sel-comf-max">Но не выше, чем</label>
+                  <select id="sel-comf-max" name="weather_comfort_max_speed"{dis_attr or (' disabled' if not comfort_on else '')}>{max_spd_opts}</select>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <button type="submit" class="btn-primary">Сохранить настройки погоды</button>
+      </form>
+    </div>
+    """
+
+# BUILD_END: bld-20261223T1400Z-4d7e2a9c | prana_local_bridge/src/settings_ui.py | add global season switch, warn toast, and Weather tab renderer

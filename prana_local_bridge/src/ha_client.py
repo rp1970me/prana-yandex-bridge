@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261219T0245Z-d5e6f7a8 | src/ha_client.py
+# FILE_BUILD: bld-20261223T1400Z-4d7e2a9c | prana_local_bridge/src/ha_client.py
 import base64
 import json
 import math
@@ -502,10 +502,46 @@ class DeviceGateway:
         ]
         prana_devices.sort(key=lambda x: x["name"].lower())
         co2_devices.sort(key=lambda x: x["name"].lower())
+        weather_entities: list[dict[str, Any]] = []
+        temperature_sensors: list[dict[str, Any]] = []
+        for eid, st_obj in sorted(states_by_id.items()):
+            attrs = st_obj.get("attributes") if isinstance(st_obj.get("attributes"), dict) else {}
+            fname = str(attrs.get("friendly_name") or eid).strip()
+            st_str = str(st_obj.get("state") or "unknown").strip()
+            if eid.startswith("weather."):
+                avail = _is_state_available(st_obj)
+                weather_entities.append(
+                    {
+                        "entity_id": eid,
+                        "name": fname,
+                        "state": st_str,
+                        "temperature": _parse_ha_float(attrs.get("temperature")) if avail else None,
+                        "humidity": _parse_ha_float(attrs.get("humidity")) if avail else None,
+                        "pressure": _parse_ha_float(attrs.get("pressure")) if avail else None,
+                        "pressure_unit": str(attrs.get("pressure_unit") or "гПа"),
+                        "wind_speed": _parse_ha_float(attrs.get("wind_speed")) if avail else None,
+                        "wind_speed_unit": str(attrs.get("wind_speed_unit") or "м/с"),
+                    }
+                )
+            elif eid.startswith("sensor."):
+                dclass = str(attrs.get("device_class") or "").strip().lower()
+                if dclass == "temperature" or eid.endswith("_temperature"):
+                    avail = _is_state_available(st_obj)
+                    temperature_sensors.append(
+                        {
+                            "entity_id": eid,
+                            "name": fname,
+                            "state": st_str,
+                            "temperature": _parse_ha_float(st_obj.get("state")) if avail else None,
+                        }
+                    )
+
         return {
             "prana_devices": prana_devices,
             "co2_devices": co2_devices,
             "areas": area_list,
+            "weather_entities": weather_entities,
+            "temperature_sensors": temperature_sensors,
         }
 
     def resolve_pair_entities(
@@ -603,10 +639,12 @@ class DeviceGateway:
         speed: str | None = None,
         mini_heater: bool | None = None,
         bound_active: bool | None = None,
+        winter_mode: bool | None = None,
     ) -> tuple[bool, dict[str, Any]]:
         supply_eid = pair_entities.get("supply_fan", "")
         extract_eid = pair_entities.get("extract_fan", "")
         heater_eid = pair_entities.get("heater_switch", "")
+        winter_eid = pair_entities.get("winter_switch", "")
         bound_eid = pair_entities.get("bound_switch", "")
 
         fan_targets = [eid for eid in (supply_eid, extract_eid) if eid]
@@ -653,5 +691,46 @@ class DeviceGateway:
             all_ok = all_ok and ok
             actions.append({"service": f"switch.{srv}", "entity_id": heater_eid, "ok": ok, **res})
 
+        if winter_mode is not None and winter_eid:
+            srv_w = "turn_on" if winter_mode else "turn_off"
+            ok, res = self.call_service("switch", srv_w, {"entity_id": winter_eid})
+            all_ok = all_ok and ok
+            actions.append({"service": f"switch.{srv_w}", "entity_id": winter_eid, "ok": ok, **res})
+
         return all_ok, {"ok": all_ok, "actions": actions}
-# BUILD_END: bld-20261219T0245Z-d5e6f7a8 | src/ha_client.py | set turbo preset to 90/100 and drop unused speed_to_percent
+
+
+def read_outdoor_temperature(
+    states_by_id: dict[str, dict[str, Any]],
+    source: str,
+    entity_id: str = "",
+    manual_temp_c: float | None = None,
+) -> tuple[float | None, str]:
+    """Returns (outdoor_temp_c, status_code). status_code: disabled|manual|manual_invalid|no_entity|unavailable|ok."""
+    src = str(source or "none").strip().lower()
+    if src == "none" or not src:
+        return None, "disabled"
+    if src == "manual":
+        val = _parse_ha_float(manual_temp_c)
+        if val is None:
+            return None, "manual_invalid"
+        return round(val, 2), "manual"
+    eid = str(entity_id or "").strip()
+    if not eid:
+        return None, "no_entity"
+    st_obj = (states_by_id or {}).get(eid)
+    if not _is_state_available(st_obj):
+        return None, "unavailable"
+    if src == "weather":
+        attrs = st_obj.get("attributes") if isinstance(st_obj.get("attributes"), dict) else {}
+        val = _parse_ha_float(attrs.get("temperature"))
+        if val is None:
+            return None, "unavailable"
+        return round(val, 2), "ok"
+    if src == "sensor":
+        val = _parse_ha_float(st_obj.get("state"))
+        if val is None:
+            return None, "unavailable"
+        return round(val, 2), "ok"
+    return None, "disabled"
+# BUILD_END: bld-20261223T1400Z-4d7e2a9c | prana_local_bridge/src/ha_client.py | add weather_entities/temperature_sensors catalog, winter_switch control, and read_outdoor_temperature

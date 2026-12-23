@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1155Z-7d3e9a2c | prana_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261223T1400Z-4d7e2a9c | prana_local_bridge/src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -16,6 +16,8 @@ from local_auth import (
     render_auth_error_page,
 )
 from local_storage import (
+    normalize_mmdd,
+    resolve_effective_season,
     StateStore,
     compute_next_window_boundary_utc,
     device_row_to_ui_dict,
@@ -27,6 +29,7 @@ from settings_ui import (
     _render_history_tab,
     _render_profiles_tab,
     _render_timezone_select,
+    _render_weather_tab,
     _select_active_device,
     _toast_html,
 )
@@ -65,13 +68,14 @@ def _render_nav_header(active_tab: str, req_dev_id: str) -> str:
     tabs = [
         ("control", "Управление"),
         ("history", "История"),
+        ("weather", "Погода"),
         ("profiles", "Профили"),
         ("settings", "Настройки"),
     ]
     nav_links = []
     for key, label in tabs:
         cls = "tab active" if active_tab == key else "tab"
-        pwa_hide = ' data-pwa-hide="1"' if key in ("profiles", "settings") else ""
+        pwa_hide = ' data-pwa-hide="1"' if key in ("weather", "profiles", "settings") else ""
         nav_links.append(f'<a class="{cls}"{pwa_hide} href="/settings?tab={key}{dev_q}">{html.escape(label)}</a>')
     nav_links.append(f'<a class="tab" data-pwa-hide="1" href="/settings?tab=settings&help=1{dev_q}" title="Справка">?</a>')
     return (
@@ -91,6 +95,7 @@ def _render_ha_pair_settings_tab(
     gateway: DeviceGateway,
     req_dev_id: str,
     area_filter: str = "",
+    store: StateStore | None = None,
 ) -> str:
     ha_error = ""
     try:
@@ -361,6 +366,39 @@ def _render_ha_pair_settings_tab(
     </div>
     """
 
+    s_cfg = store.get_season_config() if hasattr(store, "get_season_config") else {}
+    season_dates_card = f"""
+    <div class="card" style="margin-top:12px;">
+      <h2>Сезонные диапазоны дат (ММ-ДД)</h2>
+      <p class="hint" style="margin-top:0;">Используются, когда на вкладке «Управление» выбран режим сезона <b>Авто</b>.</p>
+      <form method="post" action="/settings?tab=settings">
+        <input type="hidden" name="action" value="save_season_dates">
+        <input type="hidden" name="device_id" value="{html.escape(req_clean or '__all__', quote=True)}">
+        <div class="grid2">
+          <div class="field-row">
+            <label for="inp-ws">Зима: с (ММ-ДД)</label>
+            <input type="text" id="inp-ws" name="winter_start" placeholder="10-15" value="{html.escape(str(s_cfg.get('winter_start') or ''), quote=True)}">
+          </div>
+          <div class="field-row">
+            <label for="inp-we">Зима: по (ММ-ДД)</label>
+            <input type="text" id="inp-we" name="winter_end" placeholder="04-14" value="{html.escape(str(s_cfg.get('winter_end') or ''), quote=True)}">
+          </div>
+          <div class="field-row">
+            <label for="inp-ss">Лето: с (ММ-ДД)</label>
+            <input type="text" id="inp-ss" name="summer_start" placeholder="04-15" value="{html.escape(str(s_cfg.get('summer_start') or ''), quote=True)}">
+          </div>
+          <div class="field-row">
+            <label for="inp-se">Лето: по (ММ-ДД)</label>
+            <input type="text" id="inp-se" name="summer_end" placeholder="10-14" value="{html.escape(str(s_cfg.get('summer_end') or ''), quote=True)}">
+          </div>
+        </div>
+        <div class="actions-row">
+          <button type="submit" class="btn-primary">Сохранить диапазоны</button>
+        </div>
+      </form>
+    </div>
+    """
+
 
     backup_card = """
     <div class="card" style="margin-top:12px;">
@@ -381,7 +419,7 @@ def _render_ha_pair_settings_tab(
       </div>
     </div>
     """
-    return pair_card + tz_card + backup_card
+    return pair_card + tz_card + season_dates_card + backup_card
 
 
 
@@ -445,7 +483,7 @@ def handle_settings_get(
     tab = str(query_params.get("tab") or "control").strip().lower()
     if tab == "params":
         tab = "profiles"
-    if tab not in ("control", "history", "profiles", "settings"):
+    if tab not in ("control", "history", "weather", "profiles", "settings"):
         tab = "control"
     req_dev_id = str(query_params.get("device_id") or "").strip()
     area_filter = str(query_params.get("area_id") or "").strip()
@@ -477,12 +515,22 @@ def handle_settings_get(
             load_bounds_fn=lambda _uid, did, **_kw: store.load_telemetry_bounds(did),
             load_range_fn=lambda _uid, did, s, e, **_kw: store.load_telemetry_range(did, s, e),
         )
+    elif tab == "weather":
+        try:
+            ha_catalog = gateway.list_available_devices()
+        except Exception:
+            ha_catalog = {"weather_entities": [], "temperature_sensors": []}
+        inner = _render_weather_tab(store, ha_catalog, active_tz=active_tz)
     elif tab == "settings":
         inner = _render_ha_pair_settings_tab(
-            devices, rules_by_id, lookahead_by_id, active_tz, tz_name, gateway, req_dev_id, area_filter=area_filter
+            devices, rules_by_id, lookahead_by_id, active_tz, tz_name, gateway, req_dev_id, area_filter=area_filter, store=store
         )
     else:
-        inner = _render_control_tab(devices, rules_by_id, lookahead_by_id, req_dev_id, active_tz=active_tz)
+        sc = store.get_season_config()
+        _, s_note = resolve_effective_season(sc, datetime.now(active_tz))
+        inner = _render_control_tab(
+            devices, rules_by_id, lookahead_by_id, req_dev_id, active_tz=active_tz, season_cfg=sc, season_note=s_note
+        )
 
     return _wrap_local_page(
         tab,
@@ -595,7 +643,7 @@ def _post_validate_room(ctx: _PostCtx) -> dict[str, Any]:
     res = validate_room_settings(ctx.store, ctx.gateway, ctx.dev_id)
     devices, rules_by_id, lookahead_by_id, active_tz, tz_name = _load_ui_context(ctx.store)
     inner_settings = _render_ha_pair_settings_tab(
-        devices, rules_by_id, lookahead_by_id, active_tz, tz_name, ctx.gateway, ctx.dev_id
+        devices, rules_by_id, lookahead_by_id, active_tz, tz_name, ctx.gateway, ctx.dev_id, store=ctx.store
     )
     cls = "val-box ok" if res["ok"] else "val-box err"
     title = "Диагностика пройдена успешно" if res["ok"] else "Обнаружены ошибки конфигурации"
@@ -826,9 +874,96 @@ def _post_delete_profile(ctx: _PostCtx) -> dict[str, Any]:
     return ctx.redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=ok&msg={urllib.parse.quote(msg_txt)}")
 
 
+
+def _post_set_season(ctx: _PostCtx) -> dict[str, Any]:
+    mode = str(ctx.form.get("season_mode") or "auto").strip().lower()
+    if mode not in ("auto", "winter", "summer"):
+        mode = "auto"
+    saved = ctx.store.set_season_config({"mode": mode})
+    dev_q = f"&device_id={urllib.parse.quote(ctx.dev_id)}" if ctx.dev_id else ""
+    if mode == "auto":
+        has_w = bool(saved.get("winter_start") and saved.get("winter_end"))
+        has_s = bool(saved.get("summer_start") and saved.get("summer_end"))
+        if not has_w and not has_s:
+            msg = "Режим «Авто» включён, но диапазоны дат не заданы в Настройках — сезонные правила погоды не активны"
+            return ctx.redir(f"/settings?tab=control{dev_q}&kind=warn&msg={urllib.parse.quote(msg)}")
+        msg = "Глобальный сезон: Авто"
+    elif mode == "winter":
+        msg = "Глобальный сезон: Зима"
+    else:
+        msg = "Глобальный сезон: Лето"
+    return ctx.redir(f"/settings?tab=control{dev_q}&kind=ok&msg={urllib.parse.quote(msg)}")
+
+
+def _post_save_season_dates(ctx: _PostCtx) -> dict[str, Any]:
+    raw_fields = {
+        "winter_start": str(ctx.form.get("winter_start") or "").strip(),
+        "winter_end": str(ctx.form.get("winter_end") or "").strip(),
+        "summer_start": str(ctx.form.get("summer_start") or "").strip(),
+        "summer_end": str(ctx.form.get("summer_end") or "").strip(),
+    }
+    parsed = {}
+    for k, v in raw_fields.items():
+        if v:
+            nm = normalize_mmdd(v)
+            if not nm:
+                return ctx.redir(f"/settings?tab=settings&kind=err&msg={urllib.parse.quote('Неверный формат даты (ожидается ММ-ДД, например 10-15)')}")
+            parsed[k] = nm
+        else:
+            parsed[k] = ""
+    ctx.store.set_season_config(parsed)
+    dev_q = f"&device_id={urllib.parse.quote(ctx.dev_id)}" if ctx.dev_id else ""
+    return ctx.redir(f"/settings?tab=settings{dev_q}&kind=ok&msg={urllib.parse.quote('Сезонные диапазоны дат сохранены')}")
+
+
+def _post_save_weather(ctx: _PostCtx) -> dict[str, Any]:
+    cur = ctx.store.get_weather_config()
+    ignore = str(ctx.form.get("weather_ignore") or "").strip().lower() in ("1", "true", "on")
+    if ignore:
+        ctx.store.set_weather_config({**cur, "source": "none"})
+        return ctx.redir(f"/settings?tab=weather&kind=ok&msg={urllib.parse.quote('Настройки погоды сохранены (учёт отключён)')}")
+
+    src = str(ctx.form.get("weather_source") or cur.get("last_source") or "sensor").strip().lower()
+    if src not in ("sensor", "weather", "manual"):
+        src = "sensor"
+    if src == "sensor":
+        eid = str(ctx.form.get("weather_sensor_entity") or "").strip()
+    elif src == "weather":
+        eid = str(ctx.form.get("weather_forecast_entity") or "").strip()
+    else:
+        eid = str(cur.get("entity_id") or "").strip()
+
+    saved = ctx.store.set_weather_config(
+        {
+            "source": src,
+            "last_source": src,
+            "entity_id": eid,
+            "manual_temp_c": safe_float(ctx.form.get("weather_manual_temp_c"), float(cur["manual_temp_c"])),
+            "device_ctrl_enabled": str(ctx.form.get("weather_device_ctrl_enabled") or "").lower() in ("1", "true", "on"),
+            "heater_below_c": safe_float(ctx.form.get("weather_heater_below_c"), float(cur["heater_below_c"])),
+            "winter_below_c": safe_float(ctx.form.get("weather_winter_below_c"), float(cur["winter_below_c"])),
+            "limit_enabled": str(ctx.form.get("weather_limit_enabled") or "").lower() in ("1", "true", "on"),
+            "limit_winter_below_c": safe_float(ctx.form.get("weather_limit_winter_below_c"), float(cur["limit_winter_below_c"])),
+            "limit_summer_above_c": safe_float(ctx.form.get("weather_limit_summer_above_c"), float(cur["limit_summer_above_c"])),
+            "limit_step": safe_int(ctx.form.get("weather_limit_step"), int(cur["limit_step"])),
+            "limit_min_speed": str(ctx.form.get("weather_limit_min_speed") or cur["limit_min_speed"]).strip().lower(),
+            "comfort_enabled": str(ctx.form.get("weather_comfort_enabled") or "").lower() in ("1", "true", "on"),
+            "comfort_winter_above_c": safe_float(ctx.form.get("weather_comfort_winter_above_c"), float(cur["comfort_winter_above_c"])),
+            "comfort_summer_below_c": safe_float(ctx.form.get("weather_comfort_summer_below_c"), float(cur["comfort_summer_below_c"])),
+            "comfort_step": safe_int(ctx.form.get("weather_comfort_step"), int(cur["comfort_step"])),
+            "comfort_max_speed": str(ctx.form.get("weather_comfort_max_speed") or cur["comfort_max_speed"]).strip().lower(),
+        }
+    )
+    if saved["source"] in ("sensor", "weather") and not saved["entity_id"]:
+        return ctx.redir(f"/settings?tab=weather&kind=warn&msg={urllib.parse.quote('Настройки сохранены, но сущность HA не выбрана')}")
+    return ctx.redir(f"/settings?tab=weather&kind=ok&msg={urllib.parse.quote('Настройки погоды сохранены')}")
+
 _POST_HANDLERS: dict[str, Callable[[_PostCtx], dict[str, Any]]] = {
     "dismiss_onboarding": _post_dismiss_onboarding,
     "save_timezone": _post_save_timezone,
+    "set_season": _post_set_season,
+    "save_season_dates": _post_save_season_dates,
+    "save_weather": _post_save_weather,
     "save_pair": _post_save_pair,
     "delete_pair": _post_delete_pair,
     "validate_room": _post_validate_room,
@@ -885,4 +1020,4 @@ def handle_settings_post(
     if handler is not None:
         return handler(ctx)
     return ctx.redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261223T1155Z-7d3e9a2c | prana_local_bridge/src/web_ui.py | redirect unauthenticated GET to HA OAuth2, drop pin_login, move report button to Settings
+# BUILD_END: bld-20261223T1400Z-4d7e2a9c | prana_local_bridge/src/web_ui.py | wire Weather tab, global season switch, and season date ranges

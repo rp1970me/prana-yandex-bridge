@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1155Z-7d3e9a2c | tests/test_smoke.py
+# FILE_BUILD: bld-20261223T1400Z-4d7e2a9c | tests/test_smoke.py
 import base64
 import json
 import os
@@ -80,7 +80,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.22")
+        self.assertEqual(config.ADDON_VERSION, "2.0.23")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -472,7 +472,7 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                             "status": "ok",
                         },
                     )
-                    for tab in ("control", "history", "profiles", "settings"):
+                    for tab in ("control", "history", "weather", "profiles", "settings"):
                         t_res = runner.dispatch_http_request(
                             store, gw, "GET", "/settings", query_params={"tab": tab}, headers=auth_hdrs
                         )
@@ -1248,6 +1248,186 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                 store.close()
 
 
+
+    def test_v223_season_and_weather_automation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = local_storage.StateStore(Path(tmp) / "test_v223.db")
+            gw = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok")
+            auth_hdrs = {"Cookie": f"{config.SETTINGS_COOKIE_NAME}={local_auth.create_session_token()}"}
+            try:
+                fake_states = {
+                    "fan.cab_supply": {"entity_id": "fan.cab_supply", "state": "on", "attributes": {"percentage": 20}},
+                    "fan.cab_extract": {"entity_id": "fan.cab_extract", "state": "on", "attributes": {"percentage": 30}},
+                    "switch.cab_heater": {"entity_id": "switch.cab_heater", "state": "off"},
+                    "switch.cab_winter": {"entity_id": "switch.cab_winter", "state": "off"},
+                    "switch.cab_bound": {"entity_id": "switch.cab_bound", "state": "off"},
+                    "sensor.cab_co2": {"entity_id": "sensor.cab_co2", "state": "850"},
+                    "sensor.cab_temp": {"entity_id": "sensor.cab_temp", "state": "22.5"},
+                    "sensor.outdoor_aqara": {
+                        "entity_id": "sensor.outdoor_aqara",
+                        "state": "3.0",
+                        "attributes": {"device_class": "temperature", "friendly_name": "Aqara Outdoor"},
+                    },
+                    "weather.forecast_home": {
+                        "entity_id": "weather.forecast_home",
+                        "state": "partlycloudy",
+                        "attributes": {"temperature": 3.5, "humidity": 65, "pressure": 1012, "wind_speed": 4.2, "friendly_name": "Home Weather"},
+                    },
+                }
+                gw.get_states = lambda: list(fake_states.values())
+                gw.list_available_devices = lambda: {
+                    "prana_devices": [],
+                    "co2_devices": [],
+                    "areas": [],
+                    "weather_entities": [
+                        {"entity_id": "weather.forecast_home", "name": "Home Weather", "state": "partlycloudy", "temperature": 3.5, "humidity": 65, "pressure": 1012, "pressure_unit": "гПа", "wind_speed": 4.2, "wind_speed_unit": "м/с"}
+                    ],
+                    "temperature_sensors": [
+                        {"entity_id": "sensor.outdoor_aqara", "name": "Aqara Outdoor", "state": "3.0", "temperature": 3.0}
+                    ],
+                }
+                calls: list[tuple[str, str, dict]] = []
+                def _fake_call(domain: str, service: str, payload: dict):
+                    calls.append((domain, service, dict(payload)))
+                    eid = payload.get("entity_id", "")
+                    if domain == "switch" and eid in fake_states:
+                        fake_states[eid]["state"] = "on" if service == "turn_on" else "off"
+                    elif domain == "fan" and eid in fake_states and service == "turn_on" and "percentage" in payload:
+                        fake_states[eid]["attributes"]["percentage"] = payload["percentage"]
+                    return True, {"status": 200, "elapsed_ms": 5.0}
+                gw.call_service = _fake_call
+
+                store.upsert_device_state("cab", {
+                    "device_name": "Кабинет",
+                    "is_on": True,
+                    "speed": "low",
+                    "mini_heater": False,
+                    "auto_co2": True,
+                    "entity_mapping": {
+                        "supply_fan": "fan.cab_supply",
+                        "extract_fan": "fan.cab_extract",
+                        "heater_switch": "switch.cab_heater",
+                        "winter_switch": "switch.cab_winter",
+                        "bound_switch": "switch.cab_bound",
+                        "co2_sensor": "sensor.cab_co2",
+                        "temperature_sensor": "sensor.cab_temp",
+                    },
+                })
+                store.upsert_rule("cab", {
+                    **local_storage.default_regulation_rule("cab", "Кабинет"),
+                    "window_start": "00:00",
+                    "window_end": "00:00",
+                    "yellow_ppm": 700.0,
+                    "red_ppm": 1200.0,
+                    "black_ppm": 1350.0,
+                    "min_hold_minutes": 0,
+                    "speed_green": "low",
+                    "speed_yellow": "medium",
+                    "speed_red": "high",
+                    "speed_black": "turbo",
+                })
+
+                # 1. Switch to Auto with empty dates -> warn toast
+                r_auto_empty = runner.dispatch_http_request(
+                    store, gw, "POST", "/settings",
+                    headers=auth_hdrs,
+                    body_text="action=set_season&device_id=cab&season_mode=auto",
+                )
+                self.assertEqual(r_auto_empty["statusCode"], 303)
+                self.assertIn("kind=warn", r_auto_empty["headers"]["Location"])
+
+                # 2. Save season date ranges in Settings
+                r_dates = runner.dispatch_http_request(
+                    store, gw, "POST", "/settings",
+                    headers=auth_hdrs,
+                    body_text="action=save_season_dates&device_id=cab&winter_start=10-15&winter_end=04-14&summer_start=04-15&summer_end=10-14",
+                )
+                self.assertEqual(r_dates["statusCode"], 303)
+                self.assertIn("kind=ok", r_dates["headers"]["Location"])
+                sc = store.get_season_config()
+                self.assertEqual(local_storage.resolve_effective_season(sc, datetime(2026, 12, 23, tzinfo=timezone.utc))[0], "winter")
+                self.assertEqual(local_storage.resolve_effective_season(sc, datetime(2026, 7, 15, tzinfo=timezone.utc))[0], "summer")
+
+                # 3. Weather tab order and rendering
+                r_w = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "weather", "device_id": "cab"}, headers=auth_hdrs)
+                self.assertEqual(r_w["statusCode"], 200)
+                body_w = r_w["body"]
+                self.assertLess(body_w.index('tab=history'), body_w.index('tab=weather'))
+                self.assertLess(body_w.index('tab=weather'), body_w.index('tab=profiles'))
+                self.assertIn('data-pwa-hide="1" href="/settings?tab=weather', body_w)
+                self.assertIn("Управление устройством", body_w)
+                self.assertIn("Ограничение скорости", body_w)
+                self.assertIn("Комфорт", body_w)
+
+                # 4. Save weather config with weather.forecast_home
+                r_ws = runner.dispatch_http_request(
+                    store, gw, "POST", "/settings",
+                    headers=auth_hdrs,
+                    body_text=(
+                        "action=save_weather&weather_source=weather&weather_forecast_entity=weather.forecast_home"
+                        "&weather_device_ctrl_enabled=1&weather_heater_below_c=5.0&weather_winter_below_c=2.0"
+                        "&weather_limit_enabled=1&weather_limit_winter_below_c=-5.0&weather_limit_summer_above_c=28.0&weather_limit_step=1&weather_limit_min_speed=quiet"
+                        "&weather_comfort_enabled=1&weather_comfort_winter_above_c=2.0&weather_comfort_summer_below_c=20.0&weather_comfort_step=1&weather_comfort_max_speed=high"
+                    ),
+                )
+                self.assertEqual(r_ws["statusCode"], 303)
+                self.assertIn("kind=ok", r_ws["headers"]["Location"])
+
+                # Render weather tab again -> shows current conditions
+                r_w2 = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "weather"}, headers=auth_hdrs)
+                self.assertIn("3.5 °C", r_w2["body"])
+                self.assertIn("Переменная облачность", r_w2["body"])
+                self.assertIn("Влажность: 65%", r_w2["body"])
+
+                # 5. Ignore checkbox disables active source without erasing entity_id
+                runner.dispatch_http_request(store, gw, "POST", "/settings", headers=auth_hdrs, body_text="action=save_weather&weather_ignore=1")
+                w_ign = store.get_weather_config()
+                self.assertEqual(w_ign["source"], "none")
+                self.assertEqual(w_ign["entity_id"], "weather.forecast_home")
+
+                # Restore source for cron automation tests
+                store.set_weather_config({**w_ign, "source": "sensor", "entity_id": "sensor.outdoor_aqara"})
+                store.set_season_config({"mode": "winter"})
+
+                # 6. Cron: outdoor 3.0 < heater_below_c(5.0), >= winter_below_c(2.0); comfort > 2.0 -> medium +1 = high
+                calls.clear()
+                now_w = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+                automation.run_cron_cycle(store, gw, now_utc=now_w)
+                self.assertEqual(fake_states["switch.cab_heater"]["state"], "on")
+                self.assertEqual(fake_states["switch.cab_winter"]["state"], "off")
+                self.assertEqual(fake_states["fan.cab_supply"]["attributes"]["percentage"], 70)  # high
+
+                # 7. Hysteresis: outdoor rises to 6.0 (between 5.0 and 7.0) -> heater stays ON; at 7.5 -> turns OFF
+                fake_states["sensor.outdoor_aqara"]["state"] = "6.0"
+                automation.run_cron_cycle(store, gw, now_utc=now_w + timedelta(minutes=5))
+                self.assertEqual(fake_states["switch.cab_heater"]["state"], "on")
+                fake_states["sensor.outdoor_aqara"]["state"] = "7.5"
+                automation.run_cron_cycle(store, gw, now_utc=now_w + timedelta(minutes=10))
+                self.assertEqual(fake_states["switch.cab_heater"]["state"], "off")
+
+                # 8. Cold winter (-10.0 < -5.0): yellow zone (medium) limited -1 -> low (20%)
+                fake_states["sensor.outdoor_aqara"]["state"] = "-10.0"
+                automation.run_cron_cycle(store, gw, now_utc=now_w + timedelta(minutes=45))
+                self.assertEqual(fake_states["switch.cab_winter"]["state"], "on")
+                self.assertEqual(fake_states["fan.cab_supply"]["attributes"]["percentage"], 20)  # low
+
+                # 9. Black CO2 (>= 1350) overrides speed limit -> turbo (90%)
+                fake_states["sensor.cab_co2"]["state"] = "1400"
+                automation.run_cron_cycle(store, gw, now_utc=now_w + timedelta(minutes=80))
+                self.assertEqual(fake_states["fan.cab_supply"]["attributes"]["percentage"], 90)  # turbo
+
+                # 10. Backup & restore preserves season and weather settings
+                bkp = store.export_all_settings_backup()
+                store.set_season_config({"mode": "summer", "winter_start": "", "winter_end": "", "summer_start": "", "summer_end": ""})
+                store.set_weather_config({"source": "none", "entity_id": ""})
+                store.import_all_settings_backup(bkp)
+                self.assertEqual(store.get_season_config()["mode"], "winter")
+                self.assertEqual(store.get_weather_config()["source"], "sensor")
+                self.assertEqual(store.get_weather_config()["entity_id"], "sensor.outdoor_aqara")
+            finally:
+                store.close()
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261223T1155Z-7d3e9a2c | tests/test_smoke.py | update tests for HA OAuth2/Ingress auth and report button move
+# BUILD_END: bld-20261223T1400Z-4d7e2a9c | tests/test_smoke.py | add season and weather automation tests

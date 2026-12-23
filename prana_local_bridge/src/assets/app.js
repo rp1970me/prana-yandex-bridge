@@ -1,4 +1,4 @@
-// FILE_BUILD: bld-20261222T2050Z-9a4e2c1d | prana_local_bridge/src/assets/app.js
+// FILE_BUILD: bld-20261223T1400Z-4d7e2a9c | prana_local_bridge/src/assets/app.js
 if('serviceWorker' in navigator){var mfLink=document.querySelector('link[rel="manifest"]');var mfHref=mfLink?(mfLink.getAttribute('href')||''):'';var swBase=mfHref.replace(/\/manifest\.json.*$/,'');navigator.serviceWorker.register((swBase||'')+'/sw.js',{scope:(swBase||'')+'/'}).catch(function(){});}
 (function(){
   var isStandalone=(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)||window.navigator.standalone===true;
@@ -234,4 +234,43 @@ async function submitAllSettingsRestore(form) {
     }
   });
 })();
-// BUILD_END: bld-20261222T2050Z-9a4e2c1d | prana_local_bridge/src/assets/app.js | add cron-aligned auto-refresh for control and history tabs
+
+function onWeatherSourceChange(sel) {
+  const v = sel ? sel.value : 'sensor';
+  const sWrap = document.getElementById('weather-sensor-wrap');
+  const fWrap = document.getElementById('weather-forecast-wrap');
+  const mWrap = document.getElementById('weather-manual-wrap');
+  if (sWrap) sWrap.style.display = (v === 'sensor') ? 'block' : 'none';
+  if (fWrap) fWrap.style.display = (v === 'weather') ? 'block' : 'none';
+  if (mWrap) mWrap.style.display = (v === 'manual') ? 'block' : 'none';
+}
+
+function onWeatherBlockToggle(chkId, fieldsId) {
+  const chk = document.getElementById(chkId);
+  const box = document.getElementById(fieldsId);
+  const ignoreChk = document.getElementById('chk-weather-ignore');
+  const ignored = ignoreChk ? ignoreChk.checked : false;
+  if (!box) return;
+  const enabled = !ignored && (chk ? chk.checked : false);
+  box.classList.toggle('weather-disabled', !enabled);
+  box.querySelectorAll('input, select').forEach((el) => {
+    el.disabled = !enabled;
+  });
+}
+
+function onWeatherIgnoreChange(chk) {
+  const ignored = chk ? chk.checked : false;
+  const body = document.getElementById('weather-form-body');
+  if (!body) return;
+  body.classList.toggle('weather-disabled', ignored);
+  body.querySelectorAll('input, select').forEach((el) => {
+    el.disabled = ignored;
+  });
+  if (!ignored) {
+    onWeatherBlockToggle('chk-weather-devctrl', 'weather-devctrl-fields');
+    onWeatherBlockToggle('chk-weather-limit', 'weather-limit-fields');
+    onWeatherBlockToggle('chk-weather-comfort', 'weather-comfort-fields');
+  }
+}
+
+// BUILD_END: bld-20261223T1400Z-4d7e2a9c | prana_local_bridge/src/assets/app.js | add weather form interactive toggles

@@ -1,4 +1,4 @@
-/* FILE_BUILD: bld-20261223T1155Z-7d3e9a2c | prana_local_bridge/src/assets/app.css */
+/* FILE_BUILD: bld-20261223T1400Z-4d7e2a9c | prana_local_bridge/src/assets/app.css */
 body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;max-width:600px;margin:24px auto;padding:0 16px;background:#f7f8fa;color:#1f2328}
 .card{background:#fff;border:1px solid #d0d7de;border-radius:12px;padding:20px;box-shadow:0 2px 8px rgba(0,0,0,.04)}
 h1{font-size:20px;margin:0 0 14px}
@@ -131,4 +131,13 @@ body.is-pwa input[type=text],body.is-pwa input[type=password],body.is-pwa input[
 .val-box.err{border-color:#ff8182;background:#ffebe9}
 .val-box ul{margin:4px 0 0;padding-left:18px}
 .file-pick-btn{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:8px;border:1px solid #d0d7de;background:#f6f8fa;color:#24292f;font-size:12.5px;font-weight:600;cursor:pointer}
-/* BUILD_END: bld-20261223T1155Z-7d3e9a2c | prana_local_bridge/src/assets/app.css | hide desktop tabs and optimize layout on <=768px screens */
+
+.toast.warn{background:#fff8c5;color:#6f4f00;border-color:#d4a72c}
+.btn-grid-3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
+.btn-grid-3 button{margin-top:0}
+.section-box{padding:10px 12px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px}
+.section-title{font-size:13px;font-weight:700;color:#24292f;margin-bottom:8px}
+label.chk{display:flex;flex-direction:row;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:600;color:#24292f}
+label.chk input[type=checkbox]{width:auto;margin:0}
+.weather-disabled{opacity:.52}
+/* BUILD_END: bld-20261223T1400Z-4d7e2a9c | prana_local_bridge/src/assets/app.css | add warn toast, 3-btn season grid, and weather section styles */

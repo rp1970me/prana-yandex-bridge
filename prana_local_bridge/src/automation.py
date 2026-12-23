@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1230Z-5e8a1b4c | prana_local_bridge/src/automation.py
+# FILE_BUILD: bld-20261223T1400Z-4d7e2a9c | prana_local_bridge/src/automation.py
 import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -15,10 +15,11 @@ from config import (
     DEBUG_MODE,
     TELEMETRY_TTL_DAYS,
 )
-from ha_client import DeviceGateway
+from ha_client import DeviceGateway, read_outdoor_temperature
 from local_storage import (
     StateStore,
     append_log,
+    resolve_effective_season,
     device_row_to_ui_dict,
     resolve_effective_window,
 )
@@ -67,6 +68,9 @@ class _PranaCronRun:
     bound_active: bool | None
     prana_available: bool
     lh_state: dict[str, Any]
+    weather_cfg: dict[str, Any] | None = None
+    outdoor_temp: float | None = None
+    eff_season: str | None = None
 
 
 def _to_iso_utc(dt: datetime) -> str:
@@ -140,6 +144,7 @@ def apply_prana_command(
     manual: bool = False,
     catalog: dict[str, Any] | None = None,
     bound_active: bool | None = None,
+    winter_mode: bool | None = None,
 ) -> dict[str, Any]:
     dev_row = store.get_device_state(device_id)
     if dev_row is None:
@@ -184,6 +189,7 @@ def apply_prana_command(
         speed=cmd_speed,
         mini_heater=cmd_heater,
         bound_active=bound_active,
+        winter_mode=winter_mode,
     )
 
     patch = {
@@ -721,6 +727,77 @@ def _handle_in_window_inactive(run: _PranaCronRun) -> tuple[int, int, int, int]:
     return 1, 0, 0, 0
 
 
+
+_WEATHER_SPEED_ORDER = ("quiet", "low", "medium", "high", "turbo")
+
+
+def _apply_weather_speed_adjustments(
+    base_speed: str,
+    eff_level: str | None,
+    fact_level: str | None,
+    rule: dict[str, Any],
+    w_cfg: dict[str, Any] | None,
+    outdoor_temp: float | None,
+    eff_season: str | None,
+) -> tuple[str, str | None]:
+    if eff_level == "black" or fact_level == "black":
+        return str(rule.get("speed_black") or AUTO_SPEED_BLACK), "black_override"
+    if not w_cfg or outdoor_temp is None or eff_season not in ("winter", "summer"):
+        return base_speed, None
+    if base_speed not in _WEATHER_SPEED_ORDER:
+        return base_speed, None
+    idx = _WEATHER_SPEED_ORDER.index(base_speed)
+
+    limit_hit = bool(w_cfg.get("limit_enabled")) and (
+        (eff_season == "winter" and outdoor_temp < float(w_cfg.get("limit_winter_below_c", -5.0)))
+        or (eff_season == "summer" and outdoor_temp > float(w_cfg.get("limit_summer_above_c", 28.0)))
+    )
+    if limit_hit:
+        min_spd = str(w_cfg.get("limit_min_speed") or "quiet").strip().lower()
+        min_idx = _WEATHER_SPEED_ORDER.index(min_spd) if min_spd in _WEATHER_SPEED_ORDER else 0
+        step = max(1, int(w_cfg.get("limit_step") or 1))
+        new_idx = max(min_idx, idx - step)
+        return _WEATHER_SPEED_ORDER[new_idx], ("weather_limit" if new_idx != idx else "weather_limit_noop")
+
+    comfort_hit = bool(w_cfg.get("comfort_enabled")) and (
+        (eff_season == "winter" and outdoor_temp > float(w_cfg.get("comfort_winter_above_c", 5.0)))
+        or (eff_season == "summer" and outdoor_temp < float(w_cfg.get("comfort_summer_below_c", 20.0)))
+    )
+    if comfort_hit:
+        max_spd = str(w_cfg.get("comfort_max_speed") or "high").strip().lower()
+        max_idx = _WEATHER_SPEED_ORDER.index(max_spd) if max_spd in _WEATHER_SPEED_ORDER else 3
+        step = max(1, int(w_cfg.get("comfort_step") or 1))
+        new_idx = min(max_idx, idx + step)
+        return _WEATHER_SPEED_ORDER[new_idx], ("weather_comfort" if new_idx != idx else "weather_comfort_noop")
+
+    return base_speed, None
+
+
+def _compute_weather_device_targets(run: _PranaCronRun) -> tuple[bool | None, bool | None]:
+    w_cfg = run.weather_cfg
+    out_t = run.outdoor_temp
+    if not w_cfg or out_t is None or not bool(w_cfg.get("device_ctrl_enabled")):
+        return None, None
+    heater_thr = float(w_cfg.get("heater_below_c", 5.0))
+    winter_thr = float(w_cfg.get("winter_below_c", 0.0))
+
+    tgt_heater: bool | None = None
+    if out_t < heater_thr and not run.cur_heater:
+        tgt_heater = True
+    elif out_t >= heater_thr + 2.0 and run.cur_heater:
+        tgt_heater = False
+
+    cur_winter = run.ha_tel.get("winter")
+    tgt_winter: bool | None = None
+    if cur_winter is not None:
+        if out_t < winter_thr and not bool(cur_winter):
+            tgt_winter = True
+        elif out_t >= winter_thr + 2.0 and bool(cur_winter):
+            tgt_winter = False
+
+    return tgt_heater, tgt_winter
+
+
 def _handle_active_predictive(run: _PranaCronRun) -> tuple[int, int, int, int]:
     co2_val = run.ha_tel.get("co2_ppm")
     pred_res = _evaluate_predictive_control(
@@ -768,26 +845,53 @@ def _handle_active_predictive(run: _PranaCronRun) -> tuple[int, int, int, int]:
 
     changed = 0
     applied_speed = run.cur_speed
-    target_speed = pred_res.get("target_speed")
-    if target_speed and target_speed != run.cur_speed:
+    applied_heater = run.cur_heater
+    base_speed = str(pred_res.get("target_speed") or run.cur_speed)
+    adj_speed, w_adj_reason = _apply_weather_speed_adjustments(
+        base_speed,
+        pred_res.get("eff_level"),
+        fact_lvl,
+        run.rule,
+        run.weather_cfg,
+        run.outdoor_temp,
+        run.eff_season,
+    )
+    target_speed = adj_speed if adj_speed != run.cur_speed else pred_res.get("target_speed")
+    need_speed_change = bool(target_speed and target_speed != run.cur_speed)
+    tgt_heater, tgt_winter = _compute_weather_device_targets(run)
+
+    if need_speed_change or tgt_heater is not None or tgt_winter is not None:
         res = apply_prana_command(
-            run.store, run.gateway, run.dev_id, is_on=True, speed=target_speed, catalog=run.catalog, bound_active=run.bound_active
+            run.store,
+            run.gateway,
+            run.dev_id,
+            is_on=True,
+            speed=(target_speed if need_speed_change else run.cur_speed),
+            mini_heater=tgt_heater,
+            winter_mode=tgt_winter,
+            catalog=run.catalog,
+            bound_active=run.bound_active,
         )
         if res.get("ok"):
             changed = 1
-            applied_speed = str(target_speed)
-            lh_payload = dict(pred_res.get("lh_payload") or {})
-            if not lh_payload.get("window_reset_at") or str(pred_res.get("reason") or "") != "insufficient_points":
-                lh_payload["window_reset_at"] = _to_iso_utc(run.now_utc)
-            run.store.upsert_lookahead_state(run.dev_id, lh_payload)
+            if need_speed_change and target_speed:
+                applied_speed = str(target_speed)
+                lh_payload = dict(pred_res.get("lh_payload") or {})
+                if not lh_payload.get("window_reset_at") or str(pred_res.get("reason") or "") != "insufficient_points":
+                    lh_payload["window_reset_at"] = _to_iso_utc(run.now_utc)
+                run.store.upsert_lookahead_state(run.dev_id, lh_payload)
+            if tgt_heater is not None:
+                applied_heater = bool(tgt_heater)
             append_log(
                 "automation_decision_applied",
                 {
                     "device_id": run.dev_id,
-                    "reason": pred_res.get("reason"),
+                    "reason": w_adj_reason or pred_res.get("reason"),
                     "co2_ppm": co2_val,
                     "from_speed": run.cur_speed,
                     "to_speed": applied_speed,
+                    "mini_heater": applied_heater,
+                    "winter_mode": tgt_winter,
                 },
             )
 
@@ -819,6 +923,9 @@ def _process_cron_device(
     now_utc: datetime,
     states_by_id: dict[str, dict[str, Any]],
     catalog: dict[str, Any] | None,
+    weather_cfg: dict[str, Any] | None = None,
+    outdoor_temp: float | None = None,
+    eff_season: str | None = None,
 ) -> tuple[int, int, int, int]:
     dev_id = str(dev_row.get("device_id") or "")
     if not dev_id:
@@ -857,6 +964,9 @@ def _process_cron_device(
         bound_active=ha_tel.get("bound"),
         prana_available=prana_available,
         lh_state=lh_state,
+        weather_cfg=weather_cfg,
+        outdoor_temp=outdoor_temp,
+        eff_season=eff_season,
     )
 
     if bool(dev_row.get("vacation_mode", False)):
@@ -908,17 +1018,26 @@ def _process_cron_device(
 def run_cron_cycle(
     store: StateStore,
     gateway: DeviceGateway,
+    now_utc: datetime | None = None,
 ) -> dict[str, Any]:
     devices = store.list_device_states()
     if not devices:
         return {"ok": True, "processed": 0, "changed": 0, "out_of_window": 0, "passive": 0}
 
     user_tz = store.get_tz()
-    now_utc = datetime.now(timezone.utc)
+    now_utc = now_utc or datetime.now(timezone.utc)
     now_local = now_utc.astimezone(user_tz)
 
     states_list = gateway.get_states()
     states_by_id = {str(st.get("entity_id")): st for st in states_list if st.get("entity_id")}
+    weather_cfg = store.get_weather_config()
+    outdoor_temp, _ = read_outdoor_temperature(
+        states_by_id,
+        str(weather_cfg.get("source") or "none"),
+        str(weather_cfg.get("entity_id") or ""),
+        weather_cfg.get("manual_temp_c"),
+    )
+    eff_season, _ = resolve_effective_season(store.get_season_config(), now_local)
 
     catalog: dict[str, Any] | None = None
     need_catalog = any(
@@ -938,7 +1057,7 @@ def run_cron_cycle(
     passive = 0
     for dev_row in devices:
         try:
-            p, c, oow, sk_p = _process_cron_device(store, gateway, dev_row, now_local, now_utc, states_by_id, catalog)
+            p, c, oow, sk_p = _process_cron_device(store, gateway, dev_row, now_local, now_utc, states_by_id, catalog, weather_cfg=weather_cfg, outdoor_temp=outdoor_temp, eff_season=eff_season)
             processed += p
             changed += c
             out_of_window += oow
@@ -959,4 +1078,4 @@ def run_cron_cycle(
         "passive": passive,
         "ts": _to_iso_utc(now_utc),
     }
-# BUILD_END: bld-20261222T1230Z-5e8a1b4c | prana_local_bridge/src/automation.py | dataclass context and deferred out-of-window shutdown on device outage
+# BUILD_END: bld-20261223T1400Z-4d7e2a9c | prana_local_bridge/src/automation.py | integrate weather heater/winter hysteresis, speed limit/comfort shifts, and black_ppm override
