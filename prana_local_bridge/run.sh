@@ -1,5 +1,5 @@
 #!/bin/sh
-# FILE_BUILD: bld-20261218T1330Z-9c0d1e2f | run.sh
+# FILE_BUILD: bld-20261223T1155Z-7d3e9a2c | prana_local_bridge/run.sh
 set -eu
 
 export LOCAL_DB_PATH="${LOCAL_DB_PATH:-/data/prana_local.db}"
@@ -17,8 +17,8 @@ if opts_path.exists():
     try:
         opts = json.loads(opts_path.read_text(encoding="utf-8"))
         if isinstance(opts, dict):
-            if "settings_pin" in opts and opts["settings_pin"] is not None:
-                os.environ["SETTINGS_PIN"] = str(opts["settings_pin"])
+            if "ha_public_url" in opts and opts["ha_public_url"]:
+                os.environ["HA_PUBLIC_URL"] = str(opts["ha_public_url"]).strip()
             if "tz_name" in opts and opts["tz_name"]:
                 os.environ["TZ_NAME"] = str(opts["tz_name"])
             if "cron_interval_sec" in opts and opts["cron_interval_sec"] is not None:
@@ -30,4 +30,4 @@ if opts_path.exists():
 
 os.execv(sys.executable, [sys.executable, "-u", "/app/src/runner.py"])
 EOF
-# BUILD_END: bld-20261218T1330Z-9c0d1e2f | run.sh | HAOS add-on entrypoint reading /data/options.json
+# BUILD_END: bld-20261223T1155Z-7d3e9a2c | prana_local_bridge/run.sh | read ha_public_url instead of settings_pin from /data/options.json

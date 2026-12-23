@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T2050Z-9a4e2c1d | prana_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261223T1155Z-7d3e9a2c | prana_local_bridge/src/settings_ui.py
 import html
 import json
 from pathlib import Path
@@ -978,7 +978,6 @@ def _render_history_tab(
         sel = "selected" if it["key"] == selected_int["key"] else ""
         int_options.append(f'<option value="{html.escape(it["key"])}" {sel}>{html.escape(it["label"])}</option>')
 
-    dl_icon = '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M2.75 14A1.75 1.75 0 0 1 1 12.25v-2.5a.75.75 0 0 1 1.5 0v2.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25v-2.5a.75.75 0 0 1 1.5 0v2.5A1.75 1.75 0 0 1 13.25 14Z"/><path d="M7.25 7.689V2a.75.75 0 0 1 1.5 0v5.689l1.97-1.969a.749.749 0 1 1 1.06 1.06l-3.25 3.25a.749.749 0 0 1-1.06 0L4.22 6.78a.749.749 0 1 1 1.06-1.06l1.97 1.969Z"/></svg>'
     filter_html = f"""<form method="get" action="/settings" class="hist-box">
 <input type="hidden" name="tab" value="history">
 <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap">
@@ -989,9 +988,6 @@ def _render_history_tab(
   <div style="flex:1;min-width:170px">
     <label for="hist_interval" style="margin-top:0">Интервал телеметрии</label>
     <select id="hist_interval" name="interval" onchange="this.form.submit()">{"".join(int_options)}</select>
-  </div>
-  <div>
-    <a class="btn-link" href="/api/v1/report?download=1" title="Скачать отчёт телеметрии (.md)" aria-label="Скачать отчёт (.md)" style="display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;padding:0;box-sizing:border-box">{dl_icon}</a>
   </div>
 </div>
 <noscript><button type="submit" style="margin-top:8px">Показать</button></noscript>
@@ -1059,4 +1055,4 @@ def _toast_html(kind: str, msg: str) -> str:
         '<button type="button" class="toast-close" aria-label="Закрыть">&times;</button>'
         '</div></div>'
     )
-# BUILD_END: bld-20261222T2050Z-9a4e2c1d | prana_local_bridge/src/settings_ui.py | expose data-active-tab, data-cron-interval, and data-last-cron-at on body
+# BUILD_END: bld-20261223T1155Z-7d3e9a2c | prana_local_bridge/src/settings_ui.py | remove report download button from History tab

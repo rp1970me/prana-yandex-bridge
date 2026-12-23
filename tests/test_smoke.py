@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T2055Z-4f7c1e2a | tests/test_smoke.py
+# FILE_BUILD: bld-20261223T1155Z-7d3e9a2c | tests/test_smoke.py
 import base64
 import json
 import os
@@ -21,6 +21,7 @@ os.environ.setdefault("DEBUG", "false")
 
 import automation
 import config
+import local_auth
 import ha_client
 import local_storage
 import runner
@@ -79,7 +80,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.21")
+        self.assertEqual(config.ADDON_VERSION, "2.0.22")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -417,26 +418,11 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                     self.assertEqual(h_res["statusCode"], 200)
                     self.assertTrue(json.loads(h_res["body"])["db_ok"])
 
-                # PIN disabled -> /settings renders directly without pin_login
                 import local_auth
-                self.assertFalse(local_auth.is_pin_enabled())
-                unauth = runner.dispatch_http_request(store, gw, "GET", "/settings")
-                self.assertEqual(unauth["statusCode"], 200)
-                self.assertNotIn("pin_login", unauth["body"])
-
-                # Wrong PIN -> 401
-                bad_pin = runner.dispatch_http_request(
-                    store, gw, "POST", "/settings", body_text="action=pin_login&pin=0000"
-                )
-                self.assertEqual(bad_pin["statusCode"], 401)
-
-                # Valid PIN -> 303 + cookie
-                good_pin = runner.dispatch_http_request(
-                    store, gw, "POST", "/settings", body_text=f"action=pin_login&pin={config.SETTINGS_PIN}"
-                )
-                self.assertEqual(good_pin["statusCode"], 303)
-                cookie_hdr = good_pin["headers"]["Set-Cookie"].split(";", 1)[0]
-                auth_hdrs = {"Cookie": cookie_hdr}
+                unauth = runner.dispatch_http_request(store, gw, "GET", "/settings", client_ip="192.168.1.50")
+                self.assertEqual(unauth["statusCode"], 302)
+                self.assertIn("/auth/authorize?", unauth["headers"]["Location"])
+                auth_hdrs = {"Cookie": f"{config.SETTINGS_COOKIE_NAME}={local_auth.create_session_token()}"}
 
                 with patch.object(gw, "fetch_registries", return_value=(devs, ents, areas)), patch.object(
                     gw, "get_states", return_value=states
@@ -581,7 +567,7 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                     )
                     self.assertEqual(hist_auto["statusCode"], 200)
                     self.assertIn("Последние 24 часа", hist_auto["body"])
-                    self.assertIn("/api/v1/report?download=1", hist_auto["body"])
+                    self.assertNotIn("/api/v1/report?download=1", hist_auto["body"])
                     self.assertIn("<svg", hist_auto["body"])
                     self.assertIn('r="3.5"', hist_auto["body"])
 
@@ -687,7 +673,7 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                     self.assertIn("yellow_ppm", prof_diff_res["body"])
 
                     unauth_logs = runner.dispatch_http_request(store, gw, "GET", "/api/v1/logs")
-                    self.assertEqual(unauth_logs["statusCode"], 200)
+                    self.assertEqual(unauth_logs["statusCode"], 401)
                     api_logs = runner.dispatch_http_request(store, gw, "GET", "/api/v1/logs", query_params={"tail": "20"}, headers=auth_hdrs)
                     self.assertEqual(api_logs["statusCode"], 200)
                     self.assertTrue(json.loads(api_logs["body"])["ok"])
@@ -696,7 +682,7 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                     self.assertIn("prana.jsonl", dl_logs["headers"]["Content-Disposition"])
 
                     unauth_rep = runner.dispatch_http_request(store, gw, "GET", "/api/v1/report")
-                    self.assertEqual(unauth_rep["statusCode"], 200)
+                    self.assertEqual(unauth_rep["statusCode"], 401)
                     rep_inline = runner.dispatch_http_request(store, gw, "GET", "/api/v1/report", headers=auth_hdrs)
                     self.assertEqual(rep_inline["statusCode"], 200)
                     self.assertEqual(rep_inline["headers"]["Content-Type"], "text/plain; charset=utf-8")
@@ -757,25 +743,14 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                 self.assertEqual(man_data["start_url"], "/api/hassio_ingress/tok123/settings?tab=control")
                 self.assertEqual(man_data["icons"][0]["src"], "/api/hassio_ingress/tok123/prana-192.png")
 
-                unauth_res = runner.dispatch_http_request(store, gw, "GET", "/settings", headers=ing_hdrs)
+                unauth_res = runner.dispatch_http_request(store, gw, "GET", "/settings", headers=ing_hdrs, client_ip="172.30.32.2")
                 self.assertEqual(unauth_res["statusCode"], 200)
                 self.assertIn('href="/api/hassio_ingress/tok123/favicon.ico"', unauth_res["body"])
 
-                pin_res = runner.dispatch_http_request(
-                    store,
-                    gw,
-                    "POST",
-                    "/settings",
-                    headers=ing_hdrs,
-                    body_text=f"action=pin_login&pin={config.SETTINGS_PIN}",
-                )
-                self.assertEqual(pin_res["statusCode"], 303)
-                self.assertEqual(pin_res["headers"]["Location"], "/api/hassio_ingress/tok123/settings")
-                cookie_hdr = pin_res["headers"]["Set-Cookie"].split(";", 1)[0]
-                auth_ing_hdrs = {**ing_hdrs, "Cookie": cookie_hdr}
+                auth_ing_hdrs = {**ing_hdrs, "Cookie": f"{config.SETTINGS_COOKIE_NAME}={local_auth.create_session_token()}"}
 
                 ctrl_res = runner.dispatch_http_request(
-                    store, gw, "GET", "/settings", query_params={"tab": "control"}, headers=auth_ing_hdrs
+                    store, gw, "GET", "/settings", query_params={"tab": "control"}, headers=ing_hdrs, client_ip="172.30.32.2"
                 )
                 self.assertEqual(ctrl_res["statusCode"], 200)
                 self.assertIn('href="/api/hassio_ingress/tok123/settings?tab=profiles"', ctrl_res["body"])
@@ -800,7 +775,7 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                 )
                 self.assertEqual(set_ing["statusCode"], 200)
                 self.assertNotIn('target="_blank"', set_ing["body"])
-                self.assertNotIn('href="/api/hassio_ingress/tok123/api/v1/report?download=1"', set_ing["body"])
+                self.assertIn('href="/api/hassio_ingress/tok123/api/v1/report?download=1"', set_ing["body"])
 
                 self.assertEqual(config.TELEMETRY_TTL_DAYS, 7)
                 now_utc = datetime.now(timezone.utc)
@@ -978,7 +953,6 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
         import local_auth
         from storage_schema import SCHEMA_VERSION
 
-        self.assertFalse(local_auth.is_pin_enabled())
         self.assertEqual(SCHEMA_VERSION, 2)
 
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1103,8 +1077,10 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                 self.assertEqual(store.list_profile_usage("p_night"), ["Спальня"])
 
                 # Duplicate rename blocked (case-insensitive)
+                auth_hdrs = {"Cookie": f"{config.SETTINGS_COOKIE_NAME}={local_auth.create_session_token()}"}
                 r_dup = runner.dispatch_http_request(
                     store, gw, "POST", "/settings",
+                    headers=auth_hdrs,
                     body_text="action=profile_rename&device_id=bed&profile_id=p_night&new_profile_name=%D0%B4%D0%B5%D0%BD%D1%8C",
                 )
                 self.assertEqual(r_dup["statusCode"], 303)
@@ -1112,11 +1088,12 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                 self.assertEqual(store.get_profile("p_night")["profile_name"], "Ночь")
 
                 # Delete active profile clears rule.profile_id and reports detached room
-                r_ui = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "profiles", "device_id": "bed"})
+                r_ui = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "profiles", "device_id": "bed"}, headers=auth_hdrs)
                 self.assertIn("Используется: Спальня", r_ui["body"])
 
                 r_del = runner.dispatch_http_request(
                     store, gw, "POST", "/settings",
+                    headers=auth_hdrs,
                     body_text="action=delete_room_profile&device_id=bed&profile_id=p_night",
                 )
                 self.assertEqual(r_del["statusCode"], 303)
@@ -1189,6 +1166,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                     "GET",
                     "/settings",
                     query_params={"tab": tab, "device_id": "cab"},
+                    headers={"Cookie": f"{config.SETTINGS_COOKIE_NAME}={local_auth.create_session_token()}"},
                     cron_status={"last_cron_at": "2026-12-22T14:00:00Z", "last_cron_ok": True},
                 )
                 self.assertEqual(res["statusCode"], 200)
@@ -1214,6 +1192,62 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                         called_funcs.add(fn)
         self.assertEqual(sorted(called_funcs - js_funcs), [], f"Missing JS handlers: {sorted(called_funcs - js_funcs)}")
 
+
+    def test_v222_ha_auth_ingress_oauth_and_report_moved(self) -> None:
+        from urllib.parse import parse_qs, urlparse
+        with tempfile.TemporaryDirectory() as tmp:
+            store = local_storage.StateStore(Path(tmp) / "test_v222.db")
+            gw = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok")
+            try:
+                # 1. External IP without cookie -> 302 to HA /auth/authorize
+                r_ext = runner.dispatch_http_request(
+                    store, gw, "GET", "/settings",
+                    query_params={"tab": "control"},
+                    headers={"Host": "prana.example.com", "X-Forwarded-Proto": "https"},
+                    client_ip="192.168.1.50",
+                )
+                self.assertEqual(r_ext["statusCode"], 302)
+                loc = r_ext["headers"]["Location"]
+                qs = parse_qs(urlparse(loc).query)
+                self.assertEqual(qs["client_id"][0], "https://prana.example.com/")
+                self.assertEqual(qs["redirect_uri"][0], "https://prana.example.com/auth/callback")
+                state = qs["state"][0]
+
+                # 2. Spoofed Ingress from external IP -> blocked
+                r_spoof = runner.dispatch_http_request(
+                    store, gw, "GET", "/api/v1/rooms",
+                    headers={"X-Ingress-Path": "/api/hassio_ingress/fake", "X-Remote-User-Id": "admin"},
+                    client_ip="192.168.1.50",
+                )
+                self.assertEqual(r_spoof["statusCode"], 401)
+
+                # 3. Trusted Ingress IP (172.30.32.2) -> allowed
+                r_ing = runner.dispatch_http_request(
+                    store, gw, "GET", "/api/v1/rooms",
+                    headers={"X-Ingress-Path": "/api/hassio_ingress/tok123", "X-Remote-User-Id": "u1"},
+                    client_ip="172.30.32.2",
+                )
+                self.assertEqual(r_ing["statusCode"], 200)
+
+                # 4. OAuth callback sets HttpOnly cookie
+                with patch("runner.exchange_ha_auth_code", return_value=True) as ex_mock:
+                    r_cb = runner.dispatch_http_request(
+                        store, gw, "GET", "/auth/callback",
+                        query_params={"code": "ha_code_456", "state": state},
+                        headers={"Host": "prana.example.com", "X-Forwarded-Proto": "https"},
+                        client_ip="192.168.1.50",
+                    )
+                    self.assertEqual(r_cb["statusCode"], 302)
+                    self.assertEqual(r_cb["headers"]["Location"], "/settings?tab=control")
+                    self.assertIn("HttpOnly", r_cb["headers"]["Set-Cookie"])
+                    ex_mock.assert_called_once()
+
+                css_txt = (ADDON_DIR / "src" / "assets" / "app.css").read_text(encoding="utf-8")
+                self.assertIn("@media (max-width: 768px)", css_txt)
+            finally:
+                store.close()
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261222T2055Z-4f7c1e2a | tests/test_smoke.py | update ADDON_VERSION assertion to 2.0.21
+# BUILD_END: bld-20261223T1155Z-7d3e9a2c | tests/test_smoke.py | update tests for HA OAuth2/Ingress auth and report button move

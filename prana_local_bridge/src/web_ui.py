@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T2050Z-9a4e2c1d | prana_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261223T1155Z-7d3e9a2c | prana_local_bridge/src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -11,11 +11,9 @@ from automation import apply_prana_command
 from config import SUPPORTED_TIMEZONES
 from ha_client import DeviceGateway
 from local_auth import (
-    build_auth_cookie_header,
-    create_session_token,
+    build_ha_authorize_url,
     is_request_authenticated,
-    render_pin_login_page,
-    verify_pin,
+    render_auth_error_page,
 )
 from local_storage import (
     StateStore,
@@ -369,6 +367,7 @@ def _render_ha_pair_settings_tab(
       <h2>Резервное копирование настроек</h2>
       <div class="actions-row" style="margin-top:0;justify-content:space-between;gap:12px;">
         <a class="btn-link" href="/api/v1/settings/backup?download=1">Сохранить все настройки в файл</a>
+        <a class="btn-link" href="/api/v1/report?download=1">Скачать отчёт телеметрии (24 ч, .md)</a>
         <button type="button" class="btn-link" style="width:auto;margin-top:0;cursor:pointer;" onclick="var b=document.getElementById('restore-settings-box');b.style.display=(b.style.display==='none'?'block':'none');">Загрузить все настройки</button>
       </div>
       <div id="restore-settings-box" style="display:none;margin-top:12px;padding:12px;background:#fff8c5;border:1px solid #d4a72c;border-radius:8px;">
@@ -431,13 +430,16 @@ def handle_settings_get(
     query_params: dict[str, str],
     headers: dict[str, str],
     cron_status: dict[str, Any] | None = None,
+    client_ip: str = "",
 ) -> dict[str, Any]:
     base_path = extract_ingress_path(headers)
-    if not is_request_authenticated(headers):
+    if not is_request_authenticated(headers, client_ip=client_ip):
+        qs_pairs = [(k, v) for k, v in query_params.items() if k]
+        next_url = "/settings" + (("?" + urllib.parse.urlencode(qs_pairs)) if qs_pairs else "")
         return {
-            "statusCode": 200,
-            "headers": {"Content-Type": "text/html; charset=utf-8"},
-            "body": render_pin_login_page(base_path=base_path),
+            "statusCode": 302,
+            "headers": {"Location": build_ha_authorize_url(headers, next_url=next_url), "Content-Type": "text/plain; charset=utf-8"},
+            "body": "",
         }
 
     tab = str(query_params.get("tab") or "control").strip().lower()
@@ -853,30 +855,18 @@ def handle_settings_post(
     body_text: str,
     query_params: dict[str, str],
     headers: dict[str, str],
+    client_ip: str = "",
 ) -> dict[str, Any]:
     base_path = extract_ingress_path(headers)
     form = {k: v[0] if v else "" for k, v in urllib.parse.parse_qs(body_text or "", keep_blank_values=True).items()}
     action = str(form.get("action") or "").strip()
 
-    if action == "pin_login":
-        pin_val = str(form.get("pin") or "")
-        next_url = str(form.get("next") or "/settings")
-        if not next_url.startswith("/"):
-            next_url = "/settings"
-        if verify_pin(pin_val):
-            tok = create_session_token()
-            return _redirect(next_url, extra_headers={"Set-Cookie": build_auth_cookie_header(tok)}, base_path=base_path)
+    if not is_request_authenticated(headers, client_ip=client_ip):
+        login_url = build_ha_authorize_url(headers, next_url="/settings")
         return {
             "statusCode": 401,
             "headers": {"Content-Type": "text/html; charset=utf-8"},
-            "body": render_pin_login_page(error_msg="Неверный PIN-код", next_url=next_url, base_path=base_path),
-        }
-
-    if not is_request_authenticated(headers):
-        return {
-            "statusCode": 401,
-            "headers": {"Content-Type": "text/html; charset=utf-8"},
-            "body": render_pin_login_page(error_msg="Требуется авторизация", base_path=base_path),
+            "body": render_auth_error_page("Требуется авторизация через Home Assistant.", login_url=login_url, base_path=base_path),
         }
 
     tab = str(query_params.get("tab") or form.get("tab") or "control").strip().lower()
@@ -895,4 +885,4 @@ def handle_settings_post(
     if handler is not None:
         return handler(ctx)
     return ctx.redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261222T2050Z-9a4e2c1d | prana_local_bridge/src/web_ui.py | pass last_cron_at and active_tab to settings HTML
+# BUILD_END: bld-20261223T1155Z-7d3e9a2c | prana_local_bridge/src/web_ui.py | redirect unauthenticated GET to HA OAuth2, drop pin_login, move report button to Settings

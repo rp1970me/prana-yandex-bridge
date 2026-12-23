@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T2055Z-4f7c1e2a | tests/ui_e2e.py
+# FILE_BUILD: bld-20261223T1155Z-7d3e9a2c | tests/ui_e2e.py
 """Headless browser UI E2E smoke tests for Prana Local Bridge."""
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ if str(SRC_DIR) not in sys.path:
 
 os.environ.setdefault("DEBUG", "false")
 os.environ.setdefault("TZ_NAME", "Europe/Podgorica")
-os.environ.setdefault("SETTINGS_PIN", "")
 
 from playwright.sync_api import sync_playwright  # noqa: E402
 
@@ -64,7 +63,7 @@ def run_e2e() -> None:
         })
         store.upsert_rule("bed", local_storage.default_regulation_rule("bed", "Bedroom"))
         cron_status: dict[str, Any] = {"last_cron_at": "2026-12-22T12:00:00Z", "last_cron_ok": True}
-        with patch.object(config, "SETTINGS_PIN", ""), patch.object(local_auth, "SETTINGS_PIN", ""):
+        if True:
             handler_cls = runner.make_http_handler(store, gw, cron_status)
             server = ThreadingHTTPServer(("localhost", 0), handler_cls)
             port = server.server_address[1]
@@ -73,7 +72,9 @@ def run_e2e() -> None:
                 base_url = f"http://localhost:{port}"
                 with sync_playwright() as p:
                     browser = p.chromium.launch(headless=True)
-                    page = browser.new_page()
+                    ctx = browser.new_context()
+                    ctx.add_cookies([{"name": config.SETTINGS_COOKIE_NAME, "value": local_auth.create_session_token(), "url": base_url}])
+                    page = ctx.new_page()
                     page_errors: list[str] = []
                     console_errors: list[str] = []
                     bad_responses: list[str] = []
@@ -109,4 +110,4 @@ def run_e2e() -> None:
 if __name__ == "__main__":
     run_e2e()
     print("Prana UI E2E smoke test passed.")
-# BUILD_END: bld-20261222T2055Z-4f7c1e2a | tests/ui_e2e.py | fix .tabs selector and ha_client catalog keys in Playwright UI E2E
+# BUILD_END: bld-20261223T1155Z-7d3e9a2c | tests/ui_e2e.py | authenticate Playwright browser context via session cookie

@@ -1,5 +1,6 @@
-# FILE_BUILD: bld-20261222T1500Z-4b8d2f1a | prana_local_bridge/src/config.py
+# FILE_BUILD: bld-20261223T1155Z-7d3e9a2c | prana_local_bridge/src/config.py
 import hashlib
+import json
 import os
 import re
 from datetime import timedelta, timezone, tzinfo
@@ -7,7 +8,22 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 SECRET_KEY = os.environ.get("SECRET_KEY", "").strip()
-SETTINGS_PIN = os.environ.get("SETTINGS_PIN", "1234").strip()
+def _read_ha_public_url() -> str:
+    env_val = os.environ.get("HA_PUBLIC_URL", "").strip().rstrip("/")
+    if env_val:
+        return env_val
+    opts_path = Path("/data/options.json")
+    if opts_path.is_file():
+        try:
+            opts = json.loads(opts_path.read_text(encoding="utf-8"))
+            if isinstance(opts, dict) and opts.get("ha_public_url"):
+                return str(opts["ha_public_url"]).strip().rstrip("/")
+        except (OSError, json.JSONDecodeError, ValueError):
+            pass
+    return ""
+
+
+HA_PUBLIC_URL = _read_ha_public_url()
 DEBUG_MODE = os.environ.get("DEBUG", "false").lower() in ("true", "1", "yes", "on")
 
 HA_URL = (os.environ.get("HA_URL", "").strip() or "http://supervisor/core").rstrip("/")
@@ -106,4 +122,4 @@ def _load_addon_version() -> str:
 
 
 ADDON_VERSION = _load_addon_version()
-# BUILD_END: bld-20261222T1500Z-4b8d2f1a | prana_local_bridge/src/config.py | fallback ADDON_VERSION to assets sha256 fingerprint instead of static dev
+# BUILD_END: bld-20261223T1155Z-7d3e9a2c | prana_local_bridge/src/config.py | replace SETTINGS_PIN with HA_PUBLIC_URL option
