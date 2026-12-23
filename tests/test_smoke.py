@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1400Z-4d7e2a9c | tests/test_smoke.py
+# FILE_BUILD: bld-20261223T1445Z-5a9c3e2d | tests/test_smoke.py
 import base64
 import json
 import os
@@ -80,7 +80,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.23")
+        self.assertEqual(config.ADDON_VERSION, "2.0.24")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -1430,4 +1430,4 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261223T1400Z-4d7e2a9c | tests/test_smoke.py | add season and weather automation tests
+# BUILD_END: bld-20261223T1445Z-5a9c3e2d | tests/test_smoke.py | test outdoor sensor filtering and compact Season section in Settings

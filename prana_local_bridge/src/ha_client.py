@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1400Z-4d7e2a9c | prana_local_bridge/src/ha_client.py
+# FILE_BUILD: bld-20261223T1445Z-5a9c3e2d | prana_local_bridge/src/ha_client.py
 import base64
 import json
 import math
@@ -502,6 +502,11 @@ class DeviceGateway:
         ]
         prana_devices.sort(key=lambda x: x["name"].lower())
         co2_devices.sort(key=lambda x: x["name"].lower())
+        entity_cat_by_id = {
+            str(ent.get("entity_id") or ""): str(ent.get("entity_category") or "").strip().lower()
+            for ent in entities
+            if ent.get("entity_id")
+        }
         weather_entities: list[dict[str, Any]] = []
         temperature_sensors: list[dict[str, Any]] = []
         for eid, st_obj in sorted(states_by_id.items()):
@@ -525,7 +530,12 @@ class DeviceGateway:
                 )
             elif eid.startswith("sensor."):
                 dclass = str(attrs.get("device_class") or "").strip().lower()
-                if dclass == "temperature" or eid.endswith("_temperature"):
+                unit = str(attrs.get("unit_of_measurement") or "").strip()
+                ecat = str(attrs.get("entity_category") or entity_cat_by_id.get(eid) or "").strip().lower()
+                low_eid = eid.lower()
+                is_sys = any(tok in low_eid for tok in ("cpu_", "_cpu", "processor", "battery_", "_battery", "inside_"))
+                unit_ok = (not unit) or (unit in ("°C", "°F", "C", "F", "K", "℃", "℉"))
+                if dclass == "temperature" and unit_ok and ecat not in ("diagnostic", "config") and not is_sys:
                     avail = _is_state_available(st_obj)
                     temperature_sensors.append(
                         {
@@ -733,4 +743,4 @@ def read_outdoor_temperature(
             return None, "unavailable"
         return round(val, 2), "ok"
     return None, "disabled"
-# BUILD_END: bld-20261223T1400Z-4d7e2a9c | prana_local_bridge/src/ha_client.py | add weather_entities/temperature_sensors catalog, winter_switch control, and read_outdoor_temperature
+# BUILD_END: bld-20261223T1445Z-5a9c3e2d | prana_local_bridge/src/ha_client.py | filter temperature_sensors to valid outdoor/climate sensors

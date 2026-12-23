@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1400Z-4d7e2a9c | prana_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261223T1445Z-5a9c3e2d | prana_local_bridge/src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -369,31 +369,24 @@ def _render_ha_pair_settings_tab(
     s_cfg = store.get_season_config() if hasattr(store, "get_season_config") else {}
     season_dates_card = f"""
     <div class="card" style="margin-top:12px;">
-      <h2>Сезонные диапазоны дат (ММ-ДД)</h2>
-      <p class="hint" style="margin-top:0;">Используются, когда на вкладке «Управление» выбран режим сезона <b>Авто</b>.</p>
+      <h2>Сезон</h2>
       <form method="post" action="/settings?tab=settings">
         <input type="hidden" name="action" value="save_season_dates">
         <input type="hidden" name="device_id" value="{html.escape(req_clean or '__all__', quote=True)}">
-        <div class="grid2">
-          <div class="field-row">
-            <label for="inp-ws">Зима: с (ММ-ДД)</label>
-            <input type="text" id="inp-ws" name="winter_start" placeholder="10-15" value="{html.escape(str(s_cfg.get('winter_start') or ''), quote=True)}">
+        <div class="season-rows">
+          <div class="season-row">
+            <span class="season-lbl">Зима</span>
+            <input type="text" id="inp-ws" name="winter_start" aria-label="Зима с" placeholder="ММ-ДД" value="{html.escape(str(s_cfg.get('winter_start') or ''), quote=True)}">
+            <input type="text" id="inp-we" name="winter_end" aria-label="Зима по" placeholder="ММ-ДД" value="{html.escape(str(s_cfg.get('winter_end') or ''), quote=True)}">
           </div>
-          <div class="field-row">
-            <label for="inp-we">Зима: по (ММ-ДД)</label>
-            <input type="text" id="inp-we" name="winter_end" placeholder="04-14" value="{html.escape(str(s_cfg.get('winter_end') or ''), quote=True)}">
-          </div>
-          <div class="field-row">
-            <label for="inp-ss">Лето: с (ММ-ДД)</label>
-            <input type="text" id="inp-ss" name="summer_start" placeholder="04-15" value="{html.escape(str(s_cfg.get('summer_start') or ''), quote=True)}">
-          </div>
-          <div class="field-row">
-            <label for="inp-se">Лето: по (ММ-ДД)</label>
-            <input type="text" id="inp-se" name="summer_end" placeholder="10-14" value="{html.escape(str(s_cfg.get('summer_end') or ''), quote=True)}">
+          <div class="season-row">
+            <span class="season-lbl">Лето</span>
+            <input type="text" id="inp-ss" name="summer_start" aria-label="Лето с" placeholder="ММ-ДД" value="{html.escape(str(s_cfg.get('summer_start') or ''), quote=True)}">
+            <input type="text" id="inp-se" name="summer_end" aria-label="Лето по" placeholder="ММ-ДД" value="{html.escape(str(s_cfg.get('summer_end') or ''), quote=True)}">
           </div>
         </div>
         <div class="actions-row">
-          <button type="submit" class="btn-primary">Сохранить диапазоны</button>
+          <button type="submit" class="btn-primary">Сохранить</button>
         </div>
       </form>
     </div>
@@ -1020,4 +1013,4 @@ def handle_settings_post(
     if handler is not None:
         return handler(ctx)
     return ctx.redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261223T1400Z-4d7e2a9c | prana_local_bridge/src/web_ui.py | wire Weather tab, global season switch, and season date ranges
+# BUILD_END: bld-20261223T1445Z-5a9c3e2d | prana_local_bridge/src/web_ui.py | compact Season section with Winter/Summer rows in Settings
