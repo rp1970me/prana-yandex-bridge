@@ -1,0 +1,12 @@
+{
+  "build_id": "bld-20261225T1125Z-7a9c4e2b",
+  "version": "",
+  "branch": "local",
+  "commit_message": "bld-20261225T1125Z-7a9c4e2b: cache pip and Playwright Chromium in CI gate and add deploy_build.ps1",
+  "files": [
+    ".github/workflows/deploy.yml",
+    "deploy_build.ps1",
+    "build_manifest.json"
+  ],
+  "post_deploy": ""
+}
