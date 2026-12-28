@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261228T0650Z-9c4e2a1f | tests/test_smoke.py
+# FILE_BUILD: bld-20261228T0700Z-4e7b2a1c | tests/test_smoke.py
 import base64
 import json
 import os
@@ -1455,9 +1455,8 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
         m_slp2.assert_not_called()
 
         # 2. in_window_auto_on & cycle_start use CO2-based start speed + window override logging + horizontal settings buttons
-        with tempfile.TemporaryDirectory() as tmp:
-            with unittest.mock.patch.object(local_storage, "LOCAL_LOG_DIR", Path(tmp)):
-                store = local_storage.StateStore(os.path.join(tmp, "prana_v225.db"))
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(local_storage, "LOCAL_LOG_DIR", Path(tmp)):
+            store = local_storage.StateStore(os.path.join(tmp, "prana_v225.db"))
             try:
                 store.upsert_device_state("bed", {
                     "device_name": "Спальня",
@@ -1512,4 +1511,4 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261228T0650Z-9c4e2a1f | tests/test_smoke.py | test call_service retry, CO2 start speed, window override log, and settings buttons
+# BUILD_END: bld-20261228T0700Z-4e7b2a1c | tests/test_smoke.py | fix LOCAL_LOG_DIR mock scope in test_v225

@@ -1,13 +1,9 @@
 {
-  "build_id": "bld-20261228T0650Z-9c4e2a1f",
+  "build_id": "bld-20261228T0700Z-4e7b2a1c",
   "version": "2.0.25",
   "branch": "local",
-  "commit_message": "bld-20261228T0650Z-9c4e2a1f: v2.0.25 add call_service retry, CO2-based start speed, window override log, and horizontal settings buttons",
+  "commit_message": "bld-20261228T0700Z-4e7b2a1c: v2.0.25 fix LOCAL_LOG_DIR mock scope in smoke test",
   "files": [
-    "prana_local_bridge/config.yaml",
-    "prana_local_bridge/src/ha_client.py",
-    "prana_local_bridge/src/automation.py",
-    "prana_local_bridge/src/web_ui.py",
     "tests/test_smoke.py",
     "build_manifest.json"
   ],
