@@ -1,10 +1,14 @@
 {
-  "build_id": "bld-20261225T1150Z-4d2e9b1a",
-  "version": "",
+  "build_id": "bld-20261228T0650Z-9c4e2a1f",
+  "version": "2.0.25",
   "branch": "local",
-  "commit_message": "bld-20261225T1150Z-4d2e9b1a: clean error output in deploy_build.ps1 and infra manifest",
+  "commit_message": "bld-20261228T0650Z-9c4e2a1f: v2.0.25 add call_service retry, CO2-based start speed, window override log, and horizontal settings buttons",
   "files": [
-    "deploy_build.ps1",
+    "prana_local_bridge/config.yaml",
+    "prana_local_bridge/src/ha_client.py",
+    "prana_local_bridge/src/automation.py",
+    "prana_local_bridge/src/web_ui.py",
+    "tests/test_smoke.py",
     "build_manifest.json"
   ],
   "post_deploy": ""

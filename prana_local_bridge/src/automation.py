@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1400Z-4d7e2a9c | prana_local_bridge/src/automation.py
+# FILE_BUILD: bld-20261228T0650Z-9c4e2a1f | prana_local_bridge/src/automation.py
 import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -482,6 +482,25 @@ def _in_window_close_grace(now_local: datetime, window_end: str, grace_minutes: 
     return 0 <= elapsed < int(grace_minutes)
 
 
+def resolve_start_speed_for_co2(
+    rule: dict[str, Any],
+    co2_val: float | None,
+    *,
+    prev_level: str | None = None,
+) -> str:
+    if co2_val is None or co2_val <= 0:
+        return "quiet"
+    lvl = compute_co2_level(
+        co2_val,
+        prev_level=prev_level,
+        yellow_ppm=rule["yellow_ppm"],
+        red_ppm=rule["red_ppm"],
+        black_ppm=rule.get("black_ppm", CO2_BLACK_PPM),
+        hysteresis_ppm=rule["hysteresis_ppm"],
+    )
+    return _target_speed_for_rule(lvl, rule) or "quiet"
+
+
 def _calc_fact_level(run: _PranaCronRun, co2_val: float | None, rule_override: dict[str, Any] | None = None) -> str | None:
     if co2_val is None or co2_val <= 0:
         return run.prev_sensor_level
@@ -684,11 +703,12 @@ def _handle_in_window_inactive(run: _PranaCronRun) -> tuple[int, int, int, int]:
         },
     )
     if run.auto_enabled and not run.cur_on:
+        start_speed = resolve_start_speed_for_co2(run.rule, co2_val, prev_level=run.prev_sensor_level)
         on_res = apply_prana_command(
-            run.store, run.gateway, run.dev_id, is_on=True, speed="quiet", catalog=run.catalog, bound_active=run.bound_active
+            run.store, run.gateway, run.dev_id, is_on=True, speed=start_speed, catalog=run.catalog, bound_active=run.bound_active
         )
         ok_on = bool(on_res.get("ok"))
-        append_log("in_window_auto_on", {"device_id": run.dev_id, "speed": "quiet", "ok": ok_on}, level="info" if ok_on else "warn")
+        append_log("in_window_auto_on", {"device_id": run.dev_id, "speed": start_speed, "ok": ok_on}, level="info" if ok_on else "warn")
         if ok_on:
             run.store.append_telemetry_point(
                 run.dev_id,
@@ -697,8 +717,8 @@ def _handle_in_window_inactive(run: _PranaCronRun) -> tuple[int, int, int, int]:
                     "co2_ppm": co2_val,
                     "temperature_c": run.ha_tel.get("temperature"),
                     "humidity_pct": run.ha_tel.get("humidity"),
-                    "target_speed": "quiet",
-                    "applied_speed": "quiet",
+                    "target_speed": start_speed,
+                    "applied_speed": start_speed,
                     "is_on": True,
                     "mini_heater": run.cur_heater,
                     "defrost": False,
@@ -1078,4 +1098,4 @@ def run_cron_cycle(
         "passive": passive,
         "ts": _to_iso_utc(now_utc),
     }
-# BUILD_END: bld-20261223T1400Z-4d7e2a9c | prana_local_bridge/src/automation.py | integrate weather heater/winter hysteresis, speed limit/comfort shifts, and black_ppm override
+# BUILD_END: bld-20261228T0650Z-9c4e2a1f | prana_local_bridge/src/automation.py | choose in_window_auto_on start speed by current CO2 zone

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1445Z-5a9c3e2d | tests/test_smoke.py
+# FILE_BUILD: bld-20261228T0650Z-9c4e2a1f | tests/test_smoke.py
 import base64
 import json
 import os
@@ -80,7 +80,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.24")
+        self.assertEqual(config.ADDON_VERSION, "2.0.25")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -1428,6 +1428,88 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                 store.close()
 
 
+    def test_v225_retry_start_speed_window_log_and_settings_buttons(self) -> None:
+        import ha_client
+        import local_auth
+        import local_storage
+        import automation
+        import runner
+        import time as _time
+        import urllib.parse
+
+        # 1. call_service retries on 500 and timeout (0), no retry on 400
+        gw = ha_client.DeviceGateway("http://ha.local:8123", "tok")
+        seq = [(500, {"error": "err"}), (0, {"error": "timeout"}), (200, {"ok": True})]
+        with unittest.mock.patch.object(gw, "_rest_json", side_effect=seq) as m_rest, unittest.mock.patch.object(_time, "sleep") as m_slp:
+            ok, meta = gw.call_service("fan", "turn_on", {"entity_id": "fan.bed_supply", "percentage": 70})
+        self.assertTrue(ok)
+        self.assertEqual(meta["attempts"], 3)
+        self.assertEqual(m_rest.call_count, 3)
+        self.assertEqual(m_slp.call_count, 2)
+
+        with unittest.mock.patch.object(gw, "_rest_json", return_value=(400, {"error": "bad"})) as m_bad, unittest.mock.patch.object(_time, "sleep") as m_slp2:
+            ok_bad, meta_bad = gw.call_service("fan", "turn_on", {"entity_id": "fan.bed_supply"})
+        self.assertFalse(ok_bad)
+        self.assertEqual(meta_bad["attempts"], 1)
+        self.assertEqual(m_bad.call_count, 1)
+        m_slp2.assert_not_called()
+
+        # 2. in_window_auto_on & cycle_start use CO2-based start speed + window override logging + horizontal settings buttons
+        with tempfile.TemporaryDirectory() as tmp:
+            with unittest.mock.patch.object(local_storage, "LOCAL_LOG_DIR", Path(tmp)):
+                store = local_storage.StateStore(os.path.join(tmp, "prana_v225.db"))
+            try:
+                store.upsert_device_state("bed", {
+                    "device_name": "Спальня",
+                    "prana_ha_device_id": "p_bed",
+                    "sensor_ha_device_id": "s_bed",
+                    "entity_mapping": {"supply_fan": "fan.bed_supply", "co2_sensor": "sensor.bed_co2"},
+                    "is_on": False,
+                    "speed": "quiet",
+                    "auto_co2": True,
+                })
+                rule = store.get_or_default_rule("bed", device_name="Спальня", ensure_row=True)
+                rule.update({"window_start": "00:00", "window_end": "23:59", "yellow_ppm": 750.0, "red_ppm": 1100.0, "speed_green": "low", "speed_yellow": "medium", "speed_red": "high"})
+                store.upsert_rule("bed", rule)
+
+                fake_states = [
+                    {"entity_id": "fan.bed_supply", "state": "off", "attributes": {"percentage": 10}},
+                    {"entity_id": "sensor.bed_co2", "state": "1050", "attributes": {}},
+                ]
+                gw_cron = ha_client.DeviceGateway("http://ha.local:8123", "tok")
+                with unittest.mock.patch.object(gw_cron, "get_states", return_value=fake_states), unittest.mock.patch.object(gw_cron, "list_available_devices", return_value={"pranas": [], "sensors": []}), unittest.mock.patch.object(
+                    gw_cron, "call_service", return_value=(True, {"status": 200, "elapsed_ms": 1.0, "resp": {}})
+                ) as m_call:
+                    automation.run_cron_cycle(store, gw_cron)
+                self.assertTrue(any(c.args[2].get("percentage") == 50 for c in m_call.call_args_list))
+
+                store.upsert_device_state("bed", {"is_on": False, "co2_ppm": 1150.0, "co2_level": "red"})
+                tok = local_auth.create_session_token()
+                hdrs = {"Cookie": f"{config.SETTINGS_COOKIE_NAME}={tok}"}
+                with unittest.mock.patch.object(gw_cron, "list_available_devices", return_value={"pranas": [], "sensors": []}), unittest.mock.patch.object(
+                    gw_cron, "call_service", return_value=(True, {"status": 200, "elapsed_ms": 1.0, "resp": {}})
+                ) as m_call2:
+                    cs_res = runner.dispatch_http_request(
+                        store, gw_cron, "POST", "/settings",
+                        headers=hdrs,
+                        body_text=urllib.parse.urlencode({"action": "control_modes", "device_id": "bed", "mode_cmd": "cycle_start"}),
+                    )
+                self.assertEqual(cs_res["statusCode"], 303)
+                self.assertTrue(any(c.args[2].get("percentage") == 70 for c in m_call2.call_args_list))
+
+                logs = local_storage.read_recent_logs(tail=50)
+                self.assertTrue(any(e.get("event") == "prana_window_override" and (e.get("details") or {}).get("action") == "cycle_start" for e in logs))
+
+                set_res = runner.dispatch_http_request(store, gw_cron, "GET", "/settings", query_params={"tab": "settings"}, headers=hdrs)
+                self.assertEqual(set_res["statusCode"], 200)
+                self.assertIn("Сохранить настройки", set_res["body"])
+                self.assertIn("Загрузить настройки", set_res["body"])
+                self.assertIn("Отчёт телеметрии", set_res["body"])
+                self.assertIn("flex-wrap:nowrap", set_res["body"])
+            finally:
+                store.close()
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261223T1445Z-5a9c3e2d | tests/test_smoke.py | test outdoor sensor filtering and compact Season section in Settings
+# BUILD_END: bld-20261228T0650Z-9c4e2a1f | tests/test_smoke.py | test call_service retry, CO2 start speed, window override log, and settings buttons

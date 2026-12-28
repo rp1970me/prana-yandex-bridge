@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1445Z-5a9c3e2d | prana_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261228T0650Z-9c4e2a1f | prana_local_bridge/src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Callable
 from typing import Any
 
-from automation import apply_prana_command
+from automation import apply_prana_command, resolve_start_speed_for_co2
 from config import SUPPORTED_TIMEZONES
 from ha_client import DeviceGateway
 from local_auth import (
@@ -19,6 +19,7 @@ from local_storage import (
     normalize_mmdd,
     resolve_effective_season,
     StateStore,
+    append_log,
     compute_next_window_boundary_utc,
     device_row_to_ui_dict,
 )
@@ -396,10 +397,10 @@ def _render_ha_pair_settings_tab(
     backup_card = """
     <div class="card" style="margin-top:12px;">
       <h2>Резервное копирование настроек</h2>
-      <div class="actions-row" style="margin-top:0;justify-content:space-between;gap:12px;">
-        <a class="btn-link" href="/api/v1/settings/backup?download=1">Сохранить все настройки в файл</a>
-        <a class="btn-link" href="/api/v1/report?download=1">Скачать отчёт телеметрии (24 ч, .md)</a>
-        <button type="button" class="btn-link" style="width:auto;margin-top:0;cursor:pointer;" onclick="var b=document.getElementById('restore-settings-box');b.style.display=(b.style.display==='none'?'block':'none');">Загрузить все настройки</button>
+      <div class="actions-row" style="margin-top:0;justify-content:space-between;gap:8px;flex-wrap:nowrap;">
+        <a class="btn-link" style="flex:1;text-align:center;white-space:nowrap;" href="/api/v1/settings/backup?download=1">Сохранить настройки</a>
+        <button type="button" class="btn-link" style="flex:1;width:auto;margin-top:0;cursor:pointer;text-align:center;white-space:nowrap;" onclick="var b=document.getElementById('restore-settings-box');b.style.display=(b.style.display==='none'?'block':'none');">Загрузить настройки</button>
+        <a class="btn-link" style="flex:1;text-align:center;white-space:nowrap;" href="/api/v1/report?download=1">Отчёт телеметрии</a>
       </div>
       <div id="restore-settings-box" style="display:none;margin-top:12px;padding:12px;background:#fff8c5;border:1px solid #d4a72c;border-radius:8px;">
         <form method="post" action="/settings?tab=settings" class="inline-form" onsubmit="return submitAllSettingsRestore(this);">
@@ -740,10 +741,26 @@ def _post_control_modes(ctx: _PostCtx) -> dict[str, Any]:
                 "window_override_until": until_dt.strftime("%Y-%m-%dT%H:%M:%SZ") if until_dt else None,
             },
         )
+        until_iso = until_dt.strftime("%Y-%m-%dT%H:%M:%SZ") if until_dt else None
+        start_speed: str | None = None
         if mode_cmd == "cycle_start" and not bool(dev_row.get("is_on")):
-            apply_prana_command(ctx.store, ctx.gateway, ctx.dev_id, is_on=True, speed="quiet", manual=False)
+            start_speed = resolve_start_speed_for_co2(
+                rule,
+                dev_row.get("co2_ppm"),
+                prev_level=dev_row.get("co2_level"),
+            )
+            apply_prana_command(ctx.store, ctx.gateway, ctx.dev_id, is_on=True, speed=start_speed, manual=False)
         elif mode_cmd == "cycle_stop" and bool(dev_row.get("is_on")):
             apply_prana_command(ctx.store, ctx.gateway, ctx.dev_id, is_on=False, manual=False)
+        log_payload: dict[str, Any] = {
+            "device_id": ctx.dev_id,
+            "action": mode_cmd,
+            "mode": ov_mode,
+            "until": until_iso,
+        }
+        if start_speed is not None:
+            log_payload["speed"] = start_speed
+        append_log("prana_window_override", log_payload)
         msg_txt = "Цикл запущен досрочно" if mode_cmd == "cycle_start" else "Цикл завершён досрочно"
         return ctx.redir(f"/settings?tab=control&device_id={urllib.parse.quote(ctx.dev_id)}&kind=ok&msg={urllib.parse.quote(msg_txt)}")
     return ctx.redir(f"/settings?tab=control&device_id={urllib.parse.quote(ctx.dev_id)}")
@@ -761,16 +778,19 @@ def _post_window_override(ctx: _PostCtx) -> dict[str, Any]:
         until_dt = compute_next_window_boundary_utc(
             now_local, str(rule.get("window_start") or ""), str(rule.get("window_end") or ""), target_boundary=target_b
         )
+        until_iso = until_dt.strftime("%Y-%m-%dT%H:%M:%SZ") if until_dt else None
         ctx.store.upsert_lookahead_state(
             ctx.dev_id,
             {
                 **lh,
                 "window_override_mode": mode,
-                "window_override_until": until_dt.strftime("%Y-%m-%dT%H:%M:%SZ") if until_dt else None,
+                "window_override_until": until_iso,
             },
         )
+        append_log("prana_window_override", {"device_id": ctx.dev_id, "action": "window_override", "mode": mode, "until": until_iso})
     else:
         ctx.store.upsert_lookahead_state(ctx.dev_id, {**lh, "window_override_mode": "", "window_override_until": None})
+        append_log("prana_window_override", {"device_id": ctx.dev_id, "action": "window_override", "mode": "clear", "until": None})
     return ctx.redir(f"/settings?tab=control&device_id={urllib.parse.quote(ctx.dev_id)}&kind=ok&msg={urllib.parse.quote('Режим окна обновлён')}")
 
 
@@ -1013,4 +1033,4 @@ def handle_settings_post(
     if handler is not None:
         return handler(ctx)
     return ctx.redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261223T1445Z-5a9c3e2d | prana_local_bridge/src/web_ui.py | compact Season section with Winter/Summer rows in Settings
+# BUILD_END: bld-20261228T0650Z-9c4e2a1f | prana_local_bridge/src/web_ui.py | align settings buttons, log window override, and use CO2 start speed
