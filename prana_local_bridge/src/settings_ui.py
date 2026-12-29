@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1640Z-4c8e1d9a | prana_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/settings_ui.py
 import html
 import json
 from pathlib import Path
@@ -1343,4 +1343,4 @@ def _render_weather_tab(
     </div>
     """
 
-# BUILD_END: bld-20261229T1640Z-4c8e1d9a | prana_local_bridge/src/settings_ui.py | point profiles and weather forms to Settings Hub sections
+# BUILD_END: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/settings_ui.py | update profiles and weather form actions to Settings Hub sections

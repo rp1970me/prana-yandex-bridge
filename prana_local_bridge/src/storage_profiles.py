@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/storage_profiles.py
+# FILE_BUILD: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/storage_profiles.py
 import json
 import re
 import sqlite3
@@ -551,7 +551,7 @@ class _ProfilesRulesMixin:
                 tuple(row_map[c] for c in use_cols),
             )
 
-    def import_all_settings_backup(self, raw_text: str, *, preserve_instance_name: bool = False) -> dict[str, int]:
+    def import_all_settings_backup(self, raw_text: str, *, preserve_instance_name: bool = True) -> dict[str, int]:
         s = str(raw_text or "").strip()
         if not s:
             raise ValueError("Файл настроек пуст.")
@@ -570,10 +570,6 @@ class _ProfilesRulesMixin:
         now_iso = _to_utc_iso()
         with self._lock:
             conn = self._get_conn()
-            prev_inst_name = None
-            if preserve_instance_name:
-                r_in = conn.execute("SELECT value FROM local_settings WHERE key = 'instance_name'").fetchone()
-                prev_inst_name = str(r_in["value"]) if r_in is not None else None
             with conn:
                 conn.execute("DELETE FROM prana_co2_regulation_rules")
                 conn.execute("DELETE FROM prana_device_states")
@@ -581,16 +577,13 @@ class _ProfilesRulesMixin:
 
                 for k, v in local_settings.items():
                     key_s = str(k or "").strip()
-                    if not key_s or (preserve_instance_name and key_s == "instance_name"):
+                    if not key_s:
+                        continue
+                    if preserve_instance_name and key_s == "instance_name":
                         continue
                     conn.execute(
                         "INSERT OR REPLACE INTO local_settings(key, value, updated_at) VALUES (?, ?, ?)",
                         (key_s, "" if v is None else str(v), now_iso),
-                    )
-                if preserve_instance_name and prev_inst_name is not None:
-                    conn.execute(
-                        "INSERT OR REPLACE INTO local_settings(key, value, updated_at) VALUES ('instance_name', ?, ?)",
-                        (prev_inst_name, now_iso),
                     )
 
                 self._bulk_restore_table_locked(conn, "prana_device_states", devices, now_iso)
@@ -612,4 +605,4 @@ class _ProfilesRulesMixin:
             "rules": len(rules),
         }
 
-# BUILD_END: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/storage_profiles.py | support preserve_instance_name in import_all_settings_backup
+# BUILD_END: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/storage_profiles.py | support preserve_instance_name in import_all_settings_backup

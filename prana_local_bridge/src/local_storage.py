@@ -1,23 +1,23 @@
-# FILE_BUILD: bld-20261229T1640Z-4c8e1d9a | prana_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/local_storage.py
+import ipaddress
 import json
 import math
 import os
 import re
-import sqlite3
-import hashlib
-import ipaddress
 import secrets
 import socket
+import sqlite3
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 
 from config import DEBUG_MODE, INSTANCE_NAME, LOCAL_DB_PATH, LOCAL_LOG_DIR
 from storage_devices import _DevicesMixin
 from storage_helpers import (
+    parse_utc_dt,
     _opt_bool_int,
     _opt_float,
     _opt_int,
@@ -89,7 +89,7 @@ DEFAULT_LOCAL_DB_PATH = os.environ.get("LOCAL_DB_PATH", "/data/prana_local.db")
 
 
 class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMixin):
-    """Thread-safe SQLite WAL state store for autonomous local operation."""
+    """Thread-safe SQLite WAL state store with thread-local connections."""
 
     def __init__(self, db_path: str | Path = DEFAULT_LOCAL_DB_PATH) -> None:
         self.db_path = Path(db_path)
@@ -98,9 +98,7 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
         self._conns: dict[int, tuple[threading.Thread, sqlite3.Connection]] = {}
         self._local = threading.local()
         self._mem_conn: sqlite3.Connection | None = None
-        if str(self.db_path) != ":memory:":
-            self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        else:
+        if str(self.db_path) == ":memory:":
             self._mem_conn = self._open_connection()
         self.init_schema()
 
@@ -120,6 +118,8 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
 
     def _open_connection(self) -> sqlite3.Connection:
         self._prune_dead_connections()
+        if str(self.db_path) != ":memory:":
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=15.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL;")
@@ -147,10 +147,6 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
             self._local.conn = conn
         return conn
 
-    @property
-    def _conn(self) -> sqlite3.Connection:
-        return self._get_conn()
-
     def close_thread_connection(self) -> None:
         if self._mem_conn is not None:
             return
@@ -160,7 +156,9 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
             thr = threading.current_thread()
             tid = thr.ident or id(thr)
             with self._conns_lock:
-                self._conns.pop(tid, None)
+                cur = self._conns.get(tid)
+                if cur is not None and cur[1] is conn:
+                    del self._conns[tid]
             try:
                 conn.close()
             except sqlite3.Error:
@@ -168,16 +166,17 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
 
     def close(self) -> None:
         with self._lock:
+            conns_to_close: list[sqlite3.Connection] = []
             with self._conns_lock:
-                conns_to_close = [c for _t, c in self._conns.values()]
+                conns_to_close = [c for _, c in self._conns.values()]
                 self._conns.clear()
             if self._mem_conn is not None and self._mem_conn not in conns_to_close:
                 conns_to_close.append(self._mem_conn)
             self._mem_conn = None
-            self._local = threading.local()
-            for conn in conns_to_close:
+            self._local.conn = None
+            for i, conn in enumerate(conns_to_close):
                 try:
-                    if str(self.db_path) != ":memory:":
+                    if i == 0 and str(self.db_path) != ":memory:":
                         conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
                 except sqlite3.Error:
                     pass
@@ -328,7 +327,6 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
         return self.get_weather_config()
 
 
-
     def list_trusted_controllers(self) -> list[dict[str, Any]]:
         with self._lock:
             conn = self._get_conn()
@@ -398,6 +396,7 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
         if not cidrs:
             cidrs = [{"cidr": "192.168.1.0/24", "enabled": False}]
         now_s = _to_utc_iso()
+        ip_s = str(controller_ip or "").strip()
         with self._lock:
             conn = self._get_conn()
             with conn:
@@ -412,24 +411,22 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
                         controller_ip = CASE WHEN excluded.controller_ip != '' THEN excluded.controller_ip ELSE trusted_controllers.controller_ip END,
                         expires_at = excluded.expires_at
                     """,
-                    (clean_kid, clean_pub, json.dumps(cidrs, ensure_ascii=False), str(label or "").strip(), str(controller_ip or "").strip(), expires_at, now_s),
+                    (clean_kid, clean_pub, json.dumps(cidrs, ensure_ascii=False), str(label or "").strip(), ip_s, expires_at, now_s),
                 )
         return self.get_trusted_controller(clean_kid) or {}
 
     def update_controller_cidrs(self, kid: str, allowed_cidrs: Any) -> dict[str, Any] | None:
         clean_kid = str(kid or "").strip()
-        if not clean_kid:
+        if not clean_kid or self.get_trusted_controller(clean_kid) is None:
             return None
         cidrs = normalize_cidr_entries(allowed_cidrs)
         with self._lock:
             conn = self._get_conn()
             with conn:
-                cur = conn.execute(
+                conn.execute(
                     "UPDATE trusted_controllers SET allowed_cidrs_json = ? WHERE kid = ?",
                     (json.dumps(cidrs, ensure_ascii=False), clean_kid),
                 )
-                if cur.rowcount == 0:
-                    return None
         return self.get_trusted_controller(clean_kid)
 
     def delete_trusted_controller(self, kid: str) -> bool:
@@ -451,98 +448,167 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
             conn = self._get_conn()
             with conn:
                 conn.execute("DELETE FROM auth_jti_replay WHERE expires_at < ?", (now_ts,))
-                try:
-                    conn.execute(
-                        "INSERT INTO auth_jti_replay (jti, expires_at) VALUES (?, ?)",
-                        (clean_jti, int(expires_at)),
-                    )
-                    return True
-                except sqlite3.IntegrityError:
+                row = conn.execute("SELECT jti FROM auth_jti_replay WHERE jti = ?", (clean_jti,)).fetchone()
+                if row is not None:
                     return False
+                conn.execute(
+                    "INSERT INTO auth_jti_replay (jti, expires_at) VALUES (?, ?)",
+                    (clean_jti, int(expires_at)),
+                )
+                return True
 
     def create_handoff_ticket(self, kid: str, ttl_sec: int = 30) -> str:
-        raw_ticket = secrets.token_urlsafe(32)
-        t_hash = hashlib.sha256(raw_ticket.encode("utf-8")).hexdigest()
+        ticket = secrets.token_urlsafe(24)
         now_ts = int(time.time())
-        exp_ts = now_ts + max(10, min(120, int(ttl_sec)))
+        exp = now_ts + max(10, min(120, int(ttl_sec)))
         with self._lock:
             conn = self._get_conn()
             with conn:
                 conn.execute("DELETE FROM auth_handoff_tickets WHERE expires_at < ?", (now_ts,))
                 conn.execute(
-                    "INSERT INTO auth_handoff_tickets (ticket_hash, kid, expires_at, created_at) VALUES (?, ?, ?, ?)",
-                    (t_hash, str(kid or "").strip(), exp_ts, _to_utc_iso()),
+                    "INSERT INTO auth_handoff_tickets (ticket, kid, expires_at) VALUES (?, ?, ?)",
+                    (ticket, str(kid or "").strip(), exp),
                 )
-        return raw_ticket
+        return ticket
 
-    def consume_handoff_ticket(self, raw_ticket: str) -> str | None:
-        tok = str(raw_ticket or "").strip()
-        if not tok:
+    def consume_handoff_ticket(self, ticket: str) -> str | None:
+        clean_t = str(ticket or "").strip()
+        if not clean_t:
             return None
-        t_hash = hashlib.sha256(tok.encode("utf-8")).hexdigest()
         now_ts = int(time.time())
         with self._lock:
             conn = self._get_conn()
             with conn:
                 conn.execute("DELETE FROM auth_handoff_tickets WHERE expires_at < ?", (now_ts,))
                 row = conn.execute(
-                    "SELECT kid, expires_at FROM auth_handoff_tickets WHERE ticket_hash = ?",
-                    (t_hash,),
+                    "SELECT kid, expires_at FROM auth_handoff_tickets WHERE ticket = ?",
+                    (clean_t,),
                 ).fetchone()
-                if not row:
+                if row is None:
                     return None
-                conn.execute("DELETE FROM auth_handoff_tickets WHERE ticket_hash = ?", (t_hash,))
+                conn.execute("DELETE FROM auth_handoff_tickets WHERE ticket = ?", (clean_t,))
                 if int(row["expires_at"]) < now_ts:
                     return None
                 return str(row["kid"] or "")
 
     def create_pair_code(self, ttl_sec: int = 120) -> tuple[str, int]:
-        code = f"{secrets.randbelow(1000000):06d}"
-        c_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
+        code = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8))
         now_ts = int(time.time())
-        exp_ts = now_ts + max(30, min(600, int(ttl_sec)))
+        exp = now_ts + max(30, min(600, int(ttl_sec)))
         with self._lock:
             conn = self._get_conn()
             with conn:
-                conn.execute("DELETE FROM auth_pair_codes WHERE expires_at < ? OR attempts >= max_attempts", (now_ts,))
+                conn.execute("DELETE FROM auth_pair_codes WHERE expires_at < ? OR used = 1", (now_ts,))
                 conn.execute(
-                    "INSERT INTO auth_pair_codes (code_hash, attempts, max_attempts, expires_at, created_at) VALUES (?, 0, 3, ?, ?)",
-                    (c_hash, exp_ts, _to_utc_iso()),
+                    "INSERT INTO auth_pair_codes (code, expires_at, used) VALUES (?, ?, 0)",
+                    (code, exp),
                 )
-        return code, exp_ts
+        return code, exp
 
     def verify_and_consume_pair_code(self, code: str) -> tuple[bool, str]:
-        clean = str(code or "").strip()
-        if not clean:
+        clean_c = str(code or "").strip().upper()
+        if not clean_c:
             return False, "missing_pair_code"
-        c_hash = hashlib.sha256(clean.encode("utf-8")).hexdigest()
         now_ts = int(time.time())
         with self._lock:
             conn = self._get_conn()
             with conn:
                 conn.execute("DELETE FROM auth_pair_codes WHERE expires_at < ?", (now_ts,))
                 row = conn.execute(
-                    "SELECT code_hash, attempts, max_attempts, expires_at FROM auth_pair_codes ORDER BY created_at DESC LIMIT 1"
+                    "SELECT expires_at, used FROM auth_pair_codes WHERE code = ?",
+                    (clean_c,),
                 ).fetchone()
-                if not row:
-                    return False, "no_active_pair_code"
-                if int(row["expires_at"]) < now_ts:
-                    conn.execute("DELETE FROM auth_pair_codes WHERE code_hash = ?", (row["code_hash"],))
-                    return False, "pair_code_expired"
-                if int(row["attempts"]) >= int(row["max_attempts"]):
-                    conn.execute("DELETE FROM auth_pair_codes WHERE code_hash = ?", (row["code_hash"],))
-                    return False, "pair_code_locked"
-                if row["code_hash"] != c_hash:
-                    conn.execute(
-                        "UPDATE auth_pair_codes SET attempts = attempts + 1 WHERE code_hash = ?",
-                        (row["code_hash"],),
-                    )
-                    return False, "invalid_pair_code"
-                conn.execute("DELETE FROM auth_pair_codes WHERE code_hash = ?", (row["code_hash"],))
+                if row is None:
+                    return False, "invalid_or_expired_code"
+                if int(row["used"] or 0) != 0:
+                    return False, "code_already_used"
+                if int(row["expires_at"] or 0) < now_ts:
+                    return False, "code_expired"
+                conn.execute("UPDATE auth_pair_codes SET used = 1 WHERE code = ?", (clean_c,))
                 return True, "ok"
 
 _LOG_LOCK = threading.Lock()
 _DEFAULT_LOG_MAX_BYTES = 10 * 1024 * 1024
+
+
+def _log_file_path() -> Path:
+    return Path(LOCAL_LOG_DIR) / "prana.jsonl"
+
+
+def _log_health_file_path() -> Path:
+    return Path(LOCAL_LOG_DIR) / "log_health.json"
+
+
+def _normalize_log_severity(level: Any) -> str | None:
+    lvl = str(level or "").strip().lower()
+    if lvl in ("error", "err", "critical"):
+        return "error"
+    if lvl in ("warn", "warning"):
+        return "warn"
+    return None
+
+
+def _read_log_health_unlocked() -> dict[str, Any]:
+    hp = _log_health_file_path()
+    if hp.exists():
+        try:
+            raw = json.loads(hp.read_text(encoding="utf-8", errors="replace"))
+            if isinstance(raw, dict):
+                return raw
+        except (OSError, json.JSONDecodeError):
+            pass
+    fp = _log_file_path()
+    health: dict[str, Any] = {}
+    if fp.exists():
+        try:
+            lines = fp.read_text(encoding="utf-8", errors="replace").splitlines()
+            for ln in lines[-2000:]:
+                s = ln.strip()
+                if not s:
+                    continue
+                try:
+                    obj = json.loads(s)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(obj, dict):
+                    continue
+                sev = _normalize_log_severity(obj.get("level"))
+                if sev == "error":
+                    health["last_error"] = obj
+                elif sev == "warn":
+                    health["last_warn"] = obj
+        except OSError:
+            pass
+    return health
+
+
+def _write_log_health_unlocked(health: dict[str, Any]) -> None:
+    hp = _log_health_file_path()
+    try:
+        hp.parent.mkdir(parents=True, exist_ok=True)
+        hp.write_text(json.dumps(health, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def get_daily_log_health(tz: tzinfo) -> dict[str, Any]:
+    with _LOG_LOCK:
+        health = _read_log_health_unlocked()
+    today_date = datetime.now(timezone.utc).astimezone(tz).date()
+
+    def _is_today(item: Any) -> bool:
+        if not isinstance(item, dict):
+            return False
+        dt = parse_utc_dt(item.get("ts"))
+        return bool(dt and dt.astimezone(tz).date() == today_date)
+
+    last_err = health.get("last_error")
+    if _is_today(last_err):
+        return {"status": "error", "event": last_err}
+    last_warn = health.get("last_warn")
+    if _is_today(last_warn):
+        return {"status": "warn", "event": last_warn}
+    return {"status": "healthy", "event": None}
 
 
 def append_log(event_type: str, details: dict[str, Any] | None = None, level: str = "info") -> None:
@@ -557,10 +623,11 @@ def append_log(event_type: str, details: dict[str, Any] | None = None, level: st
     }
     line = json.dumps(payload, ensure_ascii=False)
     print(line, flush=True)
-    lp = LOCAL_LOG_DIR / "prana.jsonl"
+    lp = _log_file_path()
+    sev = _normalize_log_severity(lvl)
     with _LOG_LOCK:
         try:
-            LOCAL_LOG_DIR.mkdir(parents=True, exist_ok=True)
+            Path(LOCAL_LOG_DIR).mkdir(parents=True, exist_ok=True)
             if lp.exists() and lp.stat().st_size > _DEFAULT_LOG_MAX_BYTES:
                 bak = lp.with_suffix(".jsonl.1")
                 if bak.exists():
@@ -568,12 +635,16 @@ def append_log(event_type: str, details: dict[str, Any] | None = None, level: st
                 lp.replace(bak)
             with lp.open("a", encoding="utf-8") as fh:
                 fh.write(line + "\n")
+            if sev in ("error", "warn"):
+                health = _read_log_health_unlocked()
+                health["last_error" if sev == "error" else "last_warn"] = payload
+                _write_log_health_unlocked(health)
         except OSError:
             pass
 
 
 def read_raw_log_text() -> str:
-    lp = LOCAL_LOG_DIR / "prana.jsonl"
+    lp = _log_file_path()
     with _LOG_LOCK:
         if not lp.exists():
             return ""
@@ -582,32 +653,70 @@ def read_raw_log_text() -> str:
         except OSError:
             return ""
 
-def read_recent_logs(tail: int = 200) -> list[dict[str, Any]]:
+
+def _norm_filter_level(lvl: str) -> str:
+    s = str(lvl or "").strip().lower()
+    if s in ("err", "critical"):
+        return "error"
+    if s == "warning":
+        return "warn"
+    return s
+
+
+def read_recent_logs(
+    tail: int = 200,
+    level: str = "",
+    device_id: str = "",
+    since: str = "",
+) -> list[dict[str, Any]]:
     raw = read_raw_log_text()
     if not raw.strip():
         return []
-    limit = max(1, min(1000, int(tail or 200)))
-    lines = [ln for ln in raw.splitlines() if ln.strip()][-limit:]
-    out: list[dict[str, Any]] = []
-    for ln in lines:
+    limit = max(1, min(2000, int(tail or 200)))
+    lvl_set = {_norm_filter_level(x) for x in str(level or "").split(",") if x.strip()}
+    dev_f = str(device_id or "").strip()
+    since_raw = str(since or "").strip()
+    since_dt = parse_utc_dt(since_raw) if since_raw else None
+
+    parsed: list[dict[str, Any]] = []
+    for ln in raw.splitlines():
+        s = ln.strip()
+        if not s:
+            continue
         try:
-            obj = json.loads(ln)
-            if isinstance(obj, dict):
-                out.append(obj)
+            obj = json.loads(s)
+            if not isinstance(obj, dict):
+                continue
         except (json.JSONDecodeError, TypeError, ValueError):
-            out.append({"ts": "", "level": "raw", "event": ln, "details": {}})
-    return out
-
-
-_MEM_INSTANCE_UUID = str(uuid.uuid4())
-_MEM_HOST_UUID = str(uuid.uuid4())
+            if not lvl_set and not dev_f and not since_raw:
+                parsed.append({"ts": "", "level": "raw", "event": ln, "details": {}})
+            continue
+        if lvl_set:
+            cur_lvl = _norm_filter_level(str(obj.get("level") or ""))
+            if cur_lvl not in lvl_set:
+                continue
+        if dev_f:
+            det = obj.get("details") if isinstance(obj.get("details"), dict) else (obj.get("data") if isinstance(obj.get("data"), dict) else {})
+            ev_dev = str(obj.get("device_id") or det.get("device_id") or "").strip()
+            if ev_dev != dev_f:
+                continue
+        if since_raw:
+            ts_str = str(obj.get("ts") or "").strip()
+            if since_dt is not None:
+                ts_dt = parse_utc_dt(ts_str)
+                if ts_dt is None or ts_dt < since_dt:
+                    continue
+            elif ts_str < since_raw:
+                continue
+        parsed.append(obj)
+    return parsed[-limit:]
 
 
 def normalize_cidr_entries(raw: Any) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     seen: set[str] = set()
     if isinstance(raw, str):
-        raw_list: list[Any] = [p.strip() for p in re.split(r"[\s,;]+", raw) if p.strip()]
+        raw_list: list[Any] = [p.strip() for p in raw.split(",") if p.strip()]
     elif isinstance(raw, (list, tuple)):
         raw_list = list(raw)
     else:
@@ -633,6 +742,10 @@ def normalize_cidr_entries(raw: Any) -> list[dict[str, Any]]:
     return items
 
 
+_MEM_INSTANCE_UUID = str(uuid.uuid4())
+_MEM_HOST_UUID = str(uuid.uuid4())
+
+
 def _read_or_create_uuid_file(base_dir: Path, filename: str, fallback: str) -> str:
     try:
         base_dir.mkdir(parents=True, exist_ok=True)
@@ -649,10 +762,9 @@ def _read_or_create_uuid_file(base_dir: Path, filename: str, fallback: str) -> s
 
 
 def resolve_instance_uuid(db_path: str | Path = LOCAL_DB_PATH) -> str:
-    db_s = str(db_path or LOCAL_DB_PATH)
-    if db_s == ":memory:":
+    if str(db_path) == ":memory:":
         return _MEM_INSTANCE_UUID
-    return _read_or_create_uuid_file(Path(db_s).parent, "instance_uuid", _MEM_INSTANCE_UUID)
+    return _read_or_create_uuid_file(Path(db_path).parent, "instance_uuid", _MEM_INSTANCE_UUID)
 
 
 def resolve_host_id(db_path: str | Path = LOCAL_DB_PATH) -> str:
@@ -675,10 +787,9 @@ def resolve_host_id(db_path: str | Path = LOCAL_DB_PATH) -> str:
                 return f"machine-{mid[:16]}"
         except OSError:
             pass
-    db_s = str(db_path or LOCAL_DB_PATH)
-    if db_s == ":memory:":
+    if str(db_path) == ":memory:":
         return _MEM_HOST_UUID
-    return _read_or_create_uuid_file(Path(db_s).parent, "host_uuid", _MEM_HOST_UUID)
+    return _read_or_create_uuid_file(Path(db_path).parent, "host_uuid", _MEM_HOST_UUID)
 
 
 def resolve_runtime_mode() -> str:
@@ -710,6 +821,7 @@ def resolve_instance_info(store: StateStore, gateway: Any = None, *, fetch_ha: b
         "default_name": default_name,
     }
 
+
 __all__ = [
     "DEFAULT_LOCAL_DB_PATH",
     "SCHEMA_BACKUP_KEEP",
@@ -725,17 +837,18 @@ __all__ = [
     "default_regulation_rule",
     "device_row_to_ui_dict",
     "diff_prana_rule_from_profile",
+    "get_daily_log_health",
     "is_prana_rule_matching_profile",
+    "normalize_cidr_entries",
     "normalize_mmdd",
     "resolve_effective_season",
-    "read_raw_log_text",
-    "read_recent_logs",
-    "normalize_cidr_entries",
-    "resolve_effective_window",
     "resolve_host_id",
     "resolve_instance_info",
     "resolve_instance_uuid",
     "resolve_runtime_mode",
+    "read_raw_log_text",
+    "read_recent_logs",
+    "resolve_effective_window",
 ]
 
-# BUILD_END: bld-20261229T1640Z-4c8e1d9a | prana_local_bridge/src/local_storage.py | use threading.local SQLite connections with close_thread_connection and Stage 2 store methods
+# BUILD_END: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/local_storage.py | thread-local SQLite, Stage 2 controllers, log_health.json, and filtered read_recent_logs

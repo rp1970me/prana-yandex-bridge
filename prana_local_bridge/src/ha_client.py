@@ -1,12 +1,12 @@
-# FILE_BUILD: bld-20261229T1640Z-4c8e1d9a | prana_local_bridge/src/ha_client.py
+# FILE_BUILD: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/ha_client.py
 import base64
 import json
 import math
 import os
 import socket
+import threading
 import ssl
 import struct
-import threading
 import time
 import urllib.error
 import urllib.parse
@@ -253,7 +253,12 @@ class DeviceGateway:
         max_attempts: int = 3,
     ) -> tuple[bool, dict[str, Any]]:
         if self.sandbox_mode:
-            return True, {"status": 200, "elapsed_ms": 0.0, "sandbox": True, "resp": {"sandbox_blocked": True, "domain": domain, "service": service, "data": data}}
+            return True, {
+                "status": 200,
+                "elapsed_ms": 0.0,
+                "sandbox": True,
+                "resp": {"sandbox_blocked": True, "domain": domain, "service": service, "data": data},
+            }
         t0 = time.monotonic()
         attempts = max(1, int(max_attempts))
         status = 0
@@ -441,11 +446,11 @@ class DeviceGateway:
                 roles["humidity_sensor"] = eid
         return roles
 
-    def list_available_devices(self, *, force_refresh: bool = False) -> dict[str, Any]:
+    def list_available_devices(self, force_refresh: bool = False) -> dict[str, Any]:
         if not force_refresh:
             with self._catalog_lock:
                 if self._catalog_cache is not None and (time.monotonic() - self._catalog_cache_ts) < self._catalog_ttl_sec:
-                    return self._catalog_cache
+                    return dict(self._catalog_cache)
         devices, entities, areas = self.fetch_registries()
         states_by_id = {
             str(st.get("entity_id")): st
@@ -787,4 +792,4 @@ def read_outdoor_temperature(
             return None, "unavailable"
         return round(val, 2), "ok"
     return None, "disabled"
-# BUILD_END: bld-20261229T1640Z-4c8e1d9a | prana_local_bridge/src/ha_client.py | add call_service retry (max_attempts=3) and 60s catalog cache
+# BUILD_END: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/ha_client.py | support SANDBOX_MODE, call_service retry, 60s catalog cache, and get_location_name

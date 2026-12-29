@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1710Z-8e2a4c9f | tests/test_smoke.py
+# FILE_BUILD: bld-20261229T1745Z-9a1c5e3f | tests/test_smoke.py
 import base64
 import json
 import os
@@ -80,7 +80,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.29")
+        self.assertEqual(config.ADDON_VERSION, "2.0.31")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -954,7 +954,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
         import local_auth
         from storage_schema import SCHEMA_VERSION
 
-        self.assertEqual(SCHEMA_VERSION, 2)
+        self.assertEqual(SCHEMA_VERSION, 3)
 
         with tempfile.TemporaryDirectory() as tmpdir:
             # 1. Test v1 -> v2 migration adds pending_window_off & device_unavailable_since
@@ -989,8 +989,8 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
 
             mig = local_storage.StateStore(str(v1_db))
             try:
-                self.assertEqual(mig.get_schema_version(), 2)
-                cols = {r[1] for r in mig._conn.execute("PRAGMA table_info(prana_co2_lookahead_state)").fetchall()}
+                self.assertEqual(mig.get_schema_version(), 3)
+                cols = {r[1] for r in mig._get_conn().execute("PRAGMA table_info(prana_co2_lookahead_state)").fetchall()}
                 self.assertIn("pending_window_off", cols)
                 self.assertIn("device_unavailable_since", cols)
             finally:
@@ -1450,6 +1450,169 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                 store.close()
 
 
+
+    def test_v230_log_health_filtered_logs_ed25519_and_sandbox(self) -> None:
+        import base64
+        import json
+        import tempfile
+        import time
+        import urllib.parse
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives import serialization
+
+        def _b64u(raw: bytes) -> str:
+            return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+        def _sign_token(priv: Ed25519PrivateKey, kid: str, aud: str, jti: str, ttl: int = 30) -> str:
+            now_t = int(time.time())
+            h = _b64u(json.dumps({"alg": "EdDSA", "typ": "JWT", "kid": kid}, separators=(",", ":")).encode("utf-8"))
+            p = _b64u(json.dumps({"iat": now_t, "exp": now_t + ttl, "aud": aud, "jti": jti}, separators=(",", ":")).encode("utf-8"))
+            sig = _b64u(priv.sign(f"{h}.{p}".encode("ascii")))
+            return f"{h}.{p}.{sig}"
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "prana_v230.db"
+            log_dir = Path(tmpdir) / "logs"
+            store = local_storage.StateStore(db_path)
+            gw = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok", sandbox_mode=False)
+            ing_hdrs = {"X-Ingress-Path": "/api/hassio_ingress/tok1", "X-Remote-User-Id": "admin"}
+            try:
+                with patch.object(local_storage, "LOCAL_LOG_DIR", log_dir):
+                    store.set_setting("instance_name", "Prana-Test-30")
+                    store.set_onboarding_dismissed(True)
+
+                    # 1. Clean /health -> healthy
+                    h0 = runner.dispatch_http_request(store, gw, "GET", "/health")
+                    self.assertEqual(h0["statusCode"], 200)
+                    d0 = json.loads(h0["body"])
+                    self.assertEqual(d0["service_type"], "prana")
+                    self.assertEqual(d0["version"], "2.0.31")
+                    self.assertEqual(d0["health_state"], "healthy")
+                    self.assertEqual(d0["instance_name"], "Prana-Test-30")
+
+                    # 2. log_health.json tracks warn & error + /health reflects health_state
+                    local_storage.append_log("evt_ok", {"device_id": "cab"}, level="info")
+                    local_storage.append_log("evt_warn_cab", {"device_id": "cab"}, level="warn")
+                    h1 = json.loads(runner.dispatch_http_request(store, gw, "GET", "/health")["body"])
+                    self.assertEqual(h1["health_state"], "warn")
+                    self.assertIn("evt_warn_cab", h1["health_reason"])
+
+                    local_storage.append_log("evt_err_bed", {"device_id": "bed"}, level="error")
+                    self.assertTrue((log_dir / "log_health.json").is_file())
+                    h2 = json.loads(runner.dispatch_http_request(store, gw, "GET", "/health")["body"])
+                    self.assertEqual(h2["health_state"], "error")
+                    self.assertIn("evt_err_bed", h2["health_reason"])
+
+                    # 3. Filtered /api/v1/logs (level, device_id, since)
+                    r_err = runner.dispatch_http_request(
+                        store, gw, "GET", "/api/v1/logs",
+                        query_params={"level": "error"},
+                        headers=ing_hdrs, client_ip="172.30.32.2",
+                    )
+                    self.assertEqual(r_err["statusCode"], 200)
+                    err_entries = json.loads(r_err["body"])["entries"]
+                    self.assertEqual(len(err_entries), 1)
+                    self.assertEqual(err_entries[0]["event"], "evt_err_bed")
+
+                    r_cab = runner.dispatch_http_request(
+                        store, gw, "GET", "/api/v1/logs",
+                        query_params={"device_id": "cab"},
+                        headers=ing_hdrs, client_ip="172.30.32.2",
+                    )
+                    cab_events = [e["event"] for e in json.loads(r_cab["body"])["entries"]]
+                    self.assertEqual(cab_events, ["evt_ok", "evt_warn_cab"])
+
+                    r_since = runner.dispatch_http_request(
+                        store, gw, "GET", "/api/v1/logs",
+                        query_params={"since": "2099-01-01T00:00:00Z"},
+                        headers=ing_hdrs, client_ip="172.30.32.2",
+                    )
+                    self.assertEqual(json.loads(r_since["body"])["count"], 0)
+
+                    # 4. Pair controller & Ed25519 + handoff + restore(preserve_instance_name=1)
+                    df_txt = (ROOT_DIR / "prana_local_bridge" / "Dockerfile").read_text(encoding="utf-8")
+                    self.assertIn("pip install --no-cache-dir cryptography", df_txt)
+                    self.assertNotIn("py3-cryptography", df_txt)
+
+                    r_gen = runner.dispatch_http_request(
+                        store, gw, "POST", "/settings",
+                        query_params={"tab": "settings", "section": "system"},
+                        headers=ing_hdrs, body_text="action=gen_pair_code", client_ip="172.30.32.2",
+                    )
+                    self.assertEqual(r_gen["statusCode"], 303)
+                    gen_qs = urllib.parse.parse_qs(urllib.parse.urlparse(r_gen["headers"]["Location"]).query)
+                    self.assertNotIn("msg", gen_qs)
+                    pair_code = gen_qs["pair_code"][0].strip()
+
+                    r_modal = runner.dispatch_http_request(
+                        store, gw, "GET", "/settings",
+                        query_params={"tab": "settings", "section": "system", "pair_code": pair_code},
+                        headers=ing_hdrs, client_ip="172.30.32.2",
+                    )
+                    self.assertEqual(r_modal["statusCode"], 200)
+                    self.assertIn('id="pairCodeModal"', r_modal["body"])
+                    self.assertIn('id="pairCodeInput"', r_modal["body"])
+                    self.assertIn('id="copyPairCodeBtn"', r_modal["body"])
+                    self.assertIn(pair_code, r_modal["body"])
+                    self.assertNotIn('class="toast-wrap"', r_modal["body"])
+                    priv = Ed25519PrivateKey.generate()
+                    pub_raw = priv.public_key().public_bytes(encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw)
+                    kid = "sa-v230"
+                    r_pair = runner.dispatch_http_request(
+                        store, gw, "POST", "/api/v1/auth/pair",
+                        body_text=json.dumps({
+                            "code": pair_code, "kid": kid, "pubkey_b64": _b64u(pub_raw),
+                            "allowed_cidrs": [{"cidr": "172.18.0.0/16", "enabled": True}],
+                        }),
+                        client_ip="172.18.0.9",
+                    )
+                    self.assertEqual(r_pair["statusCode"], 200)
+                    inst_uuid = json.loads(r_pair["body"])["instance_uuid"]
+
+                    tok1 = _sign_token(priv, kid, inst_uuid, "jti-30-1")
+                    r_bkp = runner.dispatch_http_request(
+                        store, gw, "GET", "/api/v1/settings/backup",
+                        headers={"Authorization": f"Bearer {tok1}"}, client_ip="172.18.0.9",
+                    )
+                    self.assertEqual(r_bkp["statusCode"], 200)
+                    bkp_data = json.loads(r_bkp["body"])
+                    bkp_data["local_settings"]["instance_name"] = "Source-Name"
+                    tok2 = _sign_token(priv, kid, inst_uuid, "jti-30-2")
+                    r_rst = runner.dispatch_http_request(
+                        store, gw, "POST", "/api/v1/settings/restore",
+                        query_params={"preserve_instance_name": "1"},
+                        headers={"Authorization": f"Bearer {tok2}"},
+                        body_text=json.dumps(bkp_data),
+                        client_ip="172.18.0.9",
+                    )
+                    self.assertEqual(r_rst["statusCode"], 200)
+                    self.assertEqual(store.get_setting("instance_name"), "Prana-Test-30")
+
+                    # 5. SANDBOX_MODE blocks call_service & retry works in live mode
+                    gw_sb = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok", sandbox_mode=True)
+                    ok_sb, meta_sb = gw_sb.call_service("fan", "turn_on", {"entity_id": "fan.p1"})
+                    self.assertTrue(ok_sb)
+                    self.assertTrue(meta_sb["resp"]["sandbox_blocked"])
+
+                    calls = []
+                    def _fake_rest(path, method="GET", body=None):
+                        calls.append(path)
+                        return (502, {}) if len(calls) < 2 else (200, {"ok": True})
+
+                    with patch.object(gw, "_rest_json", side_effect=_fake_rest), patch("ha_client.time.sleep"):
+                        ok_live, meta_live = gw.call_service("fan", "turn_on", {"entity_id": "fan.p1"})
+                    self.assertTrue(ok_live)
+                    self.assertEqual(meta_live["attempts"], 2)
+
+                    # 6. Report includes instance_name
+                    r_rep = runner.dispatch_http_request(
+                        store, gw, "GET", "/api/v1/report", headers=ing_hdrs, client_ip="172.30.32.2"
+                    )
+                    self.assertIn("- **Инстанс:** Prana-Test-30", r_rep["body"])
+            finally:
+                store.close()
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261229T1710Z-8e2a4c9f | tests/test_smoke.py | update version and add test_v229_backup_buttons_single_line
+# BUILD_END: bld-20261229T1745Z-9a1c5e3f | tests/test_smoke.py | test v2.0.31 pip cryptography in Dockerfile and copyable pair_code modal

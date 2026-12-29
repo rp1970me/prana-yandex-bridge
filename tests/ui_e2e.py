@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1615Z-9a2d4e1b | tests/ui_e2e.py
+# FILE_BUILD: bld-20261229T1730Z-6a4d8e2c | tests/ui_e2e.py
 """Headless browser UI E2E smoke tests for Prana Local Bridge."""
 
 from __future__ import annotations
@@ -115,4 +115,4 @@ def run_e2e() -> None:
 if __name__ == "__main__":
     run_e2e()
     print("Prana UI E2E smoke test passed.")
-# BUILD_END: bld-20261229T1615Z-9a2d4e1b | tests/ui_e2e.py | update Playwright E2E navigation for Settings Hub sections
+# BUILD_END: bld-20261229T1730Z-6a4d8e2c | tests/ui_e2e.py | update Playwright E2E navigation for Settings Hub sections

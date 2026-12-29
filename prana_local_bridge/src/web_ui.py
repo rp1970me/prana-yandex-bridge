@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1710Z-8e2a4c9f | prana_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261229T1745Z-9a1c5e3f | prana_local_bridge/src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -579,6 +579,35 @@ def _wrap_local_page(
     return res
 
 
+def _render_pair_code_modal(code: str) -> str:
+    esc_code = html.escape(code, quote=True)
+    copy_js = (
+        "var inp=document.getElementById('pairCodeInput'),btn=this;"
+        "if(inp){inp.focus();inp.select();}"
+        "var ok=function(){btn.textContent='Скопировано';};"
+        "if(navigator.clipboard&&navigator.clipboard.writeText){"
+        "navigator.clipboard.writeText(inp?inp.value:'').then(ok,function(){try{document.execCommand('copy');ok();}catch(e){}});"
+        "}else{try{document.execCommand('copy');ok();}catch(e){}}"
+    )
+    close_js = (
+        "var m=document.getElementById('pairCodeModal');if(m&&m.parentNode)m.parentNode.removeChild(m);"
+        "try{var u=new URL(window.location.href);if(u.searchParams.has('pair_code')){u.searchParams.delete('pair_code');window.history.replaceState({},'',u.pathname+u.search);}}catch(e){}"
+    )
+    return f"""<div id="pairCodeModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Одноразовый код привязки">
+  <div class="modal-box">
+    <h2 style="margin-top:0">Одноразовый код привязки</h2>
+    <p class="hint" style="margin-top:0;">Скопируйте код и вставьте его в суперадминке. Код одноразовый и действует 2 минуты.</p>
+    <div class="inline-row" style="margin:12px 0;gap:8px;align-items:center;">
+      <input id="pairCodeInput" type="text" readonly value="{esc_code}" onclick="this.select();" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:18px;font-weight:700;letter-spacing:0.06em;text-align:center;flex:1;min-width:0;">
+      <button type="button" id="copyPairCodeBtn" class="btn-primary" style="width:auto;margin-top:0;white-space:nowrap;" onclick="{html.escape(copy_js, quote=True)}">Скопировать</button>
+    </div>
+    <div style="margin-top:12px;text-align:right;">
+      <button type="button" class="btn muted-btn" onclick="{html.escape(close_js, quote=True)}">Закрыть</button>
+    </div>
+  </div>
+</div>"""
+
+
 def _render_onboarding_modal() -> str:
     onb_body = _load_onboarding_html()
     return f"""<div class="modal-backdrop">
@@ -632,7 +661,10 @@ def handle_settings_get(
 
     devices, rules_by_id, lookahead_by_id, active_tz, tz_name = _load_ui_context(store)
     inst_name = resolve_instance_info(store, gateway, fetch_ha=False)["instance_name"]
+    pair_code_val = str(query_params.get("pair_code") or "").strip()
     onb_modal = _render_onboarding_modal() if (show_help or (not devices and not store.is_onboarding_dismissed())) else ""
+    if pair_code_val and not onb_modal:
+        onb_modal = _render_pair_code_modal(pair_code_val)
 
     if tab == "history":
         inner = _render_history_tab(
@@ -1119,7 +1151,7 @@ def _post_save_instance_name(ctx: _PostCtx) -> dict[str, Any]:
 
 def _post_gen_pair_code(ctx: _PostCtx) -> dict[str, Any]:
     code, _exp = ctx.store.create_pair_code(ttl_sec=120)
-    return ctx.redir(f"/settings?tab=settings&section=system&kind=ok&msg={urllib.parse.quote(f'Одноразовый код привязки (2 мин): {code}')}")
+    return ctx.redir(f"/settings?tab=settings&section=system&pair_code={urllib.parse.quote(code)}")
 
 
 def _post_revoke_controller(ctx: _PostCtx) -> dict[str, Any]:
@@ -1228,4 +1260,4 @@ def handle_settings_post(
     if handler is not None:
         return handler(ctx)
     return ctx.redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261229T1710Z-8e2a4c9f | prana_local_bridge/src/web_ui.py | single-line backup/report buttons with icons in Settings Hub
+# BUILD_END: bld-20261229T1745Z-9a1c5e3f | prana_local_bridge/src/web_ui.py | show persistent copyable modal for pair code instead of auto-dismiss toast

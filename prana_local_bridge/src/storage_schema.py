@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/storage_schema.py
+# FILE_BUILD: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/storage_schema.py
 import sqlite3
 from pathlib import Path
 
@@ -139,9 +139,9 @@ class _SchemaMixin:
             CREATE TABLE IF NOT EXISTS trusted_controllers (
                 kid TEXT PRIMARY KEY,
                 pubkey_b64 TEXT NOT NULL,
-                allowed_cidrs_json TEXT NOT NULL DEFAULT '[]',
-                label TEXT NOT NULL DEFAULT '',
-                controller_ip TEXT NOT NULL DEFAULT '',
+                allowed_cidrs_json TEXT NOT NULL,
+                label TEXT,
+                controller_ip TEXT,
                 expires_at TEXT,
                 created_at TEXT NOT NULL
             );
@@ -152,18 +152,15 @@ class _SchemaMixin:
             );
 
             CREATE TABLE IF NOT EXISTS auth_handoff_tickets (
-                ticket_hash TEXT PRIMARY KEY,
+                ticket TEXT PRIMARY KEY,
                 kid TEXT NOT NULL,
-                expires_at INTEGER NOT NULL,
-                created_at TEXT NOT NULL
+                expires_at INTEGER NOT NULL
             );
 
             CREATE TABLE IF NOT EXISTS auth_pair_codes (
-                code_hash TEXT PRIMARY KEY,
-                attempts INTEGER NOT NULL DEFAULT 0,
-                max_attempts INTEGER NOT NULL DEFAULT 3,
+                code TEXT PRIMARY KEY,
                 expires_at INTEGER NOT NULL,
-                created_at TEXT NOT NULL
+                used INTEGER NOT NULL DEFAULT 0
             );
             """
         )
@@ -225,9 +222,9 @@ class _SchemaMixin:
             CREATE TABLE IF NOT EXISTS trusted_controllers (
                 kid TEXT PRIMARY KEY,
                 pubkey_b64 TEXT NOT NULL,
-                allowed_cidrs_json TEXT NOT NULL DEFAULT '[]',
-                label TEXT NOT NULL DEFAULT '',
-                controller_ip TEXT NOT NULL DEFAULT '',
+                allowed_cidrs_json TEXT NOT NULL,
+                label TEXT,
+                controller_ip TEXT,
                 expires_at TEXT,
                 created_at TEXT NOT NULL
             );
@@ -236,23 +233,20 @@ class _SchemaMixin:
                 expires_at INTEGER NOT NULL
             );
             CREATE TABLE IF NOT EXISTS auth_handoff_tickets (
-                ticket_hash TEXT PRIMARY KEY,
+                ticket TEXT PRIMARY KEY,
                 kid TEXT NOT NULL,
-                expires_at INTEGER NOT NULL,
-                created_at TEXT NOT NULL
+                expires_at INTEGER NOT NULL
             );
             CREATE TABLE IF NOT EXISTS auth_pair_codes (
-                code_hash TEXT PRIMARY KEY,
-                attempts INTEGER NOT NULL DEFAULT 0,
-                max_attempts INTEGER NOT NULL DEFAULT 3,
+                code TEXT PRIMARY KEY,
                 expires_at INTEGER NOT NULL,
-                created_at TEXT NOT NULL
+                used INTEGER NOT NULL DEFAULT 0
             );
             """
         )
-        tc_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(trusted_controllers)").fetchall()}
-        if tc_cols and "controller_ip" not in tc_cols:
-            conn.execute("ALTER TABLE trusted_controllers ADD COLUMN controller_ip TEXT NOT NULL DEFAULT ''")
+        tc_cols = {r[1] for r in conn.execute("PRAGMA table_info(trusted_controllers)").fetchall()}
+        if "controller_ip" not in tc_cols:
+            conn.execute("ALTER TABLE trusted_controllers ADD COLUMN controller_ip TEXT;")
 
     def init_schema(self) -> None:
         with self._lock:
@@ -316,4 +310,4 @@ class _SchemaMixin:
                     )
                     raise
 
-# BUILD_END: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/storage_schema.py | bump SCHEMA_VERSION to 3 with trusted_controllers and auth tables
+# BUILD_END: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/storage_schema.py | schema v3 with trusted_controllers, auth_jti_replay, auth_handoff_tickets, auth_pair_codes

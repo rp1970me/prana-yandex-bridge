@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1640Z-4c8e1d9a | prana_local_bridge/src/report.py
+# FILE_BUILD: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/report.py
 import json
 import math
 from datetime import datetime, timedelta, timezone
@@ -138,7 +138,7 @@ def build_markdown_report(
     lines: list[str] = [
         "# Отчёт телеметрии prana-yandex-bridge (local)",
         "",
-        *([f"- Инстанс: **{str(instance_name).strip()}**"] if str(instance_name or "").strip() else []),
+        *( [f"- **Инстанс:** {_esc_md(instance_name.strip())}"] if str(instance_name or "").strip() else [] ),
         f"- **Сформирован:** {now_local.strftime('%Y-%m-%d %H:%M:%S')} ({tz_name})",
         f"- **Период телеметрии:** последние {h_val} ч",
         f"- **Устройств (пар):** {len(devices)}",
@@ -261,4 +261,4 @@ def build_markdown_report(
             lines.append("")
 
     return "\n".join(lines)
-# BUILD_END: bld-20261229T1640Z-4c8e1d9a | prana_local_bridge/src/report.py | include instance_name in markdown telemetry report
+# BUILD_END: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/report.py | include instance_name in markdown telemetry report

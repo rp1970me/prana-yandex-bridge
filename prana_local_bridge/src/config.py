@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/config.py
+# FILE_BUILD: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/config.py
 import hashlib
 import json
 import os
@@ -7,8 +7,6 @@ import secrets
 from datetime import timedelta, timezone, tzinfo
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
-
 
 LOCAL_DB_PATH = Path(os.environ.get("LOCAL_DB_PATH", "/data/prana_local.db"))
 
@@ -40,6 +38,8 @@ def resolve_or_create_secret_key(db_path: str | Path = LOCAL_DB_PATH) -> str:
 
 
 SECRET_KEY = resolve_or_create_secret_key()
+
+
 def _read_ha_public_url() -> str:
     env_val = os.environ.get("HA_PUBLIC_URL", "").strip().rstrip("/")
     if env_val:
@@ -145,6 +145,7 @@ PASSIVE_OUT_OF_WINDOW_POLL_INTERVAL_SEC = int(os.environ.get("PASSIVE_OUT_OF_WIN
 SETTINGS_COOKIE_NAME = "prana_settings_auth"
 SETTINGS_TOKEN_TTL_SEC = 31536000
 
+
 def _assets_fingerprint() -> str:
     assets_dir = Path(__file__).resolve().parent / "assets"
     h = hashlib.sha256()
@@ -161,23 +162,16 @@ def _assets_fingerprint() -> str:
 
 
 def _load_addon_version() -> str:
-    env_ver = os.environ.get("ADDON_VERSION", "").strip()
-    if env_ver:
-        return env_ver
-    for cfg_path in (
-        Path(__file__).resolve().parent.parent / "config.yaml",
-        Path("/app/config.yaml"),
-        Path(__file__).resolve().parent / "config.yaml",
-    ):
-        try:
-            txt = cfg_path.read_text(encoding="utf-8")
-            m = re.search(r'(?m)^version:\s*["\']?([^"\'\s]+)["\']?', txt)
-            if m:
-                return m.group(1).strip()
-        except OSError:
-            continue
+    cfg_path = Path(__file__).resolve().parent.parent / "config.yaml"
+    try:
+        txt = cfg_path.read_text(encoding="utf-8")
+        m = re.search(r'(?m)^version:\s*["\']?([^"\'\s]+)["\']?', txt)
+        if m:
+            return m.group(1).strip()
+    except OSError:
+        pass
     return _assets_fingerprint()
 
 
 ADDON_VERSION = _load_addon_version()
-# BUILD_END: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/config.py | auto-generate persistent SECRET_KEY, add INSTANCE_NAME and SANDBOX flags
+# BUILD_END: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/config.py | add SANDBOX_MODE, INSTANCE_NAME, and persistent SECRET_KEY

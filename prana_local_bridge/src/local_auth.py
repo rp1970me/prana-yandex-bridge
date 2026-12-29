@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/local_auth.py
+# FILE_BUILD: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/local_auth.py
 import base64
 import hashlib
 import hmac
@@ -488,4 +488,4 @@ def render_auth_error_page(error_msg: str = "", login_url: str = "/settings", ba
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/local_auth.py | Stage 2 Ed25519 auth, system-admin check, flexible HA public URL, persistent SECRET_KEY
+# BUILD_END: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/local_auth.py | Stage 2 Ed25519 auth, SANDBOX_MODE, and system-admin check
