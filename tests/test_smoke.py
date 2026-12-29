@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1745Z-9a1c5e3f | tests/test_smoke.py
+# FILE_BUILD: bld-20261229T1800Z-7b2e4d1a | tests/test_smoke.py
 import base64
 import json
 import os
@@ -80,7 +80,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.31")
+        self.assertEqual(config.ADDON_VERSION, "2.0.32")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -954,7 +954,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
         import local_auth
         from storage_schema import SCHEMA_VERSION
 
-        self.assertEqual(SCHEMA_VERSION, 3)
+        self.assertEqual(SCHEMA_VERSION, 4)
 
         with tempfile.TemporaryDirectory() as tmpdir:
             # 1. Test v1 -> v2 migration adds pending_window_off & device_unavailable_since
@@ -989,7 +989,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
 
             mig = local_storage.StateStore(str(v1_db))
             try:
-                self.assertEqual(mig.get_schema_version(), 3)
+                self.assertEqual(mig.get_schema_version(), 4)
                 cols = {r[1] for r in mig._get_conn().execute("PRAGMA table_info(prana_co2_lookahead_state)").fetchall()}
                 self.assertIn("pending_window_off", cols)
                 self.assertIn("device_unavailable_since", cols)
@@ -1486,7 +1486,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                     self.assertEqual(h0["statusCode"], 200)
                     d0 = json.loads(h0["body"])
                     self.assertEqual(d0["service_type"], "prana")
-                    self.assertEqual(d0["version"], "2.0.31")
+                    self.assertEqual(d0["version"], "2.0.32")
                     self.assertEqual(d0["health_state"], "healthy")
                     self.assertEqual(d0["instance_name"], "Prana-Test-30")
 
@@ -1613,6 +1613,67 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                 store.close()
 
 
+    def test_v232_pair_codes_schema_v4_migration_and_http_500(self) -> None:
+        import http.client
+        import sqlite3
+        import threading
+        from http.server import ThreadingHTTPServer
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # 1. Legacy v3 DB with auth_pair_codes missing 'used'/'code' columns
+            db_path = Path(tmpdir) / "legacy_v3.db"
+            conn = sqlite3.connect(str(db_path))
+            conn.executescript(
+                """
+                CREATE TABLE local_settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
+                CREATE TABLE prana_device_states (device_id TEXT PRIMARY KEY, device_name TEXT, updated_at TEXT);
+                CREATE TABLE prana_telemetry_points (device_id TEXT NOT NULL, ts TEXT NOT NULL, expires_at TEXT, PRIMARY KEY (device_id, ts));
+                CREATE TABLE prana_co2_regulation_rules (device_id TEXT PRIMARY KEY, device_name TEXT, updated_at TEXT);
+                CREATE TABLE prana_co2_lookahead_state (device_id TEXT PRIMARY KEY, pending_window_off INTEGER DEFAULT 0, device_unavailable_since TEXT, updated_at TEXT);
+                CREATE TABLE prana_room_profiles (profile_id TEXT PRIMARY KEY, profile_name TEXT, updated_at TEXT);
+                CREATE TABLE trusted_controllers (kid TEXT PRIMARY KEY, pubkey_b64 TEXT NOT NULL, allowed_cidrs_json TEXT NOT NULL, label TEXT, controller_ip TEXT, expires_at TEXT, created_at TEXT NOT NULL);
+                CREATE TABLE auth_jti_replay (jti TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+                CREATE TABLE auth_handoff_tickets (ticket TEXT PRIMARY KEY, kid TEXT NOT NULL, expires_at INTEGER NOT NULL);
+                CREATE TABLE auth_pair_codes (code_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+                PRAGMA user_version = 3;
+                """
+            )
+            conn.commit()
+            conn.close()
+
+            store = local_storage.StateStore(db_path)
+            try:
+                self.assertEqual(store.get_schema_version(), 4)
+                cols = {r[1] for r in store._get_conn().execute("PRAGMA table_info(auth_pair_codes)").fetchall()}
+                self.assertEqual(cols, {"code", "expires_at", "used"})
+                code, _exp = store.create_pair_code(ttl_sec=120)
+                self.assertTrue(len(code) >= 6)
+                ok_c, err_c = store.verify_and_consume_pair_code(code)
+                self.assertTrue(ok_c, err_c)
+            finally:
+                store.close()
+
+            # 2. HTTP handler returns 500 instead of dropping socket on unhandled dispatch exception
+            store2 = local_storage.StateStore(Path(tmpdir) / "http500.db")
+            gw = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok")
+            handler_cls = runner.make_http_handler(store2, gw, {"last_cron_at": None, "last_cron_ok": None})
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                with patch.object(runner, "dispatch_http_request", side_effect=RuntimeError("boom")):
+                    hc = http.client.HTTPConnection("127.0.0.1", port, timeout=3.0)
+                    hc.request("GET", "/health")
+                    resp = hc.getresponse()
+                    self.assertEqual(resp.status, 500)
+                    hc.close()
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                store2.close()
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261229T1745Z-9a1c5e3f | tests/test_smoke.py | test v2.0.31 pip cryptography in Dockerfile and copyable pair_code modal
+# BUILD_END: bld-20261229T1800Z-7b2e4d1a | tests/test_smoke.py | test schema v4 auth_pair_codes repair migration and HTTP 500 fallback

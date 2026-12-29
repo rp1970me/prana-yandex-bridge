@@ -1,8 +1,8 @@
 {
-  "build_id": "bld-20261229T1745Z-9a1c5e3f",
-  "version": "2.0.31",
+  "build_id": "bld-20261229T1800Z-7b2e4d1a",
+  "version": "2.0.32",
   "branch": "local",
-  "commit_message": "bld-20261229T1745Z-9a1c5e3f: v2.0.31 fix cryptography in Dockerfile via pip and show persistent copyable modal for pair code",
+  "commit_message": "bld-20261229T1800Z-7b2e4d1a: v2.0.32 schema v4 repair auth_pair_codes and HTTP 500 fallback on dispatch errors",
   "files": [
     ".github/workflows/deploy.yml",
     "prana_local_bridge/Dockerfile",

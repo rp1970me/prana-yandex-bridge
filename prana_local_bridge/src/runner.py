@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261229T1800Z-7b2e4d1a | prana_local_bridge/src/runner.py
 import base64
 import json
 import argparse
@@ -504,32 +504,45 @@ def make_http_handler(
             if content_len > 0:
                 body_text = self.rfile.read(content_len).decode("utf-8", errors="replace")
 
-            res = dispatch_http_request(
-                store=store,
-                gateway=gateway,
-                method=method,
-                path=parsed.path,
-                query_params=q_params,
-                headers=hdrs,
-                body_text=body_text,
-                cron_status=cron_status,
-                client_ip=str(self.client_address[0] or "") if self.client_address else "",
-            )
-            status = int(res.get("statusCode", 200))
-            self.send_response(status)
-            for hk, hv in (res.get("headers") or {}).items():
-                self.send_header(str(hk), str(hv))
-            self.end_headers()
-            body = res.get("body", "")
             try:
-                if res.get("isBase64Encoded"):
-                    self.wfile.write(base64.b64decode(body))
-                elif isinstance(body, bytes):
-                    self.wfile.write(body)
-                else:
-                    self.wfile.write(str(body).encode("utf-8"))
-            except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
-                return
+                try:
+                    res = dispatch_http_request(
+                        store=store,
+                        gateway=gateway,
+                        method=method,
+                        path=parsed.path,
+                        query_params=q_params,
+                        headers=hdrs,
+                        body_text=body_text,
+                        cron_status=cron_status,
+                        client_ip=str(self.client_address[0] or "") if self.client_address else "",
+                    )
+                except Exception as exc:
+                    append_log(
+                        "http_dispatch_error",
+                        {"method": method, "path": parsed.path, "error": str(exc)},
+                        level="error",
+                    )
+                    res = {
+                        "statusCode": 500,
+                        "headers": {"Content-Type": "text/plain; charset=utf-8"},
+                        "body": "Internal Server Error",
+                    }
+                status = int(res.get("statusCode", 200))
+                self.send_response(status)
+                for hk, hv in (res.get("headers") or {}).items():
+                    self.send_header(str(hk), str(hv))
+                self.end_headers()
+                body = res.get("body", "")
+                try:
+                    if res.get("isBase64Encoded"):
+                        self.wfile.write(base64.b64decode(body))
+                    elif isinstance(body, bytes):
+                        self.wfile.write(body)
+                    else:
+                        self.wfile.write(str(body).encode("utf-8"))
+                except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
+                    return
             finally:
                 store.close_thread_connection()
 
@@ -600,4 +613,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/runner.py | Stage 2 API, QuietHTTPServer, thread-local DB, health_state, and filtered /api/v1/logs
+# BUILD_END: bld-20261229T1800Z-7b2e4d1a | prana_local_bridge/src/runner.py | catch dispatch_http_request exceptions and return HTTP 500 instead of dropping socket
