@@ -1,4 +1,4 @@
-/* FILE_BUILD: bld-20261229T1645Z-5d7a3c8e | prana_local_bridge/src/assets/app.css */
+/* FILE_BUILD: bld-20261229T1710Z-8e2a4c9f | prana_local_bridge/src/assets/app.css */
 body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;max-width:600px;margin:24px auto;padding:0 16px;background:#f7f8fa;color:#1f2328}
 .card{background:#fff;border:1px solid #d0d7de;border-radius:12px;padding:20px;box-shadow:0 2px 8px rgba(0,0,0,.04)}
 h1{font-size:20px;margin:0 0 14px}
@@ -143,11 +143,15 @@ label.chk input[type=checkbox]{width:auto;margin:0}
 .season-rows{display:flex;flex-direction:column;gap:8px;}
 .season-row{display:grid;grid-template-columns:64px 1fr 1fr;gap:8px;align-items:center;}
 .season-lbl{font-size:13px;font-weight:600;color:#24292f;}
+
 .inline-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
 .inline-lbl{font-size:13px;font-weight:600;color:#24292f;white-space:nowrap;}
 .inline-form button,.actions-row button,.inline-row button{width:auto;margin-top:0;padding:8px 14px;font-size:13.5px;}
-.btn{display:inline-block;padding:7px 12px;border-radius:8px;border:1px solid #d0d7de;background:#ffffff;color:#1f2328;text-decoration:none;font-size:12.5px;font-weight:600;cursor:pointer;width:auto;margin-top:0;}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:7px 12px;border-radius:8px;border:1px solid #d0d7de;background:#ffffff;color:#1f2328;text-decoration:none;font-size:12.5px;font-weight:600;cursor:pointer;width:auto;margin-top:0;line-height:1.2;box-sizing:border-box;}
 .muted-btn{background:#f6f8fa;color:#24292f;border:1px solid #d0d7de;}
+.backup-actions-row{display:flex;flex-wrap:nowrap;gap:8px;align-items:center;justify-content:space-between;overflow-x:auto;}
+.backup-actions-row .btn,.backup-actions-row button.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:7px 10px;font-size:12.5px;line-height:1.2;white-space:nowrap;width:auto;margin-top:0;flex:1 1 0;min-width:0;}
+.backup-actions-row .btn svg{width:14px;height:14px;flex-shrink:0;}
 .breadcrumbs{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 12px 0;padding:6px 10px;background:#fff;border:1px solid #d0d7de;border-radius:8px;font-size:12px;color:#57606a;}
 .breadcrumbs a{color:#0969da;text-decoration:none;font-weight:600;}
 .breadcrumbs a:hover{text-decoration:underline;}
@@ -161,4 +165,4 @@ label.chk input[type=checkbox]{width:auto;margin:0}
 .settings-menu-arrow{font-size:16px;font-weight:700;color:#57606a;flex-shrink:0;}
 .cidr-chk-lbl{display:flex;flex-direction:row;align-items:center;gap:6px;margin:0;font-weight:400;cursor:pointer;}
 .cidr-chk-lbl input[type=checkbox]{width:auto;margin:0;}
-/* BUILD_END: bld-20261229T1645Z-5d7a3c8e | prana_local_bridge/src/assets/app.css | compact inline-form/actions-row buttons and Settings Hub backup card styles */
+/* BUILD_END: bld-20261229T1710Z-8e2a4c9f | prana_local_bridge/src/assets/app.css | single-line backup/report action buttons with icons */

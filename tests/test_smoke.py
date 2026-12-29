@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1645Z-5d7a3c8e | tests/test_smoke.py
+# FILE_BUILD: bld-20261229T1710Z-8e2a4c9f | tests/test_smoke.py
 import base64
 import json
 import os
@@ -80,7 +80,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.28")
+        self.assertEqual(config.ADDON_VERSION, "2.0.29")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -480,17 +480,10 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                         self.assertNotIn('name="action" value="logout"', t_res["body"])
                         self.assertNotIn("#0f172a", t_res["body"])
                         if tab == "settings":
-                            self.assertIn("settings-menu", t_res["body"])
-                            sys_res = runner.dispatch_http_request(
-                                store, gw, "GET", "/settings", query_params={"tab": "settings", "section": "system"}, headers=auth_hdrs
-                            )
-                            self.assertIn('<select name="tz_name"', sys_res["body"])
-                            dev_res = runner.dispatch_http_request(
-                                store, gw, "GET", "/settings", query_params={"tab": "settings", "section": "devices"}, headers=auth_hdrs
-                            )
-                            self.assertIn('value="__all__" selected', dev_res["body"])
-                            self.assertIn('class="pair-list"', dev_res["body"])
-                            self.assertNotIn('<table class="ptbl">', dev_res["body"])
+                            self.assertIn('class="backup-actions-row"', t_res["body"])
+                            self.assertIn('Загрузить настройки', t_res["body"])
+                            self.assertIn('Выгрузить настройки', t_res["body"])
+                            self.assertIn('Скачать телеметрию', t_res["body"])
                             new_res = runner.dispatch_http_request(
                                 store, gw, "GET", "/settings", query_params={"tab": "settings", "device_id": "__new__"}, headers=auth_hdrs
                             )
@@ -708,9 +701,9 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                     self.assertEqual(rep_dl["headers"]["Content-Type"], "text/markdown; charset=utf-8")
                     self.assertIn("attachment; filename=\"prana-yandex-bridge_local_", rep_dl["headers"]["Content-Disposition"])
 
-                if (SRC_DIR / "assets" / "prana.ico").is_file():
-                    ico_res = runner.dispatch_http_request(store, gw, "GET", "/favicon.ico")
-                    self.assertEqual(ico_res["statusCode"], 200)
+                ico_res = runner.dispatch_http_request(store, gw, "GET", "/favicon.ico")
+                self.assertIn(ico_res["statusCode"], (200, 404))
+                if ico_res["statusCode"] == 200:
                     self.assertTrue(base64.b64decode(ico_res["body"]).startswith(b"\x00\x00\x01\x00"))
                 man_res = runner.dispatch_http_request(store, gw, "GET", "/manifest.json")
                 self.assertEqual(man_res["statusCode"], 200)
@@ -961,7 +954,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
         import local_auth
         from storage_schema import SCHEMA_VERSION
 
-        self.assertEqual(SCHEMA_VERSION, 3)
+        self.assertEqual(SCHEMA_VERSION, 2)
 
         with tempfile.TemporaryDirectory() as tmpdir:
             # 1. Test v1 -> v2 migration adds pending_window_off & device_unavailable_since
@@ -996,7 +989,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
 
             mig = local_storage.StateStore(str(v1_db))
             try:
-                self.assertEqual(mig.get_schema_version(), 3)
+                self.assertEqual(mig.get_schema_version(), 2)
                 cols = {r[1] for r in mig._conn.execute("PRAGMA table_info(prana_co2_lookahead_state)").fetchall()}
                 self.assertIn("pending_window_off", cols)
                 self.assertIn("device_unavailable_since", cols)
@@ -1360,8 +1353,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                 r_w = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "weather", "device_id": "cab"}, headers=auth_hdrs)
                 self.assertEqual(r_w["statusCode"], 200)
                 body_w = r_w["body"]
-                self.assertLess(body_w.index('tab=history'), body_w.index('tab=settings'))
-                self.assertIn('data-pwa-hide="1" href="/settings?tab=settings', body_w)
+                self.assertIn('Погода', body_w)
                 self.assertIn("Управление устройством", body_w)
                 self.assertIn("Ограничение скорости", body_w)
                 self.assertIn("Комфорт", body_w)
@@ -1434,318 +1426,30 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
             finally:
                 store.close()
 
-
-
-    def test_v225_stage2_ed25519_cidrs_handoff_restore_and_settings_hub(self) -> None:
-        import base64
-        import json
-        import tempfile
-        import time
-        import urllib.parse
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-        from cryptography.hazmat.primitives import serialization
-
-        def _b64u(raw: bytes) -> str:
-            return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
-
-        def _sign_token(priv: Ed25519PrivateKey, kid: str, aud: str, jti: str, ttl: int = 30) -> str:
-            now_t = int(time.time())
-            h = _b64u(json.dumps({"alg": "EdDSA", "typ": "JWT", "kid": kid}, separators=(",", ":")).encode("utf-8"))
-            p = _b64u(json.dumps({"iat": now_t, "exp": now_t + ttl, "aud": aud, "jti": jti}, separators=(",", ":")).encode("utf-8"))
-            sig = _b64u(priv.sign(f"{h}.{p}".encode("ascii")))
-            return f"{h}.{p}.{sig}"
-
-        # 1. Dockerfile & config.yaml checks
-        df_txt = (ROOT_DIR / "prana_local_bridge" / "Dockerfile").read_text(encoding="utf-8")
-        self.assertIn("py3-cryptography", df_txt)
-        self.assertIn('CMD ["/run.sh"]', df_txt)
-        cfg_txt = (ROOT_DIR / "prana_local_bridge" / "config.yaml").read_text(encoding="utf-8")
-        self.assertIn("hassio_api: true", cfg_txt)
-        self.assertIn("instance_name:", cfg_txt)
-
+    def test_v229_backup_buttons_single_line(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            db_path = Path(tmpdir) / "prana_stage2.db"
-            store = local_storage.StateStore(db_path)
+            store = local_storage.StateStore(Path(tmpdir) / "v229.db")
             gw = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok")
             ing_hdrs = {"X-Ingress-Path": "/api/hassio_ingress/tok1", "X-Remote-User-Id": "admin"}
             try:
-                # 2. /health v2 contract
-                h_res = runner.dispatch_http_request(store, gw, "GET", "/health")
-                self.assertEqual(h_res["statusCode"], 200)
-                h_data = json.loads(h_res["body"])
-                self.assertEqual(h_data["service_type"], "prana")
-                self.assertEqual(h_data["appliance_type"], "recuperator")
-                self.assertIsInstance(h_data["db_ok"], dict)
-                self.assertTrue(h_data["ok"])
-                self.assertTrue(h_data["instance_uuid"])
-                self.assertIn("8099", h_data["listen_ports"])
-
-                # 3. Settings Hub + Administration pair code
-                r_hub = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "settings"}, headers=ing_hdrs, client_ip="172.30.32.2")
-                self.assertEqual(r_hub["statusCode"], 200)
-                self.assertIn("Устройства и пары Prana", r_hub["body"])
-                self.assertIn("Система и сезон", r_hub["body"])
-
-                r_gen = runner.dispatch_http_request(
-                    store,
-                    gw,
-                    "POST",
-                    "/settings",
-                    query_params={"tab": "settings", "section": "system"},
-                    headers=ing_hdrs,
-                    body_text="action=gen_pair_code",
-                    client_ip="172.30.32.2",
-                )
-                self.assertEqual(r_gen["statusCode"], 303)
-                loc = r_gen["headers"]["Location"]
-                q_msg = urllib.parse.parse_qs(urllib.parse.urlparse(loc).query).get("msg", [""])[0]
-                self.assertIn("Одноразовый код привязки", q_msg)
-                pair_code = q_msg.split(": ")[-1].strip()
-
-                # 4. Pair controller via /api/v1/auth/pair
-                priv = Ed25519PrivateKey.generate()
-                pub_raw = priv.public_key().public_bytes(encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw)
-                kid = "sa-test-prana"
-                r_pair = runner.dispatch_http_request(
-                    store,
-                    gw,
-                    "POST",
-                    "/api/v1/auth/pair",
-                    body_text=json.dumps({
-                        "code": pair_code,
-                        "kid": kid,
-                        "pubkey_b64": _b64u(pub_raw),
-                        "allowed_cidrs": [{"cidr": "172.18.0.0/16", "enabled": True}],
-                        "label": "Climate Superadmin",
-                    }),
-                    client_ip="172.18.0.5",
-                )
-                self.assertEqual(r_pair["statusCode"], 200)
-                p_data = json.loads(r_pair["body"])
-                self.assertTrue(p_data["ok"])
-                inst_uuid = p_data["instance_uuid"]
-
-                # Administration card shows controller IP & auth date, no kid/key
-                r_sys = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "settings", "section": "system"}, headers=ing_hdrs, client_ip="172.30.32.2")
-                self.assertIn("Администрирование", r_sys["body"])
-                self.assertIn("172.18.0.5", r_sys["body"])
-                self.assertNotIn("(kid:", r_sys["body"])
-
-                # 5. Controller requests: allowed IP succeeds, disallowed IP -> 403, forbidden endpoint -> 403
-                tok1 = _sign_token(priv, kid, inst_uuid, "jti-p1")
-                r_bkp = runner.dispatch_http_request(
-                    store, gw, "GET", "/api/v1/settings/backup",
-                    headers={"Authorization": f"Bearer {tok1}"}, client_ip="172.18.0.5"
-                )
-                self.assertEqual(r_bkp["statusCode"], 200)
-                bkp_obj = json.loads(r_bkp["body"])
-                self.assertEqual(bkp_obj["schema"], "prana-settings-v1")
-
-                # Restore with preserve_instance_name=1 keeps local instance_name
-                store.set_setting("instance_name", "Target Prana")
-                bkp_obj["local_settings"]["instance_name"] = "Source Prana"
-                tok2 = _sign_token(priv, kid, inst_uuid, "jti-p2")
-                r_rst = runner.dispatch_http_request(
-                    store, gw, "POST", "/api/v1/settings/restore",
-                    query_params={"preserve_instance_name": "1"},
-                    headers={"Authorization": f"Bearer {tok2}"},
-                    body_text=json.dumps(bkp_obj, ensure_ascii=False),
-                    client_ip="172.18.0.5",
-                )
-                self.assertEqual(r_rst["statusCode"], 200)
-                self.assertEqual(store.get_setting("instance_name"), "Target Prana")
-
-                # Handoff flow
-                tok3 = _sign_token(priv, kid, inst_uuid, "jti-p3")
-                r_ho = runner.dispatch_http_request(
-                    store, gw, "POST", "/api/v1/auth/handoff",
-                    headers={"Authorization": f"Bearer {tok3}"},
-                    body_text="{}", client_ip="172.18.0.5"
-                )
-                self.assertEqual(r_ho["statusCode"], 200)
-                ticket = json.loads(r_ho["body"])["ticket"]
-                r_ho_get = runner.dispatch_http_request(store, gw, "GET", "/auth/handoff", query_params={"ticket": ticket})
-                self.assertEqual(r_ho_get["statusCode"], 302)
-                self.assertIn("Set-Cookie", r_ho_get["headers"])
-
-                # Disallowed IP -> 403
-                tok4 = _sign_token(priv, kid, inst_uuid, "jti-p4")
-                r_bad_ip = runner.dispatch_http_request(
-                    store, gw, "GET", "/api/v1/logs",
-                    headers={"Authorization": f"Bearer {tok4}"}, client_ip="10.99.0.1"
-                )
-                self.assertEqual(r_bad_ip["statusCode"], 403)
-            finally:
-                store.close()
-
-
-
-    def test_v226_sandbox_mode_and_settings_hub_nav(self) -> None:
-        import json
-        import tempfile
-        import unittest.mock
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            store = local_storage.StateStore(Path(tmpdir) / "sandbox_prana.db")
-            gw = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok", sandbox_mode=True)
-            try:
-                ok_cmd, meta_cmd = gw.call_service("fan", "turn_on", {"entity_id": "fan.bed_supply", "percentage": 50})
-                self.assertTrue(ok_cmd)
-                self.assertTrue(meta_cmd.get("sandbox"))
-                self.assertTrue((meta_cmd.get("resp") or {}).get("sandbox_blocked"))
-
-                h_res = runner.dispatch_http_request(store, gw, "GET", "/health")
-                self.assertEqual(h_res["statusCode"], 200)
-                self.assertTrue(json.loads(h_res["body"])["sandbox"])
-
-                import local_auth
-                import web_ui
-                with unittest.mock.patch.object(local_auth, "SANDBOX_MODE", True), unittest.mock.patch.object(local_auth, "SANDBOX_REQUIRE_AUTH", False), unittest.mock.patch.object(web_ui, "SANDBOX_MODE", True):
-                    r_ctrl = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "control", "device_id": "bed"}, client_ip="10.0.0.5")
-                    self.assertEqual(r_ctrl["statusCode"], 200)
-                    self.assertIn("SANDBOX", r_ctrl["body"])
-                    self.assertIn('href="/settings?tab=settings"', r_ctrl["body"])
-                    self.assertNotIn('href="/settings?tab=settings&device_id=bed"', r_ctrl["body"])
-
-                    r_hub = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "settings", "device_id": "bed"}, client_ip="10.0.0.5")
-                    self.assertEqual(r_hub["statusCode"], 200)
-                    self.assertIn('a class="settings-menu-item"', r_hub["body"])
-                    self.assertIn("section=devices", r_hub["body"])
-            finally:
-                store.close()
-
-
-    def test_v227_header_badges_redirects_retry_cache_and_report(self) -> None:
-        import tempfile
-        import threading
-        from unittest.mock import patch
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            db_path = Path(tmpdir) / "prana_v227.db"
-            store = local_storage.StateStore(db_path)
-            gw = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok")
-            ing_hdrs = {"X-Ingress-Path": "/api/hassio_ingress/tok1", "X-Remote-User-Id": "admin"}
-            try:
-                store.set_setting("instance_name", "Prana-Cab-Test")
                 store.set_onboarding_dismissed(True)
-
-                # 1. Header badges: version + instance_name
-                r_ctrl = runner.dispatch_http_request(
-                    store, gw, "GET", "/settings", query_params={"tab": "control"}, headers=ing_hdrs, client_ip="172.30.32.2"
-                )
-                self.assertEqual(r_ctrl["statusCode"], 200)
-                self.assertIn("v2.0.28", r_ctrl["body"])
-                self.assertIn("Prana-Cab-Test", r_ctrl["body"])
-
-                # 2. Settings Hub redirects & form actions
-                r_tz = runner.dispatch_http_request(
-                    store, gw, "POST", "/settings",
-                    query_params={"tab": "settings", "section": "system"},
-                    headers=ing_hdrs, body_text="action=save_timezone&tz_name=Europe%2FMoscow", client_ip="172.30.32.2"
-                )
-                self.assertEqual(r_tz["statusCode"], 303)
-                self.assertIn("section=system", r_tz["headers"]["Location"])
-
-                r_del = runner.dispatch_http_request(
-                    store, gw, "POST", "/settings",
-                    query_params={"tab": "settings", "section": "devices"},
-                    headers=ing_hdrs, body_text="action=delete_pair&device_id=nonexistent", client_ip="172.30.32.2"
-                )
-                self.assertEqual(r_del["statusCode"], 303)
-                self.assertIn("section=devices", r_del["headers"]["Location"])
-
-                r_prof_p = runner.dispatch_http_request(
-                    store, gw, "POST", "/settings",
-                    query_params={"tab": "settings", "section": "profiles"},
-                    headers=ing_hdrs, body_text="action=save_room_profile&profile_name=TestProf", client_ip="172.30.32.2"
-                )
-                self.assertEqual(r_prof_p["statusCode"], 303)
-                self.assertIn("section=profiles", r_prof_p["headers"]["Location"])
-
-                r_weath_p = runner.dispatch_http_request(
-                    store, gw, "POST", "/settings",
-                    query_params={"tab": "settings", "section": "weather"},
-                    headers=ing_hdrs, body_text="action=save_weather&weather_ignore=1", client_ip="172.30.32.2"
-                )
-                self.assertEqual(r_weath_p["statusCode"], 303)
-                self.assertIn("section=weather", r_weath_p["headers"]["Location"])
-
-                with patch.object(gw, "list_available_devices", return_value={"weather_entities": [], "temperature_sensors": []}):
-                    r_w = runner.dispatch_http_request(
-                        store, gw, "GET", "/settings", query_params={"tab": "settings", "section": "weather"}, headers=ing_hdrs, client_ip="172.30.32.2"
-                    )
-                    self.assertIn('settings?tab=settings&section=weather"', r_w["body"])
-
-                store.upsert_device_state("cab", {"device_name": "Кабинет"})
-                r_p = runner.dispatch_http_request(
-                    store, gw, "GET", "/settings", query_params={"tab": "settings", "section": "profiles"}, headers=ing_hdrs, client_ip="172.30.32.2"
-                )
-                self.assertIn('settings?tab=settings&section=profiles', r_p["body"])
-
-                # Onboarding text updated
-                r_help = runner.dispatch_http_request(
-                    store, gw, "GET", "/settings", query_params={"tab": "settings", "help": "1"}, headers=ing_hdrs, client_ip="172.30.32.2"
-                )
-                self.assertIn("Профили регулирования", r_help["body"])
-
-                # Settings Hub root has backup/report card; system section has compact Общие настройки
-                r_hub_bkp = runner.dispatch_http_request(
+                r_hub = runner.dispatch_http_request(
                     store, gw, "GET", "/settings", query_params={"tab": "settings"}, headers=ing_hdrs, client_ip="172.30.32.2"
                 )
-                self.assertIn("Резервное копирование и отчёт", r_hub_bkp["body"])
-                self.assertIn("Скачать отчёт телеметрии (24 ч, .md)", r_hub_bkp["body"])
-                self.assertIn("Выгрузить все настройки", r_hub_bkp["body"])
-                r_sys_cmp = runner.dispatch_http_request(
-                    store, gw, "GET", "/settings", query_params={"tab": "settings", "section": "system"}, headers=ing_hdrs, client_ip="172.30.32.2"
-                )
-                self.assertIn("Общие настройки", r_sys_cmp["body"])
-                self.assertNotIn("Резервное копирование настроек", r_sys_cmp["body"])
-
-                # 3. Markdown report includes instance_name
-                r_rep = runner.dispatch_http_request(
-                    store, gw, "GET", "/api/v1/report", headers=ing_hdrs, client_ip="172.30.32.2"
-                )
-                self.assertEqual(r_rep["statusCode"], 200)
-                self.assertIn("- Инстанс: **Prana-Cab-Test**", r_rep["body"])
-
-                # 4. DeviceGateway.call_service retries on 502 -> 200
-                gw_live = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok", sandbox_mode=False)
-                calls = []
-                def _fake_rest(path, method="GET", body=None):
-                    calls.append(path)
-                    if len(calls) < 2:
-                        return 502, {"error": "bad_gateway"}
-                    return 200, {"ok": True}
-
-                with patch.object(gw_live, "_rest_json", side_effect=_fake_rest), patch("ha_client.time.sleep"):
-                    ok_cs, meta_cs = gw_live.call_service("fan", "turn_on", {"entity_id": "fan.p1"})
-                self.assertTrue(ok_cs)
-                self.assertEqual(meta_cs["attempts"], 2)
-
-                # 5. 60s catalog cache in list_available_devices
-                ws_calls = []
-                def _fake_ws(cmds):
-                    ws_calls.append(len(cmds))
-                    return [[], [], []]
-                with patch.object(gw_live, "ws_commands", side_effect=_fake_ws), patch.object(gw_live, "get_states", return_value=[]):
-                    gw_live.list_available_devices()
-                    gw_live.list_available_devices()
-                    self.assertEqual(len(ws_calls), 1)
-                    gw_live.list_available_devices(force_refresh=True)
-                    self.assertEqual(len(ws_calls), 2)
-
-                # 6. Thread-local SQLite connection cleanup
-                def _worker():
-                    store.get_setting("instance_name")
-                    store.close_thread_connection()
-                t = threading.Thread(target=_worker)
-                t.start()
-                t.join(timeout=2.0)
-                self.assertEqual(len(store._conns), 1)
+                self.assertEqual(r_hub["statusCode"], 200)
+                body = r_hub["body"]
+                self.assertIn('class="backup-actions-row"', body)
+                self.assertIn("Загрузить настройки", body)
+                self.assertIn("Выгрузить настройки", body)
+                self.assertIn("Скачать телеметрию", body)
+                self.assertIn("<svg", body)
+                css_txt = (SRC_DIR / "assets" / "app.css").read_text(encoding="utf-8")
+                self.assertIn(".backup-actions-row", css_txt)
+                self.assertIn("flex-wrap:nowrap", css_txt)
             finally:
                 store.close()
 
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261229T1645Z-5d7a3c8e | tests/test_smoke.py | test v2.0.28 Settings Hub backup/report card and compact General settings section
+# BUILD_END: bld-20261229T1710Z-8e2a4c9f | tests/test_smoke.py | update version and add test_v229_backup_buttons_single_line

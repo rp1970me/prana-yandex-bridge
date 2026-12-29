@@ -1,8 +1,8 @@
 {
-  "build_id": "bld-20261229T1645Z-5d7a3c8e",
-  "version": "2.0.28",
+  "build_id": "bld-20261229T1710Z-8e2a4c9f",
+  "version": "2.0.29",
   "branch": "local",
-  "commit_message": "bld-20261229T1645Z-5d7a3c8e: v2.0.28 move backup/report card to Settings Hub root and compact General settings card",
+  "commit_message": "bld-20261229T1710Z-8e2a4c9f: v2.0.29 single-line backup/report buttons with icons in Settings Hub",
   "files": [
     "prana_local_bridge/config.yaml",
     "prana_local_bridge/src/assets/app.css",

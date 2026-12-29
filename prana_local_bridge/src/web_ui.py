@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1645Z-5d7a3c8e | prana_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261229T1710Z-8e2a4c9f | prana_local_bridge/src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -85,10 +85,10 @@ def _render_nav_header(active_tab: str, req_dev_id: str, instance_name: str = ""
         f'<span style="margin-left:8px;padding:2px 7px;border-radius:4px;background:#eef2ff;color:#3730a3;font-size:11px;font-weight:600;">{html.escape(ver_label)}</span>'
         if ver_raw else ""
     )
-    inst_clean = str(instance_name or "").strip()
+    inst_s = str(instance_name or "").strip()
     inst_badge = (
-        f'<span style="margin-left:8px;padding:2px 7px;border-radius:4px;background:#e5e7eb;color:#111;font-size:11px;font-weight:600;">{html.escape(inst_clean)}</span>'
-        if inst_clean else ""
+        f'<span style="margin-left:8px;padding:2px 7px;border-radius:4px;background:#e5e7eb;color:#111;font-size:11px;font-weight:600;">{html.escape(inst_s)}</span>'
+        if inst_s else ""
     )
     sandbox_badge = '<span style="margin-left:8px;padding:2px 6px;border-radius:4px;background:#f59e0b;color:#111;font-size:11px;font-weight:700;">SANDBOX</span>' if SANDBOX_MODE else ""
     return (
@@ -188,8 +188,7 @@ def _render_ha_pair_settings_tab(
           <h2>Пары: Рекуператор Prana + Датчик CO2</h2>
           {err_banner}
           <form method="get" action="/settings" style="margin-bottom:12px;">
-            <input type="hidden" name="tab" value="settings">
-            <input type="hidden" name="section" value="devices">
+            <input type="hidden" name="tab" value="settings"><input type="hidden" name="section" value="devices">
             <div class="field-row">
               <label>Пара для настройки</label>
               <select name="device_id" onchange="this.form.submit()">{"".join(room_opts)}</select>
@@ -328,8 +327,7 @@ def _render_ha_pair_settings_tab(
           {err_banner}
           {no_free_banner}
           <form method="get" action="/settings" style="margin-bottom:12px;">
-            <input type="hidden" name="tab" value="settings">
-            <input type="hidden" name="section" value="devices">
+            <input type="hidden" name="tab" value="settings"><input type="hidden" name="section" value="devices">
             <div class="grid2">
               <div class="field-row">
                 <label>Пара для настройки</label>
@@ -372,11 +370,8 @@ def _render_ha_pair_settings_tab(
     return pair_card
 
 
-
 def _render_breadcrumbs(items: list[tuple[str, str]]) -> str:
-    if not items:
-        return ""
-    parts: list[str] = []
+    parts = []
     for idx, (lbl, href) in enumerate(items):
         if idx > 0:
             parts.append('<span class="bc-sep">/</span>')
@@ -407,7 +402,7 @@ def _render_settings_hub() -> str:
         (
             "system",
             "Система и сезон",
-            "Часовой пояс, имя инстанса, календарные границы зимы и лета, резервное копирование и администрирование.",
+            "Часовой пояс, имя инстанса, календарные границы зимы и лета и администрирование.",
         ),
     ]
     links_html = "".join(
@@ -418,6 +413,8 @@ def _render_settings_hub() -> str:
         f"</a>"
         for sec, title, desc in menu_items
     )
+    ico_up = '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M2.75 14A1.75 1.75 0 0 1 1 12.25v-2.5a.75.75 0 0 1 1.5 0v2.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25v-2.5a.75.75 0 0 1 1.5 0v2.5A1.75 1.75 0 0 1 13.25 14Z"/><path d="M11.78 4.72a.749.749 0 1 1-1.06 1.06L8.75 3.811V9.5a.75.75 0 0 1-1.5 0V3.811L5.28 5.78a.749.749 0 1 1-1.06-1.06l3.25-3.25a.749.749 0 0 1 1.06 0l3.25 3.25Z"/></svg>'
+    ico_dn = '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M2.75 14A1.75 1.75 0 0 1 1 12.25v-2.5a.75.75 0 0 1 1.5 0v2.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25v-2.5a.75.75 0 0 1 1.5 0v2.5A1.75 1.75 0 0 1 13.25 14Z"/><path d="M7.25 7.689V2a.75.75 0 0 1 1.5 0v5.689l1.97-1.969a.749.749 0 1 1 1.06 1.06l-3.25 3.25a.749.749 0 0 1-1.06 0L4.22 6.78a.749.749 0 1 1 1.06-1.06l1.97 1.969Z"/></svg>'
     return f"""
     <div class="card">
       <h2>Настройки</h2>
@@ -427,10 +424,10 @@ def _render_settings_hub() -> str:
 
     <div class="card" style="margin-top:12px;">
       <h2>Резервное копирование и отчёт</h2>
-      <div class="inline-row" style="justify-content:space-between;gap:10px;">
-        <a class="btn muted-btn" href="/api/v1/settings/backup?download=1">Выгрузить все настройки</a>
-        <a class="btn muted-btn" href="/api/v1/report?download=1">Скачать отчёт телеметрии (24 ч, .md)</a>
-        <button type="button" class="btn muted-btn" onclick="var b=document.getElementById('restore-settings-box');b.style.display=(b.style.display==='none'?'block':'none');">Загрузить все настройки</button>
+      <div class="backup-actions-row">
+        <button type="button" class="btn muted-btn" onclick="var b=document.getElementById('restore-settings-box');b.style.display=(b.style.display==='none'?'block':'none');">{ico_up}<span>Загрузить настройки</span></button>
+        <a class="btn muted-btn" href="/api/v1/settings/backup?download=1">{ico_dn}<span>Выгрузить настройки</span></a>
+        <a class="btn muted-btn" href="/api/v1/report?download=1">Скачать телеметрию</a>
       </div>
       <div id="restore-settings-box" style="display:none;margin-top:12px;padding:12px;background:#fff8c5;border:1px solid #d4a72c;border-radius:8px;">
         <form method="post" action="/settings?tab=settings" class="inline-row" onsubmit="return submitAllSettingsRestore(this);">
@@ -625,15 +622,16 @@ def handle_settings_get(
     if tab not in ("control", "history", "settings"):
         tab = "control"
     req_dev_id = str(query_params.get("device_id") or "").strip()
-    if tab == "settings" and not section and (req_dev_id in ("__new__", "__all__") or str(query_params.get("area_id") or "").strip()):
-        section = "devices"
     area_filter = str(query_params.get("area_id") or "").strip()
+    if tab == "settings" and not section and (req_dev_id in ("__new__", "__all__") or area_filter):
+        section = "devices"
     show_help = str(query_params.get("help") or "").strip() in ("1", "true", "yes")
     toast_msg = str(query_params.get("msg") or "").strip()
     toast_kind = str(query_params.get("kind") or "ok").strip()
     toast = _toast_html(toast_kind, toast_msg) if toast_msg else ""
 
     devices, rules_by_id, lookahead_by_id, active_tz, tz_name = _load_ui_context(store)
+    inst_name = resolve_instance_info(store, gateway, fetch_ha=False)["instance_name"]
     onb_modal = _render_onboarding_modal() if (show_help or (not devices and not store.is_onboarding_dismissed())) else ""
 
     if tab == "history":
@@ -691,7 +689,7 @@ def handle_settings_get(
         base_path=base_path,
         onboarding_modal_html=onb_modal,
         last_cron_at=str((cron_status or {}).get("last_cron_at") or ""),
-        instance_name=resolve_instance_info(store, gateway, fetch_ha=False)["instance_name"],
+        instance_name=inst_name,
     )
 
 
@@ -1112,7 +1110,7 @@ def _post_save_weather(ctx: _PostCtx) -> dict[str, Any]:
 
 
 def _post_save_instance_name(ctx: _PostCtx) -> dict[str, Any]:
-    cand = str(ctx.form.get("instance_name") or "").strip()
+    cand = str(ctx.form.get("instance_name") or "").strip()[:64]
     ctx.store.set_setting("instance_name", cand)
     if cand:
         return ctx.redir(f"/settings?tab=settings&section=system&kind=ok&msg={urllib.parse.quote(f'Имя инстанса сохранено: {cand}')}")
@@ -1138,7 +1136,7 @@ def _post_save_controller_cidrs(ctx: _PostCtx) -> dict[str, Any]:
     if not ctrl:
         return ctx.redir(f"/settings?tab=settings&section=system&kind=err&msg={urllib.parse.quote(f'Контроллер {kid} не найден.')}")
     del_cidr = str(ctx.form.get("del_cidr") or "").strip()
-    raw_en_list = ctx.form_multi.get("cidr_enabled") if hasattr(ctx, "form_multi") else None
+    raw_en_list = ctx.form_multi.get("cidr_enabled") if getattr(ctx, "form_multi", None) else None
     if raw_en_list is not None:
         enabled_vals = {str(x).strip() for x in raw_en_list if str(x).strip()}
     else:
@@ -1161,11 +1159,8 @@ def _post_save_controller_cidrs(ctx: _PostCtx) -> dict[str, Any]:
     ctx.store.update_controller_cidrs(kid, updated)
     return ctx.redir(f"/settings?tab=settings&section=system&kind=ok&msg={urllib.parse.quote('Доверенные сети контроллера обновлены.')}")
 
+
 _POST_HANDLERS: dict[str, Callable[[_PostCtx], dict[str, Any]]] = {
-    "save_instance_name": _post_save_instance_name,
-    "gen_pair_code": _post_gen_pair_code,
-    "revoke_controller": _post_revoke_controller,
-    "save_controller_cidrs": _post_save_controller_cidrs,
     "dismiss_onboarding": _post_dismiss_onboarding,
     "save_timezone": _post_save_timezone,
     "set_season": _post_set_season,
@@ -1188,6 +1183,10 @@ _POST_HANDLERS: dict[str, Callable[[_PostCtx], dict[str, Any]]] = {
     "profile_update_desc": _post_profile_update_desc,
     "restore_profiles": _post_restore_profiles,
     "delete_room_profile": _post_delete_profile,
+    "save_instance_name": _post_save_instance_name,
+    "gen_pair_code": _post_gen_pair_code,
+    "revoke_controller": _post_revoke_controller,
+    "save_controller_cidrs": _post_save_controller_cidrs,
 }
 
 
@@ -1229,4 +1228,4 @@ def handle_settings_post(
     if handler is not None:
         return handler(ctx)
     return ctx.redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261229T1645Z-5d7a3c8e | prana_local_bridge/src/web_ui.py | move backup/report card to Settings Hub root and merge General settings card
+# BUILD_END: bld-20261229T1710Z-8e2a4c9f | prana_local_bridge/src/web_ui.py | single-line backup/report buttons with icons in Settings Hub
