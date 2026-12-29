@@ -1,9 +1,10 @@
 {
-  "build_id": "bld-20261229T1610Z-6c4e8a2f",
+  "build_id": "bld-20261229T1615Z-9a2d4e1b",
   "version": "2.0.25",
   "branch": "local",
-  "commit_message": "bld-20261229T1610Z-6c4e8a2f: v2.0.25 Stage 2 Ed25519/CIDR/handoff, /health v2 + listen_ports, restore API, and Settings Hub",
+  "commit_message": "bld-20261229T1615Z-9a2d4e1b: v2.0.25 Stage 2 Ed25519/CIDRs/handoff, Settings Hub, /health metadata, and CI cryptography dep",
   "files": [
+    ".github/workflows/deploy.yml",
     "prana_local_bridge/Dockerfile",
     "prana_local_bridge/config.yaml",
     "prana_local_bridge/run.sh",
@@ -17,6 +18,7 @@
     "prana_local_bridge/src/assets/app.css",
     "prana_local_bridge/src/web_ui.py",
     "tests/test_smoke.py",
+    "tests/ui_e2e.py",
     "build_manifest.json"
   ],
   "post_deploy": ""

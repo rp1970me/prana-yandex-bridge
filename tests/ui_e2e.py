@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1155Z-7d3e9a2c | tests/ui_e2e.py
+# FILE_BUILD: bld-20261229T1615Z-9a2d4e1b | tests/ui_e2e.py
 """Headless browser UI E2E smoke tests for Prana Local Bridge."""
 
 from __future__ import annotations
@@ -96,8 +96,13 @@ def run_e2e() -> None:
                         assert meta["status"] == "200", f"Bad asset status: {u} {meta}"
                         assert "v=dev" not in u, f"Unexpected v=dev in {u}"
                         assert "no-cache" in meta["cache_control"].lower(), f"Missing no-cache: {u} {meta}"
-                    for tab_href in ("tab=history", "tab=settings", "tab=profiles"):
+                    for tab_href in ("tab=history", "tab=settings"):
                         page.locator(f".tabs a[href*='{tab_href}']").first.click()
+                        page.wait_for_load_state("networkidle")
+                    for sec in ("section=devices", "section=profiles", "section=weather", "section=system"):
+                        page.locator(f"a.settings-menu-item[href*='{sec}']").first.click()
+                        page.wait_for_load_state("networkidle")
+                        page.locator(".breadcrumbs a[href*='tab=settings']").first.click()
                         page.wait_for_load_state("networkidle")
                     assert not page_errors, f"Page errors: {page_errors}"
                     assert not console_errors, f"Console errors: {console_errors}"
@@ -110,4 +115,4 @@ def run_e2e() -> None:
 if __name__ == "__main__":
     run_e2e()
     print("Prana UI E2E smoke test passed.")
-# BUILD_END: bld-20261223T1155Z-7d3e9a2c | tests/ui_e2e.py | authenticate Playwright browser context via session cookie
+# BUILD_END: bld-20261229T1615Z-9a2d4e1b | tests/ui_e2e.py | update Playwright E2E navigation for Settings Hub sections
