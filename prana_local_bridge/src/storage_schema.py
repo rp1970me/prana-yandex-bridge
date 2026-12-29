@@ -1,10 +1,10 @@
-# FILE_BUILD: bld-20261229T1800Z-7b2e4d1a | prana_local_bridge/src/storage_schema.py
+# FILE_BUILD: bld-20261229T1815Z-c3d4e5f6 | prana_local_bridge/src/storage_schema.py
 import sqlite3
 from pathlib import Path
 
 from storage_helpers import _utc_now
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 SCHEMA_BACKUP_KEEP = 5
 
 
@@ -262,6 +262,20 @@ class _SchemaMixin:
                 """
             )
 
+    def _migrate_v4_to_v5_locked(self, conn: sqlite3.Connection) -> None:
+        ht_cols = {r[1] for r in conn.execute("PRAGMA table_info(auth_handoff_tickets)").fetchall()}
+        if not ht_cols or "ticket" not in ht_cols:
+            conn.execute("DROP TABLE IF EXISTS auth_handoff_tickets;")
+            conn.execute(
+                """
+                CREATE TABLE auth_handoff_tickets (
+                    ticket TEXT PRIMARY KEY,
+                    kid TEXT NOT NULL,
+                    expires_at INTEGER NOT NULL
+                );
+                """
+            )
+
     def init_schema(self) -> None:
         with self._lock:
             conn = self._get_conn()
@@ -300,6 +314,7 @@ class _SchemaMixin:
                 2: self._migrate_v1_to_v2_locked,
                 3: self._migrate_v2_to_v3_locked,
                 4: self._migrate_v3_to_v4_locked,
+                5: self._migrate_v4_to_v5_locked,
             }
             for target_ver in range(current_ver + 1, SCHEMA_VERSION + 1):
                 fn = migrations.get(target_ver)
@@ -325,4 +340,4 @@ class _SchemaMixin:
                     )
                     raise
 
-# BUILD_END: bld-20261229T1800Z-7b2e4d1a | prana_local_bridge/src/storage_schema.py | schema v4 migration repairing legacy auth_pair_codes table
+# BUILD_END: bld-20261229T1815Z-c3d4e5f6 | prana_local_bridge/src/storage_schema.py | schema v5 migration repairing legacy auth_handoff_tickets table

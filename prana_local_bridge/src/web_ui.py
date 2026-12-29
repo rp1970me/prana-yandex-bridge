@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1745Z-9a1c5e3f | prana_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261229T1815Z-c3d4e5f6 | prana_local_bridge/src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -20,6 +20,7 @@ from local_storage import (
     resolve_effective_season,
     resolve_instance_info,
     StateStore,
+    clear_logs,
     compute_next_window_boundary_utc,
     device_row_to_ui_dict,
 )
@@ -493,10 +494,16 @@ def _render_controllers_card(store: StateStore, active_tz: Any) -> str:
     return f"""
     <div class="card" style="margin-top:12px;">
       <h2>Администрирование</h2>
-      <form method="post" action="/settings?tab=settings&section=system" style="margin-top:10px;">
-        <input type="hidden" name="action" value="gen_pair_code">
-        <button type="submit" class="btn-primary" style="width:auto;margin-top:0;">Сгенерировать код привязки (2 мин)</button>
-      </form>
+      <div class="inline-row" style="margin-top:10px;gap:8px;flex-wrap:wrap;">
+        <form method="post" action="/settings?tab=settings&section=system" style="margin:0;">
+          <input type="hidden" name="action" value="gen_pair_code">
+          <button type="submit" class="btn-primary" style="width:auto;margin-top:0;">Сгенерировать код привязки (2 мин)</button>
+        </form>
+        <form method="post" action="/settings?tab=settings&section=system" style="margin:0;" onsubmit="return confirm('Очистить журнал событий и сбросить статус ошибок за сутки?');">
+          <input type="hidden" name="action" value="clear_logs">
+          <button type="submit" class="btn muted-btn" style="width:auto;margin-top:0;">Очистить журнал</button>
+        </form>
+      </div>
       {ctrls_html}
     </div>
     """
@@ -1154,6 +1161,11 @@ def _post_gen_pair_code(ctx: _PostCtx) -> dict[str, Any]:
     return ctx.redir(f"/settings?tab=settings&section=system&pair_code={urllib.parse.quote(code)}")
 
 
+def _post_clear_logs(ctx: _PostCtx) -> dict[str, Any]:
+    clear_logs()
+    return ctx.redir(f"/settings?tab=settings&section=system&kind=ok&msg={urllib.parse.quote('Журнал очищен')}")
+
+
 def _post_revoke_controller(ctx: _PostCtx) -> dict[str, Any]:
     kid = str(ctx.form.get("kid") or "").strip()
     if ctx.store.delete_trusted_controller(kid):
@@ -1217,6 +1229,7 @@ _POST_HANDLERS: dict[str, Callable[[_PostCtx], dict[str, Any]]] = {
     "delete_room_profile": _post_delete_profile,
     "save_instance_name": _post_save_instance_name,
     "gen_pair_code": _post_gen_pair_code,
+    "clear_logs": _post_clear_logs,
     "revoke_controller": _post_revoke_controller,
     "save_controller_cidrs": _post_save_controller_cidrs,
 }
@@ -1260,4 +1273,4 @@ def handle_settings_post(
     if handler is not None:
         return handler(ctx)
     return ctx.redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261229T1745Z-9a1c5e3f | prana_local_bridge/src/web_ui.py | show persistent copyable modal for pair code instead of auto-dismiss toast
+# BUILD_END: bld-20261229T1815Z-c3d4e5f6 | prana_local_bridge/src/web_ui.py | add clear_logs button and POST handler in System settings

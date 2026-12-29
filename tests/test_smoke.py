@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1800Z-7b2e4d1a | tests/test_smoke.py
+# FILE_BUILD: bld-20261229T1815Z-c3d4e5f6 | tests/test_smoke.py
 import base64
 import json
 import os
@@ -80,7 +80,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.32")
+        self.assertEqual(config.ADDON_VERSION, "2.0.33")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -954,7 +954,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
         import local_auth
         from storage_schema import SCHEMA_VERSION
 
-        self.assertEqual(SCHEMA_VERSION, 4)
+        self.assertEqual(SCHEMA_VERSION, 5)
 
         with tempfile.TemporaryDirectory() as tmpdir:
             # 1. Test v1 -> v2 migration adds pending_window_off & device_unavailable_since
@@ -989,7 +989,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
 
             mig = local_storage.StateStore(str(v1_db))
             try:
-                self.assertEqual(mig.get_schema_version(), 4)
+                self.assertEqual(mig.get_schema_version(), 5)
                 cols = {r[1] for r in mig._get_conn().execute("PRAGMA table_info(prana_co2_lookahead_state)").fetchall()}
                 self.assertIn("pending_window_off", cols)
                 self.assertIn("device_unavailable_since", cols)
@@ -1486,7 +1486,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                     self.assertEqual(h0["statusCode"], 200)
                     d0 = json.loads(h0["body"])
                     self.assertEqual(d0["service_type"], "prana")
-                    self.assertEqual(d0["version"], "2.0.32")
+                    self.assertEqual(d0["version"], "2.0.33")
                     self.assertEqual(d0["health_state"], "healthy")
                     self.assertEqual(d0["instance_name"], "Prana-Test-30")
 
@@ -1643,7 +1643,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
 
             store = local_storage.StateStore(db_path)
             try:
-                self.assertEqual(store.get_schema_version(), 4)
+                self.assertEqual(store.get_schema_version(), local_storage.SCHEMA_VERSION)
                 cols = {r[1] for r in store._get_conn().execute("PRAGMA table_info(auth_pair_codes)").fetchall()}
                 self.assertEqual(cols, {"code", "expires_at", "used"})
                 code, _exp = store.create_pair_code(ttl_sec=120)
@@ -1674,6 +1674,57 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                 store2.close()
 
 
+    def test_v233_handoff_tickets_schema_v5_and_clear_logs(self) -> None:
+        import sqlite3
+        with tempfile.TemporaryDirectory() as tmpdir:
+            v4_db = Path(tmpdir) / "legacy_v4.db"
+            conn = sqlite3.connect(str(v4_db))
+            conn.executescript(
+                '''
+                CREATE TABLE local_settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
+                CREATE TABLE prana_device_states (device_id TEXT PRIMARY KEY, device_name TEXT, updated_at TEXT);
+                CREATE TABLE prana_telemetry_points (device_id TEXT NOT NULL, ts TEXT NOT NULL, expires_at TEXT, PRIMARY KEY (device_id, ts));
+                CREATE TABLE prana_co2_regulation_rules (device_id TEXT PRIMARY KEY, device_name TEXT, updated_at TEXT);
+                CREATE TABLE prana_co2_lookahead_state (device_id TEXT PRIMARY KEY, pending_window_off INTEGER NOT NULL DEFAULT 0, device_unavailable_since TEXT, updated_at TEXT);
+                CREATE TABLE prana_room_profiles (profile_id TEXT PRIMARY KEY, profile_name TEXT, updated_at TEXT);
+                CREATE TABLE trusted_controllers (kid TEXT PRIMARY KEY, pubkey_b64 TEXT NOT NULL, allowed_cidrs_json TEXT NOT NULL, label TEXT, controller_ip TEXT, expires_at TEXT, created_at TEXT NOT NULL);
+                CREATE TABLE auth_jti_replay (jti TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+                CREATE TABLE auth_handoff_tickets (ticket_hash TEXT PRIMARY KEY, kid TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at TEXT NOT NULL);
+                CREATE TABLE auth_pair_codes (code TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
+                PRAGMA user_version = 4;
+                '''
+            )
+            conn.commit()
+            conn.close()
+
+            store = local_storage.StateStore(str(v4_db))
+            try:
+                self.assertEqual(store.get_schema_version(), 5)
+                ht_cols = {r[1] for r in store._get_conn().execute("PRAGMA table_info(auth_handoff_tickets)").fetchall()}
+                self.assertIn("ticket", ht_cols)
+                tkt = store.create_handoff_ticket("sa-kid", ttl_sec=30)
+                self.assertEqual(store.consume_handoff_ticket(tkt), "sa-kid")
+                self.assertIsNone(store.consume_handoff_ticket(tkt))
+
+                log_dir = Path(tmpdir) / "logs"
+                with patch.object(local_storage, "LOCAL_LOG_DIR", log_dir):
+                    local_storage.append_log("http_dispatch_error", {"error": "boom"}, level="error")
+                    tz = store.get_tz()
+                    self.assertEqual(local_storage.get_daily_log_health(tz)["status"], "error")
+                    gw = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok")
+                    ing_hdrs = {"X-Ingress-Path": "/api/hassio_ingress/tok1", "X-Remote-User-Id": "admin"}
+                    r_clr = runner.dispatch_http_request(
+                        store, gw, "POST", "/settings",
+                        query_params={"tab": "settings", "section": "system"},
+                        headers=ing_hdrs, body_text="action=clear_logs", client_ip="172.30.32.2",
+                    )
+                    self.assertEqual(r_clr["statusCode"], 303)
+                    self.assertEqual(local_storage.get_daily_log_health(tz)["status"], "healthy")
+                    self.assertEqual(local_storage.read_raw_log_text(), "")
+            finally:
+                store.close()
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261229T1800Z-7b2e4d1a | tests/test_smoke.py | test schema v4 auth_pair_codes repair migration and HTTP 500 fallback
+# BUILD_END: bld-20261229T1815Z-c3d4e5f6 | tests/test_smoke.py | test v2.0.33 schema v5 auth_handoff_tickets migration and clear_logs

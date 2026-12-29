@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261229T1815Z-c3d4e5f6 | prana_local_bridge/src/local_storage.py
 import ipaddress
 import json
 import math
@@ -654,6 +654,22 @@ def read_raw_log_text() -> str:
             return ""
 
 
+def clear_logs() -> int:
+    removed = 0
+    lp = _log_file_path()
+    bak = lp.with_suffix(".jsonl.1")
+    hp = _log_health_file_path()
+    with _LOG_LOCK:
+        for p in (lp, bak, hp):
+            try:
+                if p.exists():
+                    p.unlink()
+                    removed += 1
+            except OSError:
+                pass
+    return removed
+
+
 def _norm_filter_level(lvl: str) -> str:
     s = str(lvl or "").strip().lower()
     if s in ("err", "critical"):
@@ -833,6 +849,7 @@ __all__ = [
     "_row_bool",
     "_to_utc_iso",
     "append_log",
+    "clear_logs",
     "compute_next_window_boundary_utc",
     "default_regulation_rule",
     "device_row_to_ui_dict",
@@ -851,4 +868,4 @@ __all__ = [
     "resolve_effective_window",
 ]
 
-# BUILD_END: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/local_storage.py | thread-local SQLite, Stage 2 controllers, log_health.json, and filtered read_recent_logs
+# BUILD_END: bld-20261229T1815Z-c3d4e5f6 | prana_local_bridge/src/local_storage.py | add clear_logs helper to reset prana.jsonl and log_health.json

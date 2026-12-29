@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1800Z-7b2e4d1a | prana_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261229T1815Z-c3d4e5f6 | prana_local_bridge/src/runner.py
 import base64
 import json
 import argparse
@@ -32,6 +32,7 @@ from local_auth import (
 from local_storage import (
     StateStore,
     append_log,
+    clear_logs,
     device_row_to_ui_dict,
     get_daily_log_health,
     read_raw_log_text,
@@ -469,6 +470,9 @@ def dispatch_http_request(
             since_f = str(q.get("since") or "").strip()
             entries = read_recent_logs(tail=tail_n, level=level_f, device_id=dev_f, since=since_f)
             return _json_response({"ok": True, "count": len(entries), "entries": entries})
+        if clean_path == "/api/v1/logs/clear" and m == "POST":
+            removed = clear_logs()
+            return _json_response({"ok": True, "removed": removed})
         return _json_response({"ok": False, "error": "not_found"}, status_code=404)
 
     return {"statusCode": 404, "headers": {"Content-Type": "text/plain; charset=utf-8"}, "body": "Not found"}
@@ -613,4 +617,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261229T1800Z-7b2e4d1a | prana_local_bridge/src/runner.py | catch dispatch_http_request exceptions and return HTTP 500 instead of dropping socket
+# BUILD_END: bld-20261229T1815Z-c3d4e5f6 | prana_local_bridge/src/runner.py | add POST /api/v1/logs/clear endpoint

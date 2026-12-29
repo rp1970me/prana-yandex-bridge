@@ -1,8 +1,8 @@
 {
-  "build_id": "bld-20261229T1800Z-7b2e4d1a",
-  "version": "2.0.32",
+  "build_id": "bld-20261229T1815Z-c3d4e5f6",
+  "version": "2.0.33",
   "branch": "local",
-  "commit_message": "bld-20261229T1800Z-7b2e4d1a: v2.0.32 schema v4 repair auth_pair_codes and HTTP 500 fallback on dispatch errors",
+  "commit_message": "bld-20261229T1815Z-c3d4e5f6: schema v5 repair auth_handoff_tickets and add clear_logs (v2.0.33)",
   "files": [
     ".github/workflows/deploy.yml",
     "prana_local_bridge/Dockerfile",
