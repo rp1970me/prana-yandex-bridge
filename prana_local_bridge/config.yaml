@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261228T0650Z-9c4e2a1f | prana_local_bridge/config.yaml
+# FILE_BUILD: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/config.yaml
 name: "Prana Local Bridge"
 version: "2.0.25"
 slug: "prana_local_bridge"
@@ -11,19 +11,22 @@ startup: services
 boot: auto
 init: false
 homeassistant_api: true
+hassio_api: true
 ingress: true
 ingress_port: 8099
 panel_icon: mdi:air-purifier
 ports:
   8099/tcp: 8099
 options:
-  ha_public_url: "https://murkonet-gw.ddns.net"
+  ha_public_url: ""
   tz_name: "Europe/Podgorica"
+  instance_name: ""
   cron_interval_sec: 300
   debug: false
 schema:
   ha_public_url: str?
   tz_name: str
+  instance_name: str?
   cron_interval_sec: int(30,3600)
   debug: bool
-# BUILD_END: bld-20261228T0650Z-9c4e2a1f | prana_local_bridge/config.yaml | bump add-on version to 2.0.25
+# BUILD_END: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/config.yaml | bump to 2.0.25, add hassio_api and instance_name option

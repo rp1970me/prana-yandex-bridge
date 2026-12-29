@@ -1,10 +1,10 @@
-# FILE_BUILD: bld-20261222T1230Z-5e8a1b4c | prana_local_bridge/src/storage_schema.py
+# FILE_BUILD: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/storage_schema.py
 import sqlite3
 from pathlib import Path
 
 from storage_helpers import _utc_now
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 SCHEMA_BACKUP_KEEP = 5
 
 
@@ -135,6 +135,36 @@ class _SchemaMixin:
                 created_at TEXT,
                 updated_at TEXT
             );
+
+            CREATE TABLE IF NOT EXISTS trusted_controllers (
+                kid TEXT PRIMARY KEY,
+                pubkey_b64 TEXT NOT NULL,
+                allowed_cidrs_json TEXT NOT NULL DEFAULT '[]',
+                label TEXT NOT NULL DEFAULT '',
+                controller_ip TEXT NOT NULL DEFAULT '',
+                expires_at TEXT,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS auth_jti_replay (
+                jti TEXT PRIMARY KEY,
+                expires_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS auth_handoff_tickets (
+                ticket_hash TEXT PRIMARY KEY,
+                kid TEXT NOT NULL,
+                expires_at INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS auth_pair_codes (
+                code_hash TEXT PRIMARY KEY,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                max_attempts INTEGER NOT NULL DEFAULT 3,
+                expires_at INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            );
             """
         )
 
@@ -189,6 +219,41 @@ class _SchemaMixin:
         if "device_unavailable_since" not in cols:
             conn.execute("ALTER TABLE prana_co2_lookahead_state ADD COLUMN device_unavailable_since TEXT;")
 
+    def _migrate_v2_to_v3_locked(self, conn: sqlite3.Connection) -> None:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS trusted_controllers (
+                kid TEXT PRIMARY KEY,
+                pubkey_b64 TEXT NOT NULL,
+                allowed_cidrs_json TEXT NOT NULL DEFAULT '[]',
+                label TEXT NOT NULL DEFAULT '',
+                controller_ip TEXT NOT NULL DEFAULT '',
+                expires_at TEXT,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS auth_jti_replay (
+                jti TEXT PRIMARY KEY,
+                expires_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS auth_handoff_tickets (
+                ticket_hash TEXT PRIMARY KEY,
+                kid TEXT NOT NULL,
+                expires_at INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS auth_pair_codes (
+                code_hash TEXT PRIMARY KEY,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                max_attempts INTEGER NOT NULL DEFAULT 3,
+                expires_at INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            """
+        )
+        tc_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(trusted_controllers)").fetchall()}
+        if tc_cols and "controller_ip" not in tc_cols:
+            conn.execute("ALTER TABLE trusted_controllers ADD COLUMN controller_ip TEXT NOT NULL DEFAULT ''")
+
     def init_schema(self) -> None:
         with self._lock:
             conn = self._get_conn()
@@ -225,6 +290,7 @@ class _SchemaMixin:
             migrations = {
                 1: self._migrate_v0_to_v1_locked,
                 2: self._migrate_v1_to_v2_locked,
+                3: self._migrate_v2_to_v3_locked,
             }
             for target_ver in range(current_ver + 1, SCHEMA_VERSION + 1):
                 fn = migrations.get(target_ver)
@@ -250,4 +316,4 @@ class _SchemaMixin:
                     )
                     raise
 
-# BUILD_END: bld-20261222T1230Z-5e8a1b4c | prana_local_bridge/src/storage_schema.py | add schema v2 migration for pending_window_off and device_unavailable_since
+# BUILD_END: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/storage_schema.py | bump SCHEMA_VERSION to 3 with trusted_controllers and auth tables

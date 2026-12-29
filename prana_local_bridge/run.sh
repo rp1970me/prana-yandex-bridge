@@ -1,5 +1,5 @@
 #!/bin/sh
-# FILE_BUILD: bld-20261223T1155Z-7d3e9a2c | prana_local_bridge/run.sh
+# FILE_BUILD: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/run.sh
 set -eu
 
 export LOCAL_DB_PATH="${LOCAL_DB_PATH:-/data/prana_local.db}"
@@ -19,6 +19,8 @@ if opts_path.exists():
         if isinstance(opts, dict):
             if "ha_public_url" in opts and opts["ha_public_url"]:
                 os.environ["HA_PUBLIC_URL"] = str(opts["ha_public_url"]).strip()
+            if "instance_name" in opts and opts["instance_name"]:
+                os.environ["INSTANCE_NAME"] = str(opts["instance_name"]).strip()
             if "tz_name" in opts and opts["tz_name"]:
                 os.environ["TZ_NAME"] = str(opts["tz_name"])
             if "cron_interval_sec" in opts and opts["cron_interval_sec"] is not None:
@@ -30,4 +32,4 @@ if opts_path.exists():
 
 os.execv(sys.executable, [sys.executable, "-u", "/app/src/runner.py"])
 EOF
-# BUILD_END: bld-20261223T1155Z-7d3e9a2c | prana_local_bridge/run.sh | read ha_public_url instead of settings_pin from /data/options.json
+# BUILD_END: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/run.sh | export INSTANCE_NAME from /data/options.json

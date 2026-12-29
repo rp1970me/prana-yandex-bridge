@@ -1,13 +1,45 @@
-# FILE_BUILD: bld-20261223T1155Z-7d3e9a2c | prana_local_bridge/src/config.py
+# FILE_BUILD: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/config.py
 import hashlib
 import json
 import os
 import re
+import secrets
 from datetime import timedelta, timezone, tzinfo
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-SECRET_KEY = os.environ.get("SECRET_KEY", "").strip()
+
+
+LOCAL_DB_PATH = Path(os.environ.get("LOCAL_DB_PATH", "/data/prana_local.db"))
+
+
+def resolve_or_create_secret_key(db_path: str | Path = LOCAL_DB_PATH) -> str:
+    env_key = os.environ.get("SECRET_KEY", "").strip()
+    if env_key:
+        return env_key
+    db_str = str(db_path)
+    base_dir = Path("/data") if db_str == ":memory:" else Path(db_str).parent
+    if not str(base_dir).strip() or str(base_dir) == ".":
+        return ""
+    key_file = base_dir / "secret.key"
+    try:
+        if key_file.is_file():
+            existing = key_file.read_text(encoding="utf-8").strip()
+            if len(existing) >= 32:
+                return existing
+        base_dir.mkdir(parents=True, exist_ok=True)
+        generated = secrets.token_hex(32)
+        key_file.write_text(generated, encoding="utf-8")
+        try:
+            os.chmod(key_file, 0o600)
+        except OSError:
+            pass
+        return generated
+    except OSError:
+        return ""
+
+
+SECRET_KEY = resolve_or_create_secret_key()
 def _read_ha_public_url() -> str:
     env_val = os.environ.get("HA_PUBLIC_URL", "").strip().rstrip("/")
     if env_val:
@@ -25,6 +57,26 @@ def _read_ha_public_url() -> str:
 
 HA_PUBLIC_URL = _read_ha_public_url()
 DEBUG_MODE = os.environ.get("DEBUG", "false").lower() in ("true", "1", "yes", "on")
+SANDBOX_MODE = os.environ.get("SANDBOX_MODE", "false").strip().lower() in ("true", "1", "yes", "on")
+SANDBOX_REQUIRE_AUTH = os.environ.get("SANDBOX_REQUIRE_AUTH", "false").strip().lower() in ("true", "1", "yes", "on")
+
+
+def _read_instance_name() -> str:
+    env_val = os.environ.get("INSTANCE_NAME", "").strip()
+    if env_val:
+        return env_val
+    opts_path = Path("/data/options.json")
+    if opts_path.is_file():
+        try:
+            opts = json.loads(opts_path.read_text(encoding="utf-8"))
+            if isinstance(opts, dict) and opts.get("instance_name"):
+                return str(opts["instance_name"]).strip()
+        except (OSError, json.JSONDecodeError, ValueError):
+            pass
+    return ""
+
+
+INSTANCE_NAME = _read_instance_name()
 
 HA_URL = (os.environ.get("HA_URL", "").strip() or "http://supervisor/core").rstrip("/")
 HA_TOKEN = (
@@ -32,7 +84,6 @@ HA_TOKEN = (
     or os.environ.get("SUPERVISOR_TOKEN", "").strip()
 )
 
-LOCAL_DB_PATH = Path(os.environ.get("LOCAL_DB_PATH", "/data/prana_local.db"))
 LOCAL_LOG_DIR = Path(os.environ.get("LOCAL_LOG_DIR", "/data/logs"))
 TELEMETRY_TTL_DAYS = int(os.environ.get("TELEMETRY_TTL_DAYS", "7"))
 
@@ -110,16 +161,23 @@ def _assets_fingerprint() -> str:
 
 
 def _load_addon_version() -> str:
-    cfg_path = Path(__file__).resolve().parent.parent / "config.yaml"
-    try:
-        txt = cfg_path.read_text(encoding="utf-8")
-        m = re.search(r'(?m)^version:\s*["\']?([^"\'\s]+)["\']?', txt)
-        if m:
-            return m.group(1).strip()
-    except OSError:
-        pass
+    env_ver = os.environ.get("ADDON_VERSION", "").strip()
+    if env_ver:
+        return env_ver
+    for cfg_path in (
+        Path(__file__).resolve().parent.parent / "config.yaml",
+        Path("/app/config.yaml"),
+        Path(__file__).resolve().parent / "config.yaml",
+    ):
+        try:
+            txt = cfg_path.read_text(encoding="utf-8")
+            m = re.search(r'(?m)^version:\s*["\']?([^"\'\s]+)["\']?', txt)
+            if m:
+                return m.group(1).strip()
+        except OSError:
+            continue
     return _assets_fingerprint()
 
 
 ADDON_VERSION = _load_addon_version()
-# BUILD_END: bld-20261223T1155Z-7d3e9a2c | prana_local_bridge/src/config.py | replace SETTINGS_PIN with HA_PUBLIC_URL option
+# BUILD_END: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/config.py | auto-generate persistent SECRET_KEY, add INSTANCE_NAME and SANDBOX flags

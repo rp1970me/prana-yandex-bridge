@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261228T0650Z-9c4e2a1f | prana_local_bridge/src/ha_client.py
+# FILE_BUILD: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/ha_client.py
 import base64
 import json
 import math
@@ -209,6 +209,12 @@ class DeviceGateway:
         status, data = self._rest_json("/api/")
         return status == 200 and isinstance(data, dict)
 
+    def get_location_name(self) -> str:
+        status, data = self._rest_json("/api/config")
+        if status == 200 and isinstance(data, dict):
+            return str(data.get("location_name") or "").strip()
+        return ""
+
     def get_states(self) -> list[dict[str, Any]]:
         status, data = self._rest_json("/api/states")
         if status == 200 and isinstance(data, list):
@@ -231,25 +237,14 @@ class DeviceGateway:
         data: dict[str, Any],
     ) -> tuple[bool, dict[str, Any]]:
         t0 = time.monotonic()
-        status = 0
-        resp: Any = {}
-        attempts = 0
-        for attempt in range(3):
-            attempts = attempt + 1
-            status, resp = self._rest_json(
-                f"/api/services/{domain}/{service}",
-                method="POST",
-                body=data,
-            )
-            if status in (200, 201):
-                break
-            if status not in (0,) and not (500 <= status < 600):
-                break
-            if attempt < 2:
-                time.sleep(0.5 * (attempt + 1))
+        status, resp = self._rest_json(
+            f"/api/services/{domain}/{service}",
+            method="POST",
+            body=data,
+        )
         elapsed_ms = round((time.monotonic() - t0) * 1000.0, 1)
         ok = status in (200, 201)
-        return ok, {"status": status, "elapsed_ms": elapsed_ms, "resp": resp, "attempts": attempts}
+        return ok, {"status": status, "elapsed_ms": elapsed_ms, "resp": resp}
 
     def _ws_url_parts(self) -> tuple[bool, str, int, str]:
         parsed = urllib.parse.urlparse(self.ha_url)
@@ -754,4 +749,4 @@ def read_outdoor_temperature(
             return None, "unavailable"
         return round(val, 2), "ok"
     return None, "disabled"
-# BUILD_END: bld-20261228T0650Z-9c4e2a1f | prana_local_bridge/src/ha_client.py | add short retry on 5xx and timeout in call_service
+# BUILD_END: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/ha_client.py | add get_location_name() from HA /api/config

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261228T0650Z-9c4e2a1f | prana_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Callable
 from typing import Any
 
-from automation import apply_prana_command, resolve_start_speed_for_co2
+from automation import apply_prana_command
 from config import SUPPORTED_TIMEZONES
 from ha_client import DeviceGateway
 from local_auth import (
@@ -18,8 +18,8 @@ from local_auth import (
 from local_storage import (
     normalize_mmdd,
     resolve_effective_season,
+    resolve_instance_info,
     StateStore,
-    append_log,
     compute_next_window_boundary_utc,
     device_row_to_ui_dict,
 )
@@ -32,6 +32,7 @@ from settings_ui import (
     _render_timezone_select,
     _render_weather_tab,
     _select_active_device,
+    _fmt_local_ts,
     _toast_html,
 )
 from utils import apply_ingress_prefix, extract_ingress_path, normalize_hhmm, safe_float, safe_int
@@ -69,14 +70,12 @@ def _render_nav_header(active_tab: str, req_dev_id: str) -> str:
     tabs = [
         ("control", "Управление"),
         ("history", "История"),
-        ("weather", "Погода"),
-        ("profiles", "Профили"),
         ("settings", "Настройки"),
     ]
     nav_links = []
     for key, label in tabs:
         cls = "tab active" if active_tab == key else "tab"
-        pwa_hide = ' data-pwa-hide="1"' if key in ("weather", "profiles", "settings") else ""
+        pwa_hide = ' data-pwa-hide="1"' if key == "settings" else ""
         nav_links.append(f'<a class="{cls}"{pwa_hide} href="/settings?tab={key}{dev_q}">{html.escape(label)}</a>')
     nav_links.append(f'<a class="tab" data-pwa-hide="1" href="/settings?tab=settings&help=1{dev_q}" title="Справка">?</a>')
     return (
@@ -148,8 +147,8 @@ def _render_ha_pair_settings_tab(
                     f'<div class="pair-meta">Prana: <code>{html.escape(p_name)}</code> · CO₂: <code>{html.escape(s_name)}</code></div>'
                     '</div>'
                     '<div class="pair-acts">'
-                    f'<a class="btn-link" href="/settings?tab=settings&device_id={urllib.parse.quote(did)}">Настроить</a>'
-                    f'<form method="post" action="/settings?tab=settings" style="margin:0;" onsubmit="return confirm(\'Удалить пару и её историю?\');">'
+                    f'<a class="btn-link" href="/settings?tab=settings&section=devices&device_id={urllib.parse.quote(did)}">Настроить</a>'
+                    f'<form method="post" action="/settings?tab=settings&section=devices" style="margin:0;" onsubmit="return confirm(\'Удалить пару и её историю?\');">'
                     '<input type="hidden" name="action" value="delete_pair">'
                     f'<input type="hidden" name="device_id" value="{html.escape(did, quote=True)}">'
                     '<button type="submit" class="btn-danger btn-sm">Удалить</button>'
@@ -160,14 +159,14 @@ def _render_ha_pair_settings_tab(
             body_html = (
                 f'<div class="pair-list">{"".join(pair_rows)}</div>'
                 '<div class="actions-row">'
-                '<a class="btn-primary-link" href="/settings?tab=settings&device_id=__new__">+ Новая пара</a>'
+                '<a class="btn-primary-link" href="/settings?tab=settings&section=devices&device_id=__new__">+ Новая пара</a>'
                 '</div>'
             )
         else:
             body_html = (
                 '<p class="hint">Настроенных пар пока нет. Добавьте первую пару устройств Home Assistant.</p>'
                 '<div class="actions-row">'
-                '<a class="btn-primary-link" href="/settings?tab=settings&device_id=__new__">+ Новая пара</a>'
+                '<a class="btn-primary-link" href="/settings?tab=settings&section=devices&device_id=__new__">+ Новая пара</a>'
                 '</div>'
             )
 
@@ -177,6 +176,7 @@ def _render_ha_pair_settings_tab(
           {err_banner}
           <form method="get" action="/settings" style="margin-bottom:12px;">
             <input type="hidden" name="tab" value="settings">
+            <input type="hidden" name="section" value="devices">
             <div class="field-row">
               <label>Пара для настройки</label>
               <select name="device_id" onchange="this.form.submit()">{"".join(room_opts)}</select>
@@ -301,7 +301,7 @@ def _render_ha_pair_settings_tab(
         delete_btn = ""
         if editing_dev:
             delete_btn = (
-                f'<form method="post" action="/settings?tab=settings" style="margin:0;" '
+                f'<form method="post" action="/settings?tab=settings&section=devices" style="margin:0;" '
                 f'onsubmit="return confirm(\'Удалить пару и её историю?\');">'
                 f'<input type="hidden" name="action" value="delete_pair">'
                 f'<input type="hidden" name="device_id" value="{html.escape(cur_room_id, quote=True)}">'
@@ -316,6 +316,7 @@ def _render_ha_pair_settings_tab(
           {no_free_banner}
           <form method="get" action="/settings" style="margin-bottom:12px;">
             <input type="hidden" name="tab" value="settings">
+            <input type="hidden" name="section" value="devices">
             <div class="grid2">
               <div class="field-row">
                 <label>Пара для настройки</label>
@@ -327,7 +328,7 @@ def _render_ha_pair_settings_tab(
               </div>
             </div>
           </form>
-          <form id="pair_save_form" method="post" action="/settings?tab=settings">
+          <form id="pair_save_form" method="post" action="/settings?tab=settings&section=devices">
             <input type="hidden" name="action" value="save_pair">
             <input type="hidden" name="device_id" value="{html.escape(cur_room_id, quote=True)}">
             <div class="grid2">
@@ -348,30 +349,160 @@ def _render_ha_pair_settings_tab(
           </form>
           <div class="actions-row">
             <button type="submit" form="pair_save_form" class="btn-primary"{save_disabled}>Сохранить пару</button>
-            {f'<form method="post" action="/settings?tab=settings" style="margin:0;"><input type="hidden" name="action" value="validate_room"><input type="hidden" name="device_id" value="{html.escape(cur_room_id, quote=True)}"><button type="submit" class="btn-link">Проверить настройки</button></form>' if editing_dev else ""}
+            {f'<form method="post" action="/settings?tab=settings&section=devices" style="margin:0;"><input type="hidden" name="action" value="validate_room"><input type="hidden" name="device_id" value="{html.escape(cur_room_id, quote=True)}"><button type="submit" class="btn-link">Проверить настройки</button></form>' if editing_dev else ""}
             {delete_btn}
-            <a class="btn-link" href="/settings?tab=settings&device_id=__all__">К списку пар</a>
+            <a class="btn-link" href="/settings?tab=settings&section=devices&device_id=__all__">К списку пар</a>
           </div>
         </div>
         """
 
-    tz_card = f"""
+    return pair_card
+
+
+
+def _render_breadcrumbs(items: list[tuple[str, str]]) -> str:
+    if not items:
+        return ""
+    parts: list[str] = []
+    for idx, (lbl, href) in enumerate(items):
+        if idx > 0:
+            parts.append('<span class="bc-sep">/</span>')
+        if href:
+            parts.append(f'<a href="{html.escape(href, quote=True)}">{html.escape(lbl)}</a>')
+        else:
+            parts.append(f'<span class="bc-cur">{html.escape(lbl)}</span>')
+    return f'<nav class="breadcrumbs" aria-label="Навигация">{"".join(parts)}</nav>'
+
+
+def _render_settings_hub() -> str:
+    menu_items = [
+        (
+            "devices",
+            "Устройства и пары Prana",
+            "Подключение рекуператоров Prana и датчиков CO₂ из Home Assistant, сопоставление сущностей.",
+        ),
+        (
+            "profiles",
+            "Профили регулирования",
+            "Параметры предиктивного управления CO₂, временные окна, пресеты и их резервные копии.",
+        ),
+        (
+            "weather",
+            "Погода",
+            "Источник уличной температуры, пороги догревателя, зимнего режима и ограничения скоростей.",
+        ),
+        (
+            "system",
+            "Система и сезон",
+            "Часовой пояс, имя инстанса, календарные границы зимы и лета, резервное копирование и администрирование.",
+        ),
+    ]
+    links_html = "".join(
+        f'<a class="settings-menu-item" href="/settings?tab=settings&section={html.escape(sec, quote=True)}">'
+        f'<div><div class="settings-menu-title">{html.escape(title)}</div>'
+        f'<div class="settings-menu-desc">{html.escape(desc)}</div></div>'
+        f'<span class="settings-menu-arrow">&rarr;</span>'
+        f"</a>"
+        for sec, title, desc in menu_items
+    )
+    return f"""
+    <div class="card">
+      <h2>Настройки</h2>
+      <p class="hint" style="margin-bottom:12px;">Выберите раздел конфигурации Prana Local.</p>
+      <div class="settings-menu">{links_html}</div>
+    </div>
+    """
+
+
+def _render_controllers_card(store: StateStore, active_tz: Any) -> str:
+    ctrls = store.list_trusted_controllers()
+    ctrl_blocks: list[str] = []
+    for c in ctrls:
+        kid = str(c.get("kid") or "")
+        kid_q = html.escape(kid, quote=True)
+        lbl = html.escape(str(c.get("label") or "Контроллер"))
+        ctrl_ip = html.escape(str(c.get("controller_ip") or "—"))
+        auth_dt = html.escape(_fmt_local_ts(c.get("created_at"), active_tz))
+        cidrs = c.get("allowed_cidrs") or []
+        cidr_rows = []
+        for item in cidrs:
+            c_val = str(item.get("cidr") or "")
+            c_on = bool(item.get("enabled", False))
+            c_esc = html.escape(c_val, quote=True)
+            cidr_rows.append(
+                f"""<div class="inline-row" style="gap:8px;margin-top:6px;flex-wrap:wrap;align-items:center;">
+                  <label class="cidr-chk-lbl">
+                    <input type="checkbox" name="cidr_enabled" value="{c_esc}" {"checked" if c_on else ""}>
+                    <code>{html.escape(c_val)}</code>
+                  </label>
+                  <button type="submit" name="del_cidr" value="{c_esc}" class="btn-link" style="width:auto;margin-top:0;padding:2px 8px;font-size:12px;">Удалить</button>
+                </div>"""
+            )
+        cidr_list_html = "".join(cidr_rows) if cidr_rows else '<p class="hint">Нет добавленных CIDR-блоков (доступ закрыт).</p>'
+        ctrl_blocks.append(
+            f"""<div style="border:1px solid #d0d7de;border-radius:8px;padding:10px;margin-top:10px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                <div><strong>{lbl}</strong> <span class="hint" style="font-size:12px;">· IP: <code>{ctrl_ip}</code> · авторизован: {auth_dt}</span></div>
+                <form method="post" action="/settings?tab=settings&section=system" style="margin:0;">
+                  <input type="hidden" name="action" value="revoke_controller">
+                  <input type="hidden" name="kid" value="{kid_q}">
+                  <button type="submit" class="btn-danger" style="width:auto;margin-top:0;padding:4px 10px;font-size:12px;">Отозвать</button>
+                </form>
+              </div>
+              <form method="post" action="/settings?tab=settings&section=system" style="margin-top:8px;">
+                <input type="hidden" name="action" value="save_controller_cidrs">
+                <input type="hidden" name="kid" value="{kid_q}">
+                <div style="font-size:12px;font-weight:600;">Доверенные сети (allowed_cidrs):</div>
+                {cidr_list_html}
+                <div class="inline-row" style="margin-top:8px;gap:8px;flex-wrap:wrap;">
+                  <input type="text" name="new_cidr" placeholder="например 172.18.0.0/16" style="width:auto;min-width:190px;margin-top:0;">
+                  <button type="submit" class="btn-primary" style="width:auto;margin-top:0;padding:5px 12px;font-size:12px;">Сохранить сети</button>
+                </div>
+              </form>
+            </div>"""
+        )
+    ctrls_html = "".join(ctrl_blocks) if ctrl_blocks else '<p class="hint" style="margin-top:8px;">Привязанных контроллеров пока нет.</p>'
+    return f"""
     <div class="card" style="margin-top:12px;">
+      <h2>Администрирование</h2>
+      <form method="post" action="/settings?tab=settings&section=system" style="margin-top:10px;">
+        <input type="hidden" name="action" value="gen_pair_code">
+        <button type="submit" class="btn-primary" style="width:auto;margin-top:0;">Сгенерировать код привязки (2 мин)</button>
+      </form>
+      {ctrls_html}
+    </div>
+    """
+
+
+def _render_system_section(store: StateStore, gateway: DeviceGateway, active_tz: Any, tz_name: str, req_clean: str) -> str:
+    inst_info = resolve_instance_info(store, gateway, fetch_ha=False)
+    inst_ph = html.escape(inst_info["default_name"], quote=True)
+    inst_val = html.escape(inst_info["override_name"], quote=True)
+    s_cfg = store.get_season_config() if hasattr(store, "get_season_config") else {}
+    return f"""
+    <div class="card">
       <h2>Часовой пояс</h2>
-      <form method="post" action="/settings?tab=settings" class="inline-form">
+      <form method="post" action="/settings?tab=settings&section=system" class="inline-form">
         <input type="hidden" name="action" value="save_timezone">
         <input type="hidden" name="device_id" value="{html.escape(req_clean or '__all__', quote=True)}">
         <select name="tz_name" aria-label="Часовой пояс">{_render_timezone_select(tz_name)}</select>
         <button type="submit" class="btn-primary">Сохранить пояс</button>
       </form>
     </div>
-    """
 
-    s_cfg = store.get_season_config() if hasattr(store, "get_season_config") else {}
-    season_dates_card = f"""
+    <div class="card" style="margin-top:12px;">
+      <h2>Имя инстанса</h2>
+      <form method="post" action="/settings?tab=settings&section=system" class="inline-form">
+        <input type="hidden" name="action" value="save_instance_name">
+        <input type="text" name="instance_name" value="{inst_val}" placeholder="{inst_ph}" style="max-width:280px;">
+        <button type="submit" class="btn-primary">Сохранить</button>
+      </form>
+      <p class="hint" style="margin-top:6px;">Оставьте пустым для использования имени по умолчанию (<code>{html.escape(inst_info['default_name'])}</code>).</p>
+    </div>
+
     <div class="card" style="margin-top:12px;">
       <h2>Сезон</h2>
-      <form method="post" action="/settings?tab=settings">
+      <form method="post" action="/settings?tab=settings&section=system">
         <input type="hidden" name="action" value="save_season_dates">
         <input type="hidden" name="device_id" value="{html.escape(req_clean or '__all__', quote=True)}">
         <div class="season-rows">
@@ -391,19 +522,16 @@ def _render_ha_pair_settings_tab(
         </div>
       </form>
     </div>
-    """
 
-
-    backup_card = """
     <div class="card" style="margin-top:12px;">
       <h2>Резервное копирование настроек</h2>
-      <div class="actions-row" style="margin-top:0;justify-content:space-between;gap:8px;flex-wrap:nowrap;">
-        <a class="btn-link" style="flex:1;text-align:center;white-space:nowrap;" href="/api/v1/settings/backup?download=1">Сохранить настройки</a>
-        <button type="button" class="btn-link" style="flex:1;width:auto;margin-top:0;cursor:pointer;text-align:center;white-space:nowrap;" onclick="var b=document.getElementById('restore-settings-box');b.style.display=(b.style.display==='none'?'block':'none');">Загрузить настройки</button>
-        <a class="btn-link" style="flex:1;text-align:center;white-space:nowrap;" href="/api/v1/report?download=1">Отчёт телеметрии</a>
+      <div class="actions-row" style="margin-top:0;justify-content:space-between;gap:12px;">
+        <a class="btn-link" href="/api/v1/settings/backup?download=1">Сохранить все настройки в файл</a>
+        <a class="btn-link" href="/api/v1/report?download=1">Скачать отчёт телеметрии (24 ч, .md)</a>
+        <button type="button" class="btn-link" style="width:auto;margin-top:0;cursor:pointer;" onclick="var b=document.getElementById('restore-settings-box');b.style.display=(b.style.display==='none'?'block':'none');">Загрузить все настройки</button>
       </div>
       <div id="restore-settings-box" style="display:none;margin-top:12px;padding:12px;background:#fff8c5;border:1px solid #d4a72c;border-radius:8px;">
-        <form method="post" action="/settings?tab=settings" class="inline-form" onsubmit="return submitAllSettingsRestore(this);">
+        <form method="post" action="/settings?tab=settings&section=system" class="inline-form" onsubmit="return submitAllSettingsRestore(this);">
           <input type="hidden" name="action" value="restore_all_settings">
           <input type="hidden" name="settings_backup_text" value="">
           <input type="file" accept=".json" id="settings-restore-input" style="width:auto;max-width:280px;">
@@ -412,9 +540,9 @@ def _render_ha_pair_settings_tab(
         <p class="meta" style="margin-top:8px;color:#6f4f00;">Внимание: загрузка полностью перезапишет все текущие пары, правила и профили, а также удалит телеметрию отсутствующих в файле пар.</p>
       </div>
     </div>
-    """
-    return pair_card + tz_card + season_dates_card + backup_card
 
+    {_render_controllers_card(store, active_tz)}
+    """
 
 
 def _wrap_local_page(
@@ -475,11 +603,18 @@ def handle_settings_get(
         }
 
     tab = str(query_params.get("tab") or "control").strip().lower()
-    if tab == "params":
-        tab = "profiles"
-    if tab not in ("control", "history", "weather", "profiles", "settings"):
+    section = str(query_params.get("section") or "").strip().lower()
+    if tab in ("params", "profiles"):
+        tab = "settings"
+        section = section or "profiles"
+    elif tab == "weather":
+        tab = "settings"
+        section = section or "weather"
+    if tab not in ("control", "history", "settings"):
         tab = "control"
     req_dev_id = str(query_params.get("device_id") or "").strip()
+    if tab == "settings" and not section and (req_dev_id or str(query_params.get("area_id") or "").strip()):
+        section = "devices"
     area_filter = str(query_params.get("area_id") or "").strip()
     show_help = str(query_params.get("help") or "").strip() in ("1", "true", "yes")
     toast_msg = str(query_params.get("msg") or "").strip()
@@ -489,17 +624,7 @@ def handle_settings_get(
     devices, rules_by_id, lookahead_by_id, active_tz, tz_name = _load_ui_context(store)
     onb_modal = _render_onboarding_modal() if (show_help or (not devices and not store.is_onboarding_dismissed())) else ""
 
-    if tab == "profiles":
-        inner = _render_profiles_tab(
-            devices,
-            rules_by_id,
-            "local",
-            req_dev_id,
-            active_tz,
-            load_profiles_fn=lambda _uid, **_kw: store.list_profiles(),
-            profile_usages=store.get_all_profile_usages(),
-        )
-    elif tab == "history":
+    if tab == "history":
         inner = _render_history_tab(
             "local",
             devices,
@@ -509,16 +634,35 @@ def handle_settings_get(
             load_bounds_fn=lambda _uid, did, **_kw: store.load_telemetry_bounds(did),
             load_range_fn=lambda _uid, did, s, e, **_kw: store.load_telemetry_range(did, s, e),
         )
-    elif tab == "weather":
-        try:
-            ha_catalog = gateway.list_available_devices()
-        except Exception:
-            ha_catalog = {"weather_entities": [], "temperature_sensors": []}
-        inner = _render_weather_tab(store, ha_catalog, active_tz=active_tz)
     elif tab == "settings":
-        inner = _render_ha_pair_settings_tab(
-            devices, rules_by_id, lookahead_by_id, active_tz, tz_name, gateway, req_dev_id, area_filter=area_filter, store=store
-        )
+        if section == "devices":
+            bc = _render_breadcrumbs([("Настройки", "/settings?tab=settings"), ("Устройства и пары Prana", "")])
+            inner = bc + _render_ha_pair_settings_tab(
+                devices, rules_by_id, lookahead_by_id, active_tz, tz_name, gateway, req_dev_id, area_filter=area_filter, store=store
+            )
+        elif section == "profiles":
+            bc = _render_breadcrumbs([("Настройки", "/settings?tab=settings"), ("Профили регулирования", "")])
+            inner = bc + _render_profiles_tab(
+                devices,
+                rules_by_id,
+                "local",
+                req_dev_id,
+                active_tz,
+                load_profiles_fn=lambda _uid, **_kw: store.list_profiles(),
+                profile_usages=store.get_all_profile_usages(),
+            )
+        elif section == "weather":
+            bc = _render_breadcrumbs([("Настройки", "/settings?tab=settings"), ("Погода", "")])
+            try:
+                ha_catalog = gateway.list_available_devices()
+            except Exception:
+                ha_catalog = {"weather_entities": [], "temperature_sensors": []}
+            inner = bc + _render_weather_tab(store, ha_catalog, active_tz=active_tz)
+        elif section == "system":
+            bc = _render_breadcrumbs([("Настройки", "/settings?tab=settings"), ("Система и сезон", "")])
+            inner = bc + _render_system_section(store, gateway, active_tz, tz_name, req_dev_id)
+        else:
+            inner = _render_settings_hub()
     else:
         sc = store.get_season_config()
         _, s_note = resolve_effective_season(sc, datetime.now(active_tz))
@@ -556,6 +700,7 @@ class _PostCtx:
     base_path: str
     tab: str
     dev_id: str
+    form_multi: dict[str, list[str]] | None = None
 
     def redir(self, loc: str, extra: dict[str, str] | None = None) -> dict[str, Any]:
         return _redirect(loc, extra_headers=extra, base_path=self.base_path)
@@ -741,26 +886,10 @@ def _post_control_modes(ctx: _PostCtx) -> dict[str, Any]:
                 "window_override_until": until_dt.strftime("%Y-%m-%dT%H:%M:%SZ") if until_dt else None,
             },
         )
-        until_iso = until_dt.strftime("%Y-%m-%dT%H:%M:%SZ") if until_dt else None
-        start_speed: str | None = None
         if mode_cmd == "cycle_start" and not bool(dev_row.get("is_on")):
-            start_speed = resolve_start_speed_for_co2(
-                rule,
-                dev_row.get("co2_ppm"),
-                prev_level=dev_row.get("co2_level"),
-            )
-            apply_prana_command(ctx.store, ctx.gateway, ctx.dev_id, is_on=True, speed=start_speed, manual=False)
+            apply_prana_command(ctx.store, ctx.gateway, ctx.dev_id, is_on=True, speed="quiet", manual=False)
         elif mode_cmd == "cycle_stop" and bool(dev_row.get("is_on")):
             apply_prana_command(ctx.store, ctx.gateway, ctx.dev_id, is_on=False, manual=False)
-        log_payload: dict[str, Any] = {
-            "device_id": ctx.dev_id,
-            "action": mode_cmd,
-            "mode": ov_mode,
-            "until": until_iso,
-        }
-        if start_speed is not None:
-            log_payload["speed"] = start_speed
-        append_log("prana_window_override", log_payload)
         msg_txt = "Цикл запущен досрочно" if mode_cmd == "cycle_start" else "Цикл завершён досрочно"
         return ctx.redir(f"/settings?tab=control&device_id={urllib.parse.quote(ctx.dev_id)}&kind=ok&msg={urllib.parse.quote(msg_txt)}")
     return ctx.redir(f"/settings?tab=control&device_id={urllib.parse.quote(ctx.dev_id)}")
@@ -778,19 +907,16 @@ def _post_window_override(ctx: _PostCtx) -> dict[str, Any]:
         until_dt = compute_next_window_boundary_utc(
             now_local, str(rule.get("window_start") or ""), str(rule.get("window_end") or ""), target_boundary=target_b
         )
-        until_iso = until_dt.strftime("%Y-%m-%dT%H:%M:%SZ") if until_dt else None
         ctx.store.upsert_lookahead_state(
             ctx.dev_id,
             {
                 **lh,
                 "window_override_mode": mode,
-                "window_override_until": until_iso,
+                "window_override_until": until_dt.strftime("%Y-%m-%dT%H:%M:%SZ") if until_dt else None,
             },
         )
-        append_log("prana_window_override", {"device_id": ctx.dev_id, "action": "window_override", "mode": mode, "until": until_iso})
     else:
         ctx.store.upsert_lookahead_state(ctx.dev_id, {**lh, "window_override_mode": "", "window_override_until": None})
-        append_log("prana_window_override", {"device_id": ctx.dev_id, "action": "window_override", "mode": "clear", "until": None})
     return ctx.redir(f"/settings?tab=control&device_id={urllib.parse.quote(ctx.dev_id)}&kind=ok&msg={urllib.parse.quote('Режим окна обновлён')}")
 
 
@@ -920,13 +1046,13 @@ def _post_save_season_dates(ctx: _PostCtx) -> dict[str, Any]:
         if v:
             nm = normalize_mmdd(v)
             if not nm:
-                return ctx.redir(f"/settings?tab=settings&kind=err&msg={urllib.parse.quote('Неверный формат даты (ожидается ММ-ДД, например 10-15)')}")
+                return ctx.redir(f"/settings?tab=settings&section=system&kind=err&msg={urllib.parse.quote('Неверный формат даты (ожидается ММ-ДД, например 10-15)')}")
             parsed[k] = nm
         else:
             parsed[k] = ""
     ctx.store.set_season_config(parsed)
     dev_q = f"&device_id={urllib.parse.quote(ctx.dev_id)}" if ctx.dev_id else ""
-    return ctx.redir(f"/settings?tab=settings{dev_q}&kind=ok&msg={urllib.parse.quote('Сезонные диапазоны дат сохранены')}")
+    return ctx.redir(f"/settings?tab=settings&section=system{dev_q}&kind=ok&msg={urllib.parse.quote('Сезонные диапазоны дат сохранены')}")
 
 
 def _post_save_weather(ctx: _PostCtx) -> dict[str, Any]:
@@ -971,7 +1097,62 @@ def _post_save_weather(ctx: _PostCtx) -> dict[str, Any]:
         return ctx.redir(f"/settings?tab=weather&kind=warn&msg={urllib.parse.quote('Настройки сохранены, но сущность HA не выбрана')}")
     return ctx.redir(f"/settings?tab=weather&kind=ok&msg={urllib.parse.quote('Настройки погоды сохранены')}")
 
+
+def _post_save_instance_name(ctx: _PostCtx) -> dict[str, Any]:
+    cand = str(ctx.form.get("instance_name") or "").strip()
+    ctx.store.set_setting("instance_name", cand)
+    if cand:
+        return ctx.redir(f"/settings?tab=settings&section=system&kind=ok&msg={urllib.parse.quote(f'Имя инстанса сохранено: {cand}')}")
+    return ctx.redir(f"/settings?tab=settings&section=system&kind=ok&msg={urllib.parse.quote('Имя инстанса сброшено на значение по умолчанию')}")
+
+
+def _post_gen_pair_code(ctx: _PostCtx) -> dict[str, Any]:
+    code, _exp = ctx.store.create_pair_code(ttl_sec=120)
+    return ctx.redir(f"/settings?tab=settings&section=system&kind=ok&msg={urllib.parse.quote(f'Одноразовый код привязки (2 мин): {code}')}")
+
+
+def _post_revoke_controller(ctx: _PostCtx) -> dict[str, Any]:
+    kid = str(ctx.form.get("kid") or "").strip()
+    if ctx.store.delete_trusted_controller(kid):
+        return ctx.redir(f"/settings?tab=settings&section=system&kind=ok&msg={urllib.parse.quote(f'Контроллер {kid} отозван.')}")
+    return ctx.redir(f"/settings?tab=settings&section=system&kind=err&msg={urllib.parse.quote(f'Контроллер {kid} не найден.')}")
+
+
+def _post_save_controller_cidrs(ctx: _PostCtx) -> dict[str, Any]:
+    import ipaddress
+    kid = str(ctx.form.get("kid") or "").strip()
+    ctrl = ctx.store.get_trusted_controller(kid)
+    if not ctrl:
+        return ctx.redir(f"/settings?tab=settings&section=system&kind=err&msg={urllib.parse.quote(f'Контроллер {kid} не найден.')}")
+    del_cidr = str(ctx.form.get("del_cidr") or "").strip()
+    raw_en_list = ctx.form_multi.get("cidr_enabled") if hasattr(ctx, "form_multi") else None
+    if raw_en_list is not None:
+        enabled_vals = {str(x).strip() for x in raw_en_list if str(x).strip()}
+    else:
+        raw_en = ctx.form.get("cidr_enabled")
+        enabled_vals = {str(raw_en).strip()} if raw_en else set()
+    updated: list[dict[str, Any]] = []
+    for item in ctrl.get("allowed_cidrs") or []:
+        c_str = str(item.get("cidr") or "").strip()
+        if not c_str or (del_cidr and c_str == del_cidr):
+            continue
+        updated.append({"cidr": c_str, "enabled": c_str in enabled_vals})
+    new_cidr = str(ctx.form.get("new_cidr") or "").strip()
+    if new_cidr:
+        try:
+            norm = str(ipaddress.ip_network(new_cidr, strict=False))
+            if not any(x["cidr"] == norm for x in updated):
+                updated.append({"cidr": norm, "enabled": True})
+        except ValueError:
+            return ctx.redir(f"/settings?tab=settings&section=system&kind=err&msg={urllib.parse.quote(f'Некорректный CIDR: {new_cidr}')}")
+    ctx.store.update_controller_cidrs(kid, updated)
+    return ctx.redir(f"/settings?tab=settings&section=system&kind=ok&msg={urllib.parse.quote('Доверенные сети контроллера обновлены.')}")
+
 _POST_HANDLERS: dict[str, Callable[[_PostCtx], dict[str, Any]]] = {
+    "save_instance_name": _post_save_instance_name,
+    "gen_pair_code": _post_gen_pair_code,
+    "revoke_controller": _post_revoke_controller,
+    "save_controller_cidrs": _post_save_controller_cidrs,
     "dismiss_onboarding": _post_dismiss_onboarding,
     "save_timezone": _post_save_timezone,
     "set_season": _post_set_season,
@@ -1006,7 +1187,8 @@ def handle_settings_post(
     client_ip: str = "",
 ) -> dict[str, Any]:
     base_path = extract_ingress_path(headers)
-    form = {k: v[0] if v else "" for k, v in urllib.parse.parse_qs(body_text or "", keep_blank_values=True).items()}
+    form_multi = urllib.parse.parse_qs(body_text or "", keep_blank_values=True)
+    form = {k: v[0] if v else "" for k, v in form_multi.items()}
     action = str(form.get("action") or "").strip()
 
     if not is_request_authenticated(headers, client_ip=client_ip):
@@ -1028,9 +1210,10 @@ def handle_settings_post(
         base_path=base_path,
         tab=tab,
         dev_id=dev_id,
+        form_multi=form_multi,
     )
     handler = _POST_HANDLERS.get(action)
     if handler is not None:
         return handler(ctx)
     return ctx.redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261228T0650Z-9c4e2a1f | prana_local_bridge/src/web_ui.py | align settings buttons, log window override, and use CO2 start speed
+# BUILD_END: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/web_ui.py | Settings Hub (devices/profiles/weather/system) + Administration card

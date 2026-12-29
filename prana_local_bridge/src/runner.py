@@ -1,16 +1,18 @@
-# FILE_BUILD: bld-20261223T1155Z-7d3e9a2c | prana_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/runner.py
 import base64
 import json
 import argparse
+import os
 import signal
 import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 from automation import apply_prana_command, run_cron_cycle
-from config import CRON_INTERVAL_SEC, LOCAL_DB_PATH, LOCAL_HTTP_HOST, LOCAL_HTTP_PORT
+from config import ADDON_VERSION, CRON_INTERVAL_SEC, LOCAL_DB_PATH, LOCAL_HTTP_HOST, LOCAL_HTTP_PORT, SANDBOX_MODE
 from ha_client import DeviceGateway
 from local_auth import (
     build_app_origin,
@@ -18,16 +20,91 @@ from local_auth import (
     build_ha_authorize_url,
     create_session_token,
     exchange_ha_auth_code,
+    extract_controller_token,
     is_request_authenticated,
+    parse_ed25519_pubkey,
     render_auth_error_page,
+    resolve_ha_public_base,
+    verify_controller_request,
     verify_oauth_state,
 )
-from local_storage import StateStore, append_log, device_row_to_ui_dict, read_raw_log_text, read_recent_logs
+from local_storage import (
+    StateStore,
+    append_log,
+    device_row_to_ui_dict,
+    read_raw_log_text,
+    read_recent_logs,
+    resolve_host_id,
+    resolve_instance_info,
+    resolve_instance_uuid,
+    resolve_runtime_mode,
+)
 from report import build_markdown_report, build_report_filename
 from utils import extract_ingress_path
 from web_ui import handle_settings_get, handle_settings_post
 
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
+
+PROCESS_STARTED_MONO = time.monotonic()
+_IGNORED_SOCKET_ERRORS = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
+_LISTEN_PORTS_CACHE: dict[str, Any] = {"ts": 0.0, "ports": None}
+
+
+class QuietHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        import sys
+        _, exc, _ = sys.exc_info()
+        if isinstance(exc, _IGNORED_SOCKET_ERRORS):
+            return
+        super().handle_error(request, client_address)
+
+
+def resolve_listen_ports(*, force_refresh: bool = False) -> list[str]:
+    base_port = int(LOCAL_HTTP_PORT)
+    out = [str(base_port)]
+    sup_token = os.environ.get("SUPERVISOR_TOKEN", "").strip()
+    if not sup_token:
+        return out
+    now_m = time.monotonic()
+    if not force_refresh and _LISTEN_PORTS_CACHE["ports"] is not None and (now_m - float(_LISTEN_PORTS_CACHE["ts"])) < 60.0:
+        return list(_LISTEN_PORTS_CACHE["ports"])
+    try:
+        import urllib.request
+        req = urllib.request.Request(
+            "http://supervisor/addons/self/info",
+            headers={"Authorization": f"Bearer {sup_token}", "Accept": "application/json"},
+            method="GET",
+        )
+        with urllib.request.urlopen(req, timeout=1.5) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+        parsed = json.loads(raw)
+        data = parsed.get("data") if isinstance(parsed, dict) and isinstance(parsed.get("data"), dict) else parsed
+        net = data.get("network") if isinstance(data, dict) else None
+        if isinstance(net, dict):
+            key = f"{base_port}/tcp"
+            ext_val = net.get(key)
+            if ext_val is None:
+                for k, v in net.items():
+                    if str(k).split("/")[0].strip() == str(base_port) and v is not None:
+                        ext_val = v
+                        break
+            if ext_val is not None:
+                try:
+                    ext_int = int(ext_val)
+                    if 1 <= ext_int <= 65535:
+                        mapping = f"{base_port}:{ext_int}"
+                        if mapping not in out:
+                            out.append(mapping)
+                except (TypeError, ValueError):
+                    pass
+    except Exception:
+        pass
+    _LISTEN_PORTS_CACHE["ts"] = now_m
+    _LISTEN_PORTS_CACHE["ports"] = list(out)
+    return out
+
 
 def _build_manifest_json(base_path: str = "") -> str:
     bp = str(base_path or "").strip().rstrip("/")
@@ -100,6 +177,7 @@ def dispatch_http_request(
 
     if clean_path == "/health":
         db_ok = store.health_check()
+        db_healthy = bool(db_ok.get("ok")) if isinstance(db_ok, dict) else bool(db_ok)
         ha_ok = False
         try:
             ha_ok = gateway.ping()
@@ -107,16 +185,29 @@ def dispatch_http_request(
             ha_ok = False
         rooms_cnt = len(store.list_device_states())
         cs = cron_status or {}
+        inst_info = resolve_instance_info(store, gateway, fetch_ha=ha_ok)
         return _json_response(
             {
-                "ok": bool(db_ok),
+                "ok": db_healthy,
                 "db_ok": db_ok,
                 "ha_ok": ha_ok,
+                "service_type": "prana",
+                "appliance_type": "recuperator",
+                "uptime_sec": max(0, int(time.monotonic() - PROCESS_STARTED_MONO)),
+                "version": ADDON_VERSION,
+                "instance_uuid": resolve_instance_uuid(store.db_path),
+                "host_id": resolve_host_id(store.db_path),
+                "runtime_mode": resolve_runtime_mode(),
+                "listen_port": int(LOCAL_HTTP_PORT),
+                "listen_ports": resolve_listen_ports(),
+                "instance_name": inst_info["instance_name"],
+                "ha_location_name": inst_info["ha_location_name"],
                 "rooms": rooms_cnt,
                 "last_cron_at": cs.get("last_cron_at"),
                 "last_cron_ok": cs.get("last_cron_ok"),
+                "sandbox": bool(getattr(gateway, "sandbox_mode", SANDBOX_MODE)),
             },
-            status_code=200 if db_ok else 503,
+            status_code=200 if db_healthy else 503,
         )
 
     if clean_path == "/manifest.json":
@@ -146,7 +237,7 @@ def dispatch_http_request(
                 "body": render_auth_error_page("Некорректный или устаревший ответ авторизации Home Assistant.", login_url=login_url, base_path=base_path),
             }
         client_id = f"{build_app_origin(hdrs)}/"
-        if not exchange_ha_auth_code(code, client_id, ha_base_url=getattr(gateway, "base_url", "")):
+        if not exchange_ha_auth_code(code, client_id, ha_base_url=getattr(gateway, "base_url", ""), fallback_base_url=resolve_ha_public_base(hdrs)):
             login_url = build_ha_authorize_url(hdrs, next_url=str(st_data.get("next") or "/settings"))
             return {
                 "statusCode": 401,
@@ -164,13 +255,87 @@ def dispatch_http_request(
             "body": "",
         }
 
+    if clean_path == "/auth/handoff" and m == "GET":
+        ticket = str(q.get("ticket") or "").strip()
+        consumed = store.consume_handoff_ticket(ticket)
+        if not consumed:
+            return {
+                "statusCode": 401,
+                "headers": {"Content-Type": "text/html; charset=utf-8"},
+                "body": render_auth_error_page("Одноразовая ссылка входа недействительна или истекла.", login_url=f"{base_path}/settings", base_path=base_path),
+            }
+        return {
+            "statusCode": 302,
+            "headers": {
+                "Location": f"{base_path}/settings",
+                "Set-Cookie": build_auth_cookie_header(create_session_token()),
+                "Content-Type": "text/plain; charset=utf-8",
+            },
+            "body": "",
+        }
+
     if clean_path == "/settings":
         if m == "POST":
             return handle_settings_post(store, gateway, body_text, q, hdrs, client_ip=client_ip)
         return handle_settings_get(store, gateway, q, hdrs, cron_status=cron_status, client_ip=client_ip)
 
     if clean_path.startswith("/api/v1/"):
-        if not is_request_authenticated(hdrs, client_ip=client_ip):
+        inst_uuid = resolve_instance_uuid(store.db_path)
+        if clean_path == "/api/v1/auth/pair" and m == "POST":
+            try:
+                payload = json.loads(body_text) if body_text.strip() else {}
+            except (json.JSONDecodeError, TypeError, ValueError):
+                return _json_response({"ok": False, "error": "invalid_json"}, status_code=400)
+            if not isinstance(payload, dict):
+                return _json_response({"ok": False, "error": "invalid_json"}, status_code=400)
+            ok_code, code_err = store.verify_and_consume_pair_code(str(payload.get("code") or ""))
+            if not ok_code:
+                append_log("controller_pair_failed", {"reason": code_err, "client_ip": client_ip}, level="warn")
+                return _json_response({"ok": False, "error": code_err}, status_code=403)
+            kid = str(payload.get("kid") or "").strip()
+            pub_b64 = str(payload.get("pubkey_b64") or "").strip()
+            label = str(payload.get("label") or "Climate Superadmin").strip()
+            try:
+                parse_ed25519_pubkey(pub_b64)
+            except Exception as exc:
+                return _json_response({"ok": False, "error": f"invalid_pubkey: {exc}"}, status_code=400)
+            ctrl = store.upsert_trusted_controller(
+                kid=kid,
+                pubkey_b64=pub_b64,
+                allowed_cidrs=payload.get("allowed_cidrs"),
+                label=label,
+                controller_ip=client_ip,
+            )
+            append_log("controller_paired", {"kid": kid, "label": label, "client_ip": client_ip})
+            return _json_response(
+                {
+                    "ok": True,
+                    "instance_uuid": inst_uuid,
+                    "host_id": resolve_host_id(store.db_path),
+                    "runtime_mode": resolve_runtime_mode(),
+                    "controller": ctrl,
+                }
+            )
+
+        if clean_path == "/api/v1/auth/handoff" and m == "POST":
+            ok_ctrl, reason, meta = verify_controller_request(store, hdrs, client_ip, inst_uuid)
+            if not ok_ctrl:
+                append_log("controller_auth_failed", {"path": clean_path, "reason": reason, "client_ip": client_ip, **(meta or {})}, level="warn")
+                sc = 403 if reason == "ip_not_allowed" else 401
+                return _json_response({"ok": False, "error": reason}, status_code=sc)
+            ticket = store.create_handoff_ticket(str((meta or {}).get("kid") or ""), ttl_sec=30)
+            return _json_response({"ok": True, "ticket": ticket, "ttl_sec": 30, "instance_uuid": inst_uuid})
+
+        ctrl_token = extract_controller_token(hdrs)
+        if ctrl_token:
+            if clean_path not in ("/api/v1/settings/backup", "/api/v1/settings/restore", "/api/v1/logs"):
+                return _json_response({"ok": False, "error": "forbidden_endpoint_for_controller"}, status_code=403)
+            ok_ctrl, reason, meta = verify_controller_request(store, hdrs, client_ip, inst_uuid)
+            if not ok_ctrl:
+                append_log("controller_auth_failed", {"path": clean_path, "reason": reason, "client_ip": client_ip, **(meta or {})}, level="warn")
+                sc = 403 if reason == "ip_not_allowed" else 401
+                return _json_response({"ok": False, "error": reason}, status_code=sc)
+        elif not is_request_authenticated(hdrs, client_ip=client_ip):
             return _json_response({"ok": False, "error": "unauthorized"}, status_code=401)
         if clean_path == "/api/v1/rooms" and m == "GET":
             rooms = [device_row_to_ui_dict(r) for r in store.list_device_states()]
@@ -208,6 +373,13 @@ def dispatch_http_request(
             if dl in ("1", "true", "yes"):
                 hdrs_out["Content-Disposition"] = 'attachment; filename="prana_settings_backup.json"'
             return {"statusCode": 200, "headers": hdrs_out, "body": bkp_json}
+        if clean_path == "/api/v1/settings/restore" and m == "POST":
+            preserve = str(q.get("preserve_instance_name") or "1").strip().lower() not in ("0", "false", "no")
+            try:
+                counts = store.import_all_settings_backup(body_text, preserve_instance_name=preserve)
+                return _json_response({"ok": True, "counts": counts})
+            except Exception as exc:
+                return _json_response({"ok": False, "error": str(exc)}, status_code=400)
         if clean_path == "/api/v1/profiles/backup" and m == "GET":
             dl = str(q.get("download") or "").strip().lower()
             bkp_json = store.export_room_profiles_backup()
@@ -289,31 +461,37 @@ def make_http_handler(
             content_len = int(self.headers.get("Content-Length", "0") or "0")
             body_text = ""
             if content_len > 0:
-                body_text = self.rfile.read(content_len).decode("utf-8", errors="replace")
+                try:
+                    body_text = self.rfile.read(content_len).decode("utf-8", errors="replace")
+                except _IGNORED_SOCKET_ERRORS:
+                    return
 
-            res = dispatch_http_request(
-                store=store,
-                gateway=gateway,
-                method=method,
-                path=parsed.path,
-                query_params=q_params,
-                headers=hdrs,
-                body_text=body_text,
-                cron_status=cron_status,
-                client_ip=str(self.client_address[0] or "") if self.client_address else "",
-            )
-            status = int(res.get("statusCode", 200))
-            self.send_response(status)
-            for hk, hv in (res.get("headers") or {}).items():
-                self.send_header(str(hk), str(hv))
-            self.end_headers()
-            body = res.get("body", "")
-            if res.get("isBase64Encoded"):
-                self.wfile.write(base64.b64decode(body))
-            elif isinstance(body, bytes):
-                self.wfile.write(body)
-            else:
-                self.wfile.write(str(body).encode("utf-8"))
+            try:
+                res = dispatch_http_request(
+                    store=store,
+                    gateway=gateway,
+                    method=method,
+                    path=parsed.path,
+                    query_params=q_params,
+                    headers=hdrs,
+                    body_text=body_text,
+                    cron_status=cron_status,
+                    client_ip=str(self.client_address[0] or "") if self.client_address else "",
+                )
+                status = int(res.get("statusCode", 200))
+                self.send_response(status)
+                for hk, hv in (res.get("headers") or {}).items():
+                    self.send_header(str(hk), str(hv))
+                self.end_headers()
+                body = res.get("body", "")
+                if res.get("isBase64Encoded"):
+                    self.wfile.write(base64.b64decode(body))
+                elif isinstance(body, bytes):
+                    self.wfile.write(body)
+                else:
+                    self.wfile.write(str(body).encode("utf-8"))
+            except _IGNORED_SOCKET_ERRORS:
+                return
 
         def do_GET(self) -> None:
             self._handle("GET")
@@ -358,7 +536,7 @@ def main(argv: list[str] | None = None) -> None:
     cron_thread.start()
 
     handler_cls = make_http_handler(store, gateway, cron_status)
-    server = ThreadingHTTPServer((LOCAL_HTTP_HOST, LOCAL_HTTP_PORT), handler_cls)
+    server = QuietHTTPServer((LOCAL_HTTP_HOST, LOCAL_HTTP_PORT), handler_cls)
 
     def _shutdown(_signum: int, _frame: Any) -> None:
         stop_event.set()
@@ -380,4 +558,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261223T1155Z-7d3e9a2c | prana_local_bridge/src/runner.py | add /auth/callback OAuth2 handler and pass client_ip for Ingress check
+# BUILD_END: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/runner.py | Stage 2 auth/pair/handoff/restore, /health v2 + listen_ports, QuietHTTPServer

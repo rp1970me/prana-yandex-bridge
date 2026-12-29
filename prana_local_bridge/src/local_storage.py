@@ -1,15 +1,21 @@
-# FILE_BUILD: bld-20261223T1400Z-4d7e2a9c | prana_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/local_storage.py
+import hashlib
+import ipaddress
 import json
 import math
 import os
 import re
+import secrets
+import socket
 import sqlite3
 import threading
+import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from config import DEBUG_MODE, LOCAL_LOG_DIR
+from config import DEBUG_MODE, INSTANCE_NAME, LOCAL_DB_PATH, LOCAL_LOG_DIR
 from storage_devices import _DevicesMixin
 from storage_helpers import (
     _opt_bool_int,
@@ -257,8 +263,221 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
         return self.get_weather_config()
 
 
+    def list_trusted_controllers(self) -> list[dict[str, Any]]:
+        with self._lock:
+            conn = self._get_conn()
+            rows = conn.execute(
+                "SELECT kid, pubkey_b64, allowed_cidrs_json, label, controller_ip, expires_at, created_at FROM trusted_controllers ORDER BY created_at DESC, kid"
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            try:
+                raw_cidrs = json.loads(str(r["allowed_cidrs_json"] or "[]"))
+            except (json.JSONDecodeError, TypeError, ValueError):
+                raw_cidrs = []
+            out.append(
+                {
+                    "kid": str(r["kid"]),
+                    "pubkey_b64": str(r["pubkey_b64"]),
+                    "allowed_cidrs": normalize_cidr_entries(raw_cidrs),
+                    "label": str(r["label"] or ""),
+                    "controller_ip": str(r["controller_ip"] or ""),
+                    "expires_at": r["expires_at"],
+                    "created_at": str(r["created_at"] or ""),
+                }
+            )
+        return out
+
+    def get_trusted_controller(self, kid: str) -> dict[str, Any] | None:
+        clean_kid = str(kid or "").strip()
+        if not clean_kid:
+            return None
+        with self._lock:
+            conn = self._get_conn()
+            r = conn.execute(
+                "SELECT kid, pubkey_b64, allowed_cidrs_json, label, controller_ip, expires_at, created_at FROM trusted_controllers WHERE kid = ?",
+                (clean_kid,),
+            ).fetchone()
+        if not r:
+            return None
+        try:
+            raw_cidrs = json.loads(str(r["allowed_cidrs_json"] or "[]"))
+        except (json.JSONDecodeError, TypeError, ValueError):
+            raw_cidrs = []
+        return {
+            "kid": str(r["kid"]),
+            "pubkey_b64": str(r["pubkey_b64"]),
+            "allowed_cidrs": normalize_cidr_entries(raw_cidrs),
+            "label": str(r["label"] or ""),
+            "controller_ip": str(r["controller_ip"] or ""),
+            "expires_at": r["expires_at"],
+            "created_at": str(r["created_at"] or ""),
+        }
+
+    def upsert_trusted_controller(
+        self,
+        *,
+        kid: str,
+        pubkey_b64: str,
+        allowed_cidrs: Any = None,
+        label: str = "",
+        controller_ip: str = "",
+        expires_at: str | None = None,
+    ) -> dict[str, Any]:
+        clean_kid = str(kid or "").strip()
+        clean_pub = str(pubkey_b64 or "").strip()
+        if not clean_kid or not clean_pub:
+            raise ValueError("kid and pubkey_b64 are required")
+        cidrs = normalize_cidr_entries(allowed_cidrs)
+        if not cidrs:
+            cidrs = [{"cidr": "192.168.1.0/24", "enabled": False}]
+        now_s = _to_utc_iso()
+        with self._lock:
+            conn = self._get_conn()
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO trusted_controllers (kid, pubkey_b64, allowed_cidrs_json, label, controller_ip, expires_at, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(kid) DO UPDATE SET
+                        pubkey_b64 = excluded.pubkey_b64,
+                        allowed_cidrs_json = excluded.allowed_cidrs_json,
+                        label = excluded.label,
+                        controller_ip = CASE WHEN excluded.controller_ip != '' THEN excluded.controller_ip ELSE trusted_controllers.controller_ip END,
+                        expires_at = excluded.expires_at
+                    """,
+                    (clean_kid, clean_pub, json.dumps(cidrs, ensure_ascii=False), str(label or "").strip(), str(controller_ip or "").strip(), expires_at, now_s),
+                )
+        return self.get_trusted_controller(clean_kid) or {}
+
+    def update_controller_cidrs(self, kid: str, allowed_cidrs: Any) -> dict[str, Any] | None:
+        clean_kid = str(kid or "").strip()
+        if not clean_kid:
+            return None
+        cidrs = normalize_cidr_entries(allowed_cidrs)
+        with self._lock:
+            conn = self._get_conn()
+            with conn:
+                cur = conn.execute(
+                    "UPDATE trusted_controllers SET allowed_cidrs_json = ? WHERE kid = ?",
+                    (json.dumps(cidrs, ensure_ascii=False), clean_kid),
+                )
+        if cur.rowcount <= 0:
+            return None
+        return self.get_trusted_controller(clean_kid)
+
+    def delete_trusted_controller(self, kid: str) -> bool:
+        clean_kid = str(kid or "").strip()
+        if not clean_kid:
+            return False
+        with self._lock:
+            conn = self._get_conn()
+            with conn:
+                cur = conn.execute("DELETE FROM trusted_controllers WHERE kid = ?", (clean_kid,))
+                return cur.rowcount > 0
+
+    def consume_jti(self, jti: str, exp_ts: int) -> bool:
+        clean_jti = str(jti or "").strip()
+        if not clean_jti:
+            return False
+        now_ts = int(time.time())
+        with self._lock:
+            conn = self._get_conn()
+            with conn:
+                conn.execute("DELETE FROM auth_jti_replay WHERE expires_at < ?", (now_ts,))
+                try:
+                    conn.execute(
+                        "INSERT INTO auth_jti_replay (jti, expires_at) VALUES (?, ?)",
+                        (clean_jti, int(exp_ts)),
+                    )
+                    return True
+                except sqlite3.IntegrityError:
+                    return False
+
+    def create_handoff_ticket(self, kid: str, ttl_sec: int = 30) -> str:
+        raw_ticket = secrets.token_urlsafe(24)
+        t_hash = hashlib.sha256(raw_ticket.encode("utf-8")).hexdigest()
+        now_ts = int(time.time())
+        exp_ts = now_ts + max(10, min(120, int(ttl_sec)))
+        with self._lock:
+            conn = self._get_conn()
+            with conn:
+                conn.execute("DELETE FROM auth_handoff_tickets WHERE expires_at < ?", (now_ts,))
+                conn.execute(
+                    "INSERT INTO auth_handoff_tickets (ticket_hash, kid, expires_at, created_at) VALUES (?, ?, ?, ?)",
+                    (t_hash, str(kid or "").strip(), exp_ts, _to_utc_iso()),
+                )
+        return raw_ticket
+
+    def consume_handoff_ticket(self, ticket: str) -> dict[str, Any] | None:
+        clean = str(ticket or "").strip()
+        if not clean:
+            return None
+        t_hash = hashlib.sha256(clean.encode("utf-8")).hexdigest()
+        now_ts = int(time.time())
+        with self._lock:
+            conn = self._get_conn()
+            with conn:
+                conn.execute("DELETE FROM auth_handoff_tickets WHERE expires_at < ?", (now_ts,))
+                row = conn.execute(
+                    "SELECT ticket_hash, kid, expires_at FROM auth_handoff_tickets WHERE ticket_hash = ?",
+                    (t_hash,),
+                ).fetchone()
+                if row:
+                    conn.execute("DELETE FROM auth_handoff_tickets WHERE ticket_hash = ?", (t_hash,))
+        if not row or int(row["expires_at"]) < now_ts:
+            return None
+        return {"kid": str(row["kid"] or "")}
+
+    def create_pair_code(self, ttl_sec: int = 120) -> tuple[str, int]:
+        raw_code = f"{secrets.randbelow(900000) + 100000}"
+        c_hash = hashlib.sha256(raw_code.encode("utf-8")).hexdigest()
+        now_ts = int(time.time())
+        exp_ts = now_ts + max(30, min(600, int(ttl_sec)))
+        with self._lock:
+            conn = self._get_conn()
+            with conn:
+                conn.execute("DELETE FROM auth_pair_codes")
+                conn.execute(
+                    "INSERT INTO auth_pair_codes (code_hash, attempts, max_attempts, expires_at, created_at) VALUES (?, 0, 3, ?, ?)",
+                    (c_hash, exp_ts, _to_utc_iso()),
+                )
+        return raw_code, exp_ts
+
+    def verify_and_consume_pair_code(self, code: str) -> tuple[bool, str]:
+        clean = str(code or "").strip()
+        if not clean:
+            return False, "missing_code"
+        c_hash = hashlib.sha256(clean.encode("utf-8")).hexdigest()
+        now_ts = int(time.time())
+        with self._lock:
+            conn = self._get_conn()
+            with conn:
+                conn.execute("DELETE FROM auth_pair_codes WHERE expires_at < ?", (now_ts,))
+                row = conn.execute(
+                    "SELECT code_hash, attempts, max_attempts, expires_at FROM auth_pair_codes ORDER BY created_at DESC LIMIT 1"
+                ).fetchone()
+                if not row:
+                    return False, "no_active_code"
+                if str(row["code_hash"]) == c_hash:
+                    conn.execute("DELETE FROM auth_pair_codes WHERE code_hash = ?", (c_hash,))
+                    return True, "ok"
+                new_att = int(row["attempts"]) + 1
+                if new_att >= int(row["max_attempts"]):
+                    conn.execute("DELETE FROM auth_pair_codes WHERE code_hash = ?", (str(row["code_hash"]),))
+                    return False, "code_burned"
+                conn.execute(
+                    "UPDATE auth_pair_codes SET attempts = ? WHERE code_hash = ?",
+                    (new_att, str(row["code_hash"])),
+                )
+                return False, "invalid_code"
+
+
+
 _LOG_LOCK = threading.Lock()
 _DEFAULT_LOG_MAX_BYTES = 10 * 1024 * 1024
+
+
 
 
 def append_log(event_type: str, details: dict[str, Any] | None = None, level: str = "info") -> None:
@@ -314,6 +533,112 @@ def read_recent_logs(tail: int = 200) -> list[dict[str, Any]]:
             out.append({"ts": "", "level": "raw", "event": ln, "details": {}})
     return out
 
+
+_MEM_INSTANCE_UUID = str(uuid.uuid4())
+_MEM_HOST_UUID = str(uuid.uuid4())
+
+
+def normalize_cidr_entries(raw: Any) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    if not isinstance(raw, list):
+        return items
+    for item in raw:
+        if isinstance(item, dict):
+            cidr_raw = str(item.get("cidr") or "").strip()
+            enabled = bool(item.get("enabled", True))
+        else:
+            cidr_raw = str(item or "").strip()
+            enabled = True
+        if not cidr_raw:
+            continue
+        try:
+            net = ipaddress.ip_network(cidr_raw, strict=False)
+            norm = str(net)
+        except ValueError:
+            continue
+        if norm in seen:
+            continue
+        seen.add(norm)
+        items.append({"cidr": norm, "enabled": enabled})
+    return items
+
+
+def _read_or_create_uuid_file(base_dir: Path, filename: str, fallback: str) -> str:
+    try:
+        base_dir.mkdir(parents=True, exist_ok=True)
+        fp = base_dir / filename
+        if fp.is_file():
+            val = fp.read_text(encoding="utf-8").strip()
+            if val:
+                return val
+        new_val = str(uuid.uuid4())
+        fp.write_text(new_val, encoding="utf-8")
+        return new_val
+    except OSError:
+        return fallback
+
+
+def resolve_instance_uuid(db_path: str | Path = LOCAL_DB_PATH) -> str:
+    if str(db_path) == ":memory:":
+        return _MEM_INSTANCE_UUID
+    return _read_or_create_uuid_file(Path(db_path).parent, "instance_uuid", _MEM_INSTANCE_UUID)
+
+
+def resolve_host_id(db_path: str | Path = LOCAL_DB_PATH) -> str:
+    env_hid = os.environ.get("HOST_ID", "").strip()
+    if env_hid:
+        return env_hid
+    opts_path = Path("/data/options.json")
+    if opts_path.is_file():
+        try:
+            opts = json.loads(opts_path.read_text(encoding="utf-8"))
+            if isinstance(opts, dict) and str(opts.get("host_id") or "").strip():
+                return str(opts["host_id"]).strip()
+        except (OSError, json.JSONDecodeError, ValueError):
+            pass
+    mid_path = Path("/etc/machine-id")
+    if mid_path.is_file():
+        try:
+            mid = mid_path.read_text(encoding="utf-8").strip()
+            if mid:
+                return f"machine-{mid[:16]}"
+        except OSError:
+            pass
+    if str(db_path) == ":memory:":
+        return _MEM_HOST_UUID
+    return _read_or_create_uuid_file(Path(db_path).parent, "host_uuid", _MEM_HOST_UUID)
+
+
+def resolve_runtime_mode() -> str:
+    if os.environ.get("SUPERVISOR_TOKEN", "").strip():
+        return "ha_addon"
+    ha_url = os.environ.get("HA_URL", "").strip().lower()
+    if "supervisor" in ha_url:
+        return "ha_addon"
+    return "standalone"
+
+
+def resolve_instance_info(store: StateStore, gateway: Any = None, *, fetch_ha: bool = True) -> dict[str, str]:
+    override_name = store.get_setting("instance_name", "").strip()
+    env_name = str(INSTANCE_NAME or "").strip()
+    ha_loc = ""
+    if fetch_ha and gateway is not None:
+        try:
+            ha_loc = str(gateway.get_location_name() or "").strip()
+        except Exception:
+            ha_loc = ""
+    host_fallback = socket.gethostname().strip() or "Prana Local"
+    default_name = env_name or ha_loc or host_fallback
+    effective = override_name or default_name
+    return {
+        "instance_name": effective,
+        "override_name": override_name,
+        "env_name": env_name,
+        "ha_location_name": ha_loc,
+        "default_name": default_name,
+    }
+
 __all__ = [
     "DEFAULT_LOCAL_DB_PATH",
     "SCHEMA_BACKUP_KEEP",
@@ -330,11 +655,16 @@ __all__ = [
     "device_row_to_ui_dict",
     "diff_prana_rule_from_profile",
     "is_prana_rule_matching_profile",
+    "normalize_cidr_entries",
     "normalize_mmdd",
     "resolve_effective_season",
     "read_raw_log_text",
     "read_recent_logs",
     "resolve_effective_window",
+    "resolve_host_id",
+    "resolve_instance_info",
+    "resolve_instance_uuid",
+    "resolve_runtime_mode",
 ]
 
-# BUILD_END: bld-20261223T1400Z-4d7e2a9c | prana_local_bridge/src/local_storage.py | add season and weather settings persistence
+# BUILD_END: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/local_storage.py | add trusted_controllers, auth replay/ticket/pair methods, and instance/host helpers

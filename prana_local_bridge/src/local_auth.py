@@ -1,11 +1,15 @@
-# FILE_BUILD: bld-20261223T1210Z-8e4f1a3b | prana_local_bridge/src/local_auth.py
+# FILE_BUILD: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/local_auth.py
 import base64
 import hashlib
 import hmac
 import html
+import ipaddress
 import json
 import os
 import secrets
+import socket
+import struct
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -14,11 +18,13 @@ from typing import Any
 
 from config import (
     HA_PUBLIC_URL,
-    HA_URL,
     LOCAL_HTTP_PORT,
+    SANDBOX_MODE,
+    SANDBOX_REQUIRE_AUTH,
     SECRET_KEY,
     SETTINGS_COOKIE_NAME,
     SETTINGS_TOKEN_TTL_SEC,
+    resolve_or_create_secret_key,
 )
 from utils import apply_ingress_prefix, extract_ingress_path
 
@@ -27,7 +33,7 @@ TRUSTED_INGRESS_IPS = ("172.30.32.2", "127.0.0.1", "::1")
 
 
 def _get_signing_key() -> bytes:
-    key = SECRET_KEY or _EPHEMERAL_SECRET
+    key = SECRET_KEY or resolve_or_create_secret_key() or _EPHEMERAL_SECRET
     return key.encode("utf-8")
 
 
@@ -130,6 +136,8 @@ def parse_cookies(cookie_header: str) -> dict[str, str]:
 
 
 def is_request_authenticated(headers: dict[str, str] | None, client_ip: str = "") -> bool:
+    if SANDBOX_MODE and not SANDBOX_REQUIRE_AUTH:
+        return True
     if is_ingress_request(headers, client_ip=client_ip):
         return True
     cookie_hdr = _header_get(headers, "cookie")
@@ -153,16 +161,16 @@ def build_app_origin(headers: dict[str, str] | None) -> str:
 
 
 def resolve_ha_public_base(headers: dict[str, str] | None, ha_public_url: str | None = None) -> str:
-    explicit = str(ha_public_url if ha_public_url is not None else (os.environ.get("HA_PUBLIC_URL", "").strip() or HA_PUBLIC_URL)).strip().rstrip("/")
-    if explicit:
-        if "://" not in explicit:
-            explicit = f"https://{explicit}"
-        return explicit
     origin = build_app_origin(headers)
     parsed = urllib.parse.urlparse(origin)
     hostname = parsed.hostname or "localhost"
     scheme = parsed.scheme or "http"
-    return f"{scheme}://{hostname}:8123"
+    explicit = str(ha_public_url if ha_public_url is not None else (os.environ.get("HA_PUBLIC_URL", "").strip() or HA_PUBLIC_URL)).strip().rstrip("/")
+    if explicit:
+        if "://" not in explicit:
+            explicit = f"{scheme}://{explicit}"
+        return explicit
+    return f"{scheme}://{hostname}"
 
 
 def build_ha_authorize_url(
@@ -186,12 +194,21 @@ def build_ha_authorize_url(
     return f"{ha_base}/auth/authorize?{qs}"
 
 
-def exchange_ha_auth_code(code: str, client_id: str, ha_base_url: str = "") -> bool:
+def exchange_ha_auth_code(
+    code: str,
+    client_id: str,
+    ha_base_url: str = "",
+    fallback_base_url: str = "",
+) -> bool:
     clean_code = str(code or "").strip()
     if not clean_code:
         return False
-    base = str(ha_base_url or HA_URL or "http://supervisor/core").strip().rstrip("/")
-    token_url = f"{base}/auth/token"
+    primary = str(ha_base_url or os.environ.get("HA_URL", "") or "http://supervisor/core").strip().rstrip("/")
+    candidates: list[str] = []
+    for cand in (primary, str(fallback_base_url or "").strip().rstrip("/")):
+        if cand and cand not in candidates:
+            candidates.append(cand)
+
     body = urllib.parse.urlencode(
         {
             "grant_type": "authorization_code",
@@ -199,20 +216,247 @@ def exchange_ha_auth_code(code: str, client_id: str, ha_base_url: str = "") -> b
             "client_id": client_id,
         }
     ).encode("utf-8")
-    req = urllib.request.Request(
-        token_url,
-        data=body,
-        method="POST",
-        headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
-    )
+    sup_token = (os.environ.get("SUPERVISOR_TOKEN", "").strip() or os.environ.get("HA_TOKEN", "").strip())
+
+    for base in candidates:
+        token_url = f"{base}/auth/token"
+        headers = {"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"}
+        if "supervisor/" in base and sup_token:
+            headers["Authorization"] = f"Bearer {sup_token}"
+        req = urllib.request.Request(token_url, data=body, method="POST", headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                if resp.status != 200:
+                    print(f"[auth] token exchange failed url={token_url} status={resp.status}", file=sys.stderr, flush=True)
+                    continue
+                data = json.loads(resp.read().decode("utf-8"))
+                if isinstance(data, dict) and bool(str(data.get("access_token") or "").strip()):
+                    tok = str(data.get("access_token") or "").strip()
+                    admin_ok = verify_ha_user_is_admin(base, tok)
+                    if admin_ok is False:
+                        print(f"[auth] user is not in system-admin group url={token_url}", file=sys.stderr, flush=True)
+                        return False
+                    return True
+                print(f"[auth] token exchange missing access_token url={token_url}", file=sys.stderr, flush=True)
+        except urllib.error.HTTPError as exc:
+            detail = ""
+            try:
+                detail = exc.read().decode("utf-8", errors="replace")[:200] if exc.fp else ""
+            except Exception:
+                detail = ""
+            print(f"[auth] token exchange HTTP {exc.code} url={token_url} detail={detail}", file=sys.stderr, flush=True)
+        except (urllib.error.URLError, ValueError, json.JSONDecodeError, OSError) as exc:
+            print(f"[auth] token exchange error url={token_url} err={exc}", file=sys.stderr, flush=True)
+    return False
+
+
+def _ws_recv_frame(sock: socket.socket) -> str | None:
+    hdr = sock.recv(2)
+    if len(hdr) < 2:
+        return None
+    length = hdr[1] & 0x7F
+    if length == 126:
+        ext = sock.recv(2)
+        if len(ext) < 2:
+            return None
+        length = struct.unpack("!H", ext)[0]
+    elif length == 127:
+        ext = sock.recv(8)
+        if len(ext) < 8:
+            return None
+        length = struct.unpack("!Q", ext)[0]
+    chunks: list[bytes] = []
+    rem = length
+    while rem > 0:
+        chunk = sock.recv(min(4096, rem))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        rem -= len(chunk)
+    return b"".join(chunks).decode("utf-8", errors="replace")
+
+
+def _ws_send_frame(sock: socket.socket, text: str) -> None:
+    payload = text.encode("utf-8")
+    mask_key = os.urandom(4)
+    header = bytearray([0x81])
+    n = len(payload)
+    if n < 126:
+        header.append(0x80 | n)
+    elif n < 65536:
+        header.append(0x80 | 126)
+        header.extend(struct.pack("!H", n))
+    else:
+        header.append(0x80 | 127)
+        header.extend(struct.pack("!Q", n))
+    header.extend(mask_key)
+    masked = bytes(b ^ mask_key[i % 4] for i, b in enumerate(payload))
+    sock.sendall(bytes(header) + masked)
+
+
+def verify_ha_user_is_admin(ha_base_url: str, access_token: str, timeout: float = 5.0) -> bool | None:
+    parsed = urllib.parse.urlparse(str(ha_base_url or "").strip())
+    host = parsed.hostname
+    if not host or not access_token:
+        return None
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    ws_path = f"{parsed.path.rstrip('/')}/api/websocket"
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            if resp.status != 200:
+        raw_sock = socket.create_connection((host, port), timeout=timeout)
+        sock = raw_sock
+        if parsed.scheme == "https":
+            import ssl
+            sock = ssl.create_default_context().wrap_socket(raw_sock, server_hostname=host)
+        with sock:
+            sock.settimeout(timeout)
+            key = base64.b64encode(os.urandom(16)).decode("ascii")
+            req = (
+                f"GET {ws_path} HTTP/1.1\r\n"
+                f"Host: {host}:{port}\r\n"
+                f"Upgrade: websocket\r\n"
+                f"Connection: Upgrade\r\n"
+                f"Sec-WebSocket-Key: {key}\r\n"
+                f"Sec-WebSocket-Version: 13\r\n\r\n"
+            )
+            sock.sendall(req.encode("ascii"))
+            buf = b""
+            while b"\r\n\r\n" not in buf and len(buf) < 8192:
+                ch = sock.recv(1024)
+                if not ch:
+                    return None
+                buf += ch
+            if b"101" not in buf.split(b"\r\n", 1)[0]:
+                return None
+            _ws_recv_frame(sock)
+            _ws_send_frame(sock, json.dumps({"type": "auth", "access_token": access_token}))
+            auth_res = json.loads(_ws_recv_frame(sock) or "{}")
+            if auth_res.get("type") != "auth_ok":
                 return False
-            data = json.loads(resp.read().decode("utf-8"))
-            return isinstance(data, dict) and bool(str(data.get("access_token") or "").strip())
-    except (urllib.error.URLError, urllib.error.HTTPError, ValueError, json.JSONDecodeError, OSError):
+            _ws_send_frame(sock, json.dumps({"id": 1, "type": "auth/current_user"}))
+            user_res = json.loads(_ws_recv_frame(sock) or "{}")
+            if not user_res.get("success"):
+                return None
+            result = user_res.get("result") or {}
+            groups = result.get("group_ids")
+            if isinstance(groups, list):
+                return "system-admin" in groups
+            if "is_admin" in result:
+                return bool(result.get("is_admin"))
+            return None
+    except Exception:
+        return None
+
+
+def _b64url_decode(raw: str) -> bytes:
+    s = str(raw or "").strip()
+    pad = "=" * (-len(s) % 4)
+    return base64.urlsafe_b64decode(s + pad)
+
+
+def parse_ed25519_pubkey(pubkey_b64: str) -> Any:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    raw = _b64url_decode(pubkey_b64)
+    if len(raw) != 32:
+        raise ValueError("Ed25519 public key must be 32 bytes")
+    return Ed25519PublicKey.from_public_bytes(raw)
+
+
+def is_ip_in_cidrs(client_ip: str, cidrs: list[dict[str, Any]]) -> bool:
+    ip_str = str(client_ip or "").strip()
+    if ip_str.startswith("::ffff:"):
+        ip_str = ip_str[7:]
+    if not ip_str:
         return False
+    try:
+        ip_obj = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    for entry in cidrs or []:
+        if not isinstance(entry, dict) or not entry.get("enabled", False):
+            continue
+        c_str = str(entry.get("cidr") or "").strip()
+        if not c_str:
+            continue
+        try:
+            net = ipaddress.ip_network(c_str, strict=False)
+            if ip_obj in net:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def extract_controller_token(headers: dict[str, str] | None) -> str:
+    auth_hdr = _header_get(headers, "authorization")
+    if auth_hdr.lower().startswith("bearer "):
+        return auth_hdr[7:].strip()
+    return _header_get(headers, "x-superadmin-token")
+
+
+def verify_controller_request(
+    store: Any,
+    headers: dict[str, str] | None,
+    client_ip: str,
+    instance_uuid: str,
+) -> tuple[bool, str, dict[str, Any] | None]:
+    token = extract_controller_token(headers)
+    if not token:
+        return False, "missing_token", None
+    parts = token.split(".")
+    if len(parts) != 3:
+        return False, "malformed_token", None
+    h_b64, p_b64, s_b64 = parts
+    try:
+        hdr = json.loads(_b64url_decode(h_b64).decode("utf-8"))
+        payload = json.loads(_b64url_decode(p_b64).decode("utf-8"))
+        sig_bytes = _b64url_decode(s_b64)
+    except Exception:
+        return False, "invalid_token_encoding", None
+    if not isinstance(hdr, dict) or not isinstance(payload, dict):
+        return False, "invalid_token_payload", None
+    if hdr.get("alg") != "EdDSA":
+        return False, "unsupported_alg", None
+    kid = str(hdr.get("kid") or "").strip()
+    if not kid:
+        return False, "missing_kid", None
+
+    now_ts = int(time.time())
+    iat = int(payload.get("iat") or 0)
+    exp = int(payload.get("exp") or 0)
+    if exp < now_ts or iat > now_ts + 30 or (exp - iat) > 120:
+        return False, "token_expired", {"kid": kid}
+    aud = str(payload.get("aud") or "").strip()
+    if not instance_uuid or aud != instance_uuid:
+        return False, "aud_mismatch", {"kid": kid}
+    jti = str(payload.get("jti") or "").strip()
+    if not jti:
+        return False, "missing_jti", {"kid": kid}
+
+    ctrl = store.get_trusted_controller(kid)
+    if not ctrl:
+        return False, "unknown_kid", {"kid": kid}
+    if ctrl.get("expires_at"):
+        try:
+            from datetime import datetime, timezone
+            exp_dt = datetime.fromisoformat(str(ctrl["expires_at"]).replace("Z", "+00:00"))
+            if exp_dt < datetime.now(timezone.utc):
+                return False, "controller_expired", {"kid": kid}
+        except ValueError:
+            pass
+
+    if not is_ip_in_cidrs(client_ip, ctrl.get("allowed_cidrs") or []):
+        return False, "ip_not_allowed", {"kid": kid, "client_ip": client_ip}
+
+    try:
+        pub = parse_ed25519_pubkey(ctrl["pubkey_b64"])
+        pub.verify(sig_bytes, f"{h_b64}.{p_b64}".encode("ascii"))
+    except Exception:
+        return False, "bad_signature", {"kid": kid}
+
+    if not store.consume_jti(jti, exp):
+        return False, "jti_replay", {"kid": kid}
+
+    return True, "ok", {"kid": kid, "label": ctrl.get("label") or ""}
 
 
 def render_auth_error_page(error_msg: str = "", login_url: str = "/settings", base_path: str = "") -> str:
@@ -244,4 +488,4 @@ def render_auth_error_page(error_msg: str = "", login_url: str = "/settings", ba
 </body>
 </html>"""
     return apply_ingress_prefix(page_html, base_path)
-# BUILD_END: bld-20261223T1210Z-8e4f1a3b | prana_local_bridge/src/local_auth.py | normalize bare ha_public_url host with https://
+# BUILD_END: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/local_auth.py | Stage 2 Ed25519 auth, system-admin check, flexible HA public URL, persistent SECRET_KEY

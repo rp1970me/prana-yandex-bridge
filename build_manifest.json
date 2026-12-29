@@ -1,9 +1,21 @@
 {
-  "build_id": "bld-20261228T0700Z-4e7b2a1c",
+  "build_id": "bld-20261229T1610Z-6c4e8a2f",
   "version": "2.0.25",
   "branch": "local",
-  "commit_message": "bld-20261228T0700Z-4e7b2a1c: v2.0.25 fix LOCAL_LOG_DIR mock scope in smoke test",
+  "commit_message": "bld-20261229T1610Z-6c4e8a2f: v2.0.25 Stage 2 Ed25519/CIDR/handoff, /health v2 + listen_ports, restore API, and Settings Hub",
   "files": [
+    "prana_local_bridge/Dockerfile",
+    "prana_local_bridge/config.yaml",
+    "prana_local_bridge/run.sh",
+    "prana_local_bridge/src/config.py",
+    "prana_local_bridge/src/ha_client.py",
+    "prana_local_bridge/src/storage_schema.py",
+    "prana_local_bridge/src/local_storage.py",
+    "prana_local_bridge/src/storage_profiles.py",
+    "prana_local_bridge/src/local_auth.py",
+    "prana_local_bridge/src/runner.py",
+    "prana_local_bridge/src/assets/app.css",
+    "prana_local_bridge/src/web_ui.py",
     "tests/test_smoke.py",
     "build_manifest.json"
   ],
