@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261229T1625Z-3a7f2c1d | prana_local_bridge/src/runner.py
 import base64
 import json
 import argparse
@@ -545,7 +545,7 @@ def main(argv: list[str] | None = None) -> None:
     signal.signal(signal.SIGTERM, _shutdown)
     signal.signal(signal.SIGINT, _shutdown)
 
-    append_log("prana_local_started", {"host": LOCAL_HTTP_HOST, "port": LOCAL_HTTP_PORT, "cron_sec": CRON_INTERVAL_SEC})
+    append_log("prana_local_started", {"host": LOCAL_HTTP_HOST, "port": LOCAL_HTTP_PORT, "cron_sec": CRON_INTERVAL_SEC, "sandbox": bool(gateway.sandbox_mode)})
     try:
         server.serve_forever()
     finally:
@@ -558,4 +558,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/runner.py | Stage 2 auth/pair/handoff/restore, /health v2 + listen_ports, QuietHTTPServer
+# BUILD_END: bld-20261229T1625Z-3a7f2c1d | prana_local_bridge/src/runner.py | log sandbox flag in prana_local_started

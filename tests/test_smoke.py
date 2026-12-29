@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1610Z-6c4e8a2f | tests/test_smoke.py
+# FILE_BUILD: bld-20261229T1625Z-3a7f2c1d | tests/test_smoke.py
 import base64
 import json
 import os
@@ -80,7 +80,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.25")
+        self.assertEqual(config.ADDON_VERSION, "2.0.26")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -1579,6 +1579,41 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                 store.close()
 
 
+
+    def test_v226_sandbox_mode_and_settings_hub_nav(self) -> None:
+        import json
+        import tempfile
+        import unittest.mock
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = local_storage.StateStore(Path(tmpdir) / "sandbox_prana.db")
+            gw = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok", sandbox_mode=True)
+            try:
+                ok_cmd, meta_cmd = gw.call_service("fan", "turn_on", {"entity_id": "fan.bed_supply", "percentage": 50})
+                self.assertTrue(ok_cmd)
+                self.assertTrue(meta_cmd.get("sandbox"))
+                self.assertTrue((meta_cmd.get("resp") or {}).get("sandbox_blocked"))
+
+                h_res = runner.dispatch_http_request(store, gw, "GET", "/health")
+                self.assertEqual(h_res["statusCode"], 200)
+                self.assertTrue(json.loads(h_res["body"])["sandbox"])
+
+                import local_auth
+                import web_ui
+                with unittest.mock.patch.object(local_auth, "SANDBOX_MODE", True), unittest.mock.patch.object(local_auth, "SANDBOX_REQUIRE_AUTH", False), unittest.mock.patch.object(web_ui, "SANDBOX_MODE", True):
+                    r_ctrl = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "control", "device_id": "bed"}, client_ip="10.0.0.5")
+                    self.assertEqual(r_ctrl["statusCode"], 200)
+                    self.assertIn("SANDBOX", r_ctrl["body"])
+                    self.assertIn('href="/settings?tab=settings"', r_ctrl["body"])
+                    self.assertNotIn('href="/settings?tab=settings&device_id=bed"', r_ctrl["body"])
+
+                    r_hub = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "settings", "device_id": "bed"}, client_ip="10.0.0.5")
+                    self.assertEqual(r_hub["statusCode"], 200)
+                    self.assertIn('a class="settings-menu-item"', r_hub["body"])
+                    self.assertIn("section=devices", r_hub["body"])
+            finally:
+                store.close()
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261229T1610Z-6c4e8a2f | tests/test_smoke.py | update hub assertions and add v2.0.25 Stage 2 & Settings Hub tests
+# BUILD_END: bld-20261229T1625Z-3a7f2c1d | tests/test_smoke.py | test v2.0.26 SANDBOX_MODE and Settings Hub nav link

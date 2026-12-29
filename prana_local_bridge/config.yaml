@@ -1,6 +1,6 @@
-# FILE_BUILD: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/config.yaml
+# FILE_BUILD: bld-20261229T1625Z-3a7f2c1d | prana_local_bridge/config.yaml
 name: "Prana Local Bridge"
-version: "2.0.25"
+version: "2.0.26"
 slug: "prana_local_bridge"
 description: "Автономное предиктивное управление рекуператорами Prana по CO2 через Home Assistant API"
 arch:
@@ -29,4 +29,4 @@ schema:
   instance_name: str?
   cron_interval_sec: int(30,3600)
   debug: bool
-# BUILD_END: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/config.yaml | bump to 2.0.25, add hassio_api and instance_name option
+# BUILD_END: bld-20261229T1625Z-3a7f2c1d | prana_local_bridge/config.yaml | bump add-on version to 2.0.26

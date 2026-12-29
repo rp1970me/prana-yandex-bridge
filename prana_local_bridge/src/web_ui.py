@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261229T1625Z-3a7f2c1d | prana_local_bridge/src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -8,7 +8,7 @@ from typing import Callable
 from typing import Any
 
 from automation import apply_prana_command
-from config import SUPPORTED_TIMEZONES
+from config import SANDBOX_MODE, SUPPORTED_TIMEZONES
 from ha_client import DeviceGateway
 from local_auth import (
     build_ha_authorize_url,
@@ -76,11 +76,13 @@ def _render_nav_header(active_tab: str, req_dev_id: str) -> str:
     for key, label in tabs:
         cls = "tab active" if active_tab == key else "tab"
         pwa_hide = ' data-pwa-hide="1"' if key == "settings" else ""
-        nav_links.append(f'<a class="{cls}"{pwa_hide} href="/settings?tab={key}{dev_q}">{html.escape(label)}</a>')
+        href_q = f"/settings?tab={key}" if key == "settings" else f"/settings?tab={key}{dev_q}"
+        nav_links.append(f'<a class="{cls}"{pwa_hide} href="{href_q}">{html.escape(label)}</a>')
     nav_links.append(f'<a class="tab" data-pwa-hide="1" href="/settings?tab=settings&help=1{dev_q}" title="Справка">?</a>')
+    sandbox_badge = '<span style="margin-left:8px;padding:2px 6px;border-radius:4px;background:#f59e0b;color:#111;font-size:11px;font-weight:700;">SANDBOX</span>' if SANDBOX_MODE else ""
     return (
         '<div class="topbar">'
-        '<div class="brand" data-pwa-hide="1"><img src="/prana-192.png" alt="Prana" class="brand-ico"><span>Prana Local</span></div>'
+        f'<div class="brand" data-pwa-hide="1"><img src="/prana-192.png" alt="Prana" class="brand-ico"><span>Prana Local</span>{sandbox_badge}</div>'
         f'<div class="tabs">{"".join(nav_links)}</div>'
         "</div>"
     )
@@ -613,7 +615,7 @@ def handle_settings_get(
     if tab not in ("control", "history", "settings"):
         tab = "control"
     req_dev_id = str(query_params.get("device_id") or "").strip()
-    if tab == "settings" and not section and (req_dev_id or str(query_params.get("area_id") or "").strip()):
+    if tab == "settings" and not section and (req_dev_id in ("__new__", "__all__") or str(query_params.get("area_id") or "").strip()):
         section = "devices"
     area_filter = str(query_params.get("area_id") or "").strip()
     show_help = str(query_params.get("help") or "").strip() in ("1", "true", "yes")
@@ -1216,4 +1218,4 @@ def handle_settings_post(
     if handler is not None:
         return handler(ctx)
     return ctx.redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/web_ui.py | Settings Hub (devices/profiles/weather/system) + Administration card
+# BUILD_END: bld-20261229T1625Z-3a7f2c1d | prana_local_bridge/src/web_ui.py | open Settings Hub cleanly from nav tab even with device_id and show SANDBOX badge

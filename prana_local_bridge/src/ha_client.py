@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/ha_client.py
+# FILE_BUILD: bld-20261229T1625Z-3a7f2c1d | prana_local_bridge/src/ha_client.py
 import base64
 import json
 import math
@@ -11,6 +11,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any
+
+from config import SANDBOX_MODE
 
 PRESET_HA_PERCENTS: dict[str, tuple[int, int]] = {
     "quiet": (10, 10),
@@ -157,6 +159,7 @@ class DeviceGateway:
         ha_url: str | None = None,
         ha_token: str | None = None,
         timeout: float = 10.0,
+        sandbox_mode: bool | None = None,
     ) -> None:
         default_url = os.environ.get("HA_URL", "").strip() or "http://supervisor/core"
         default_token = (
@@ -166,6 +169,7 @@ class DeviceGateway:
         self.ha_url = (ha_url if ha_url is not None else default_url).rstrip("/")
         self.ha_token = ha_token if ha_token is not None else default_token
         self.timeout = float(timeout)
+        self.sandbox_mode = SANDBOX_MODE if sandbox_mode is None else bool(sandbox_mode)
 
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
@@ -236,6 +240,8 @@ class DeviceGateway:
         service: str,
         data: dict[str, Any],
     ) -> tuple[bool, dict[str, Any]]:
+        if self.sandbox_mode:
+            return True, {"status": 200, "elapsed_ms": 0.0, "sandbox": True, "resp": {"sandbox_blocked": True, "domain": domain, "service": service, "data": data}}
         t0 = time.monotonic()
         status, resp = self._rest_json(
             f"/api/services/{domain}/{service}",
@@ -749,4 +755,4 @@ def read_outdoor_temperature(
             return None, "unavailable"
         return round(val, 2), "ok"
     return None, "disabled"
-# BUILD_END: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/ha_client.py | add get_location_name() from HA /api/config
+# BUILD_END: bld-20261229T1625Z-3a7f2c1d | prana_local_bridge/src/ha_client.py | support SANDBOX_MODE in DeviceGateway.call_service
