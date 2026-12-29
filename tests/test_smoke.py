@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1640Z-4c8e1d9a | tests/test_smoke.py
+# FILE_BUILD: bld-20261229T1645Z-5d7a3c8e | tests/test_smoke.py
 import base64
 import json
 import os
@@ -80,7 +80,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.27")
+        self.assertEqual(config.ADDON_VERSION, "2.0.28")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -779,7 +779,7 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                 self.assertTrue(tz_res["headers"]["Location"].startswith("/api/hassio_ingress/tok123/settings?"))
 
                 set_ing = runner.dispatch_http_request(
-                    store, gw, "GET", "/settings", query_params={"tab": "settings", "section": "system"}, headers=auth_ing_hdrs
+                    store, gw, "GET", "/settings", query_params={"tab": "settings"}, headers=auth_ing_hdrs
                 )
                 self.assertEqual(set_ing["statusCode"], 200)
                 self.assertNotIn('target="_blank"', set_ing["body"])
@@ -939,7 +939,7 @@ class SmokeStage3UiAssetsValidatorTest(unittest.TestCase):
             self.assertEqual(len(store.list_profiles()), 2)
 
             # 4. File-picker backup restore UI & JS (no textarea)
-            r_sett_ui = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "settings", "section": "system"}, headers=hdrs)
+            r_sett_ui = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "settings"}, headers=hdrs)
             self.assertIn("settings-restore-input", r_sett_ui["body"])
             self.assertIn("submitAllSettingsRestore", r_sett_ui["body"])
             self.assertNotIn("settings_bkp_txt", r_sett_ui["body"])
@@ -1634,7 +1634,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                     store, gw, "GET", "/settings", query_params={"tab": "control"}, headers=ing_hdrs, client_ip="172.30.32.2"
                 )
                 self.assertEqual(r_ctrl["statusCode"], 200)
-                self.assertIn("v2.0.27", r_ctrl["body"])
+                self.assertIn("v2.0.28", r_ctrl["body"])
                 self.assertIn("Prana-Cab-Test", r_ctrl["body"])
 
                 # 2. Settings Hub redirects & form actions
@@ -1688,6 +1688,19 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                 )
                 self.assertIn("Профили регулирования", r_help["body"])
 
+                # Settings Hub root has backup/report card; system section has compact Общие настройки
+                r_hub_bkp = runner.dispatch_http_request(
+                    store, gw, "GET", "/settings", query_params={"tab": "settings"}, headers=ing_hdrs, client_ip="172.30.32.2"
+                )
+                self.assertIn("Резервное копирование и отчёт", r_hub_bkp["body"])
+                self.assertIn("Скачать отчёт телеметрии (24 ч, .md)", r_hub_bkp["body"])
+                self.assertIn("Выгрузить все настройки", r_hub_bkp["body"])
+                r_sys_cmp = runner.dispatch_http_request(
+                    store, gw, "GET", "/settings", query_params={"tab": "settings", "section": "system"}, headers=ing_hdrs, client_ip="172.30.32.2"
+                )
+                self.assertIn("Общие настройки", r_sys_cmp["body"])
+                self.assertNotIn("Резервное копирование настроек", r_sys_cmp["body"])
+
                 # 3. Markdown report includes instance_name
                 r_rep = runner.dispatch_http_request(
                     store, gw, "GET", "/api/v1/report", headers=ing_hdrs, client_ip="172.30.32.2"
@@ -1735,4 +1748,4 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261229T1640Z-4c8e1d9a | tests/test_smoke.py | test v2.0.27 header badges, Settings Hub redirects, call_service retry, catalog cache, thread-local SQLite, and report instance_name
+# BUILD_END: bld-20261229T1645Z-5d7a3c8e | tests/test_smoke.py | test v2.0.28 Settings Hub backup/report card and compact General settings section

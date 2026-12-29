@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1640Z-4c8e1d9a | prana_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261229T1645Z-5d7a3c8e | prana_local_bridge/src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -424,6 +424,24 @@ def _render_settings_hub() -> str:
       <p class="hint" style="margin-bottom:12px;">Выберите раздел конфигурации Prana Local.</p>
       <div class="settings-menu">{links_html}</div>
     </div>
+
+    <div class="card" style="margin-top:12px;">
+      <h2>Резервное копирование и отчёт</h2>
+      <div class="inline-row" style="justify-content:space-between;gap:10px;">
+        <a class="btn muted-btn" href="/api/v1/settings/backup?download=1">Выгрузить все настройки</a>
+        <a class="btn muted-btn" href="/api/v1/report?download=1">Скачать отчёт телеметрии (24 ч, .md)</a>
+        <button type="button" class="btn muted-btn" onclick="var b=document.getElementById('restore-settings-box');b.style.display=(b.style.display==='none'?'block':'none');">Загрузить все настройки</button>
+      </div>
+      <div id="restore-settings-box" style="display:none;margin-top:12px;padding:12px;background:#fff8c5;border:1px solid #d4a72c;border-radius:8px;">
+        <form method="post" action="/settings?tab=settings" class="inline-row" onsubmit="return submitAllSettingsRestore(this);">
+          <input type="hidden" name="action" value="restore_all_settings">
+          <input type="hidden" name="settings_backup_text" value="">
+          <input type="file" accept=".json" id="settings-restore-input" style="width:auto;max-width:280px;">
+          <button type="submit" class="btn-danger">Загрузить с перезаписью</button>
+        </form>
+        <p class="hint" style="margin-top:8px;color:#6f4f00;">Внимание: загрузка полностью перезапишет все текущие пары, правила и профили, а также удалит телеметрию отсутствующих в файле пар.</p>
+      </div>
+    </div>
     """
 
 
@@ -494,23 +512,21 @@ def _render_system_section(store: StateStore, gateway: DeviceGateway, active_tz:
     s_cfg = store.get_season_config() if hasattr(store, "get_season_config") else {}
     return f"""
     <div class="card">
-      <h2>Часовой пояс</h2>
-      <form method="post" action="/settings?tab=settings&section=system" class="inline-form">
+      <h2>Общие настройки</h2>
+      <form method="post" action="/settings?tab=settings&section=system" class="inline-row">
         <input type="hidden" name="action" value="save_timezone">
         <input type="hidden" name="device_id" value="{html.escape(req_clean or '__all__', quote=True)}">
-        <select name="tz_name" aria-label="Часовой пояс">{_render_timezone_select(tz_name)}</select>
-        <button type="submit" class="btn-primary">Сохранить пояс</button>
-      </form>
-    </div>
-
-    <div class="card" style="margin-top:12px;">
-      <h2>Имя инстанса</h2>
-      <form method="post" action="/settings?tab=settings&section=system" class="inline-form">
-        <input type="hidden" name="action" value="save_instance_name">
-        <input type="text" name="instance_name" value="{inst_val}" placeholder="{inst_ph}" style="max-width:280px;">
+        <span class="inline-lbl">Часовой пояс:</span>
+        <select name="tz_name" aria-label="Часовой пояс" style="width:auto;min-width:200px;">{_render_timezone_select(tz_name)}</select>
         <button type="submit" class="btn-primary">Сохранить</button>
       </form>
-      <p class="hint" style="margin-top:6px;">Оставьте пустым для использования имени по умолчанию (<code>{html.escape(inst_info['default_name'])}</code>).</p>
+      <form method="post" action="/settings?tab=settings&section=system" class="inline-row" style="margin-top:10px;">
+        <input type="hidden" name="action" value="save_instance_name">
+        <span class="inline-lbl">Имя инстанса:</span>
+        <input type="text" name="instance_name" aria-label="Имя инстанса" value="{inst_val}" placeholder="{inst_ph}" maxlength="64" style="width:auto;min-width:220px;">
+        <button type="submit" class="btn-primary">Сохранить</button>
+      </form>
+      <p class="hint" style="margin-top:6px;">По умолчанию: <code>{html.escape(inst_info['default_name'])}</code>. Очистите поле и сохраните, чтобы вернуться к значению по умолчанию.</p>
     </div>
 
     <div class="card" style="margin-top:12px;">
@@ -534,24 +550,6 @@ def _render_system_section(store: StateStore, gateway: DeviceGateway, active_tz:
           <button type="submit" class="btn-primary">Сохранить</button>
         </div>
       </form>
-    </div>
-
-    <div class="card" style="margin-top:12px;">
-      <h2>Резервное копирование настроек</h2>
-      <div class="actions-row" style="margin-top:0;justify-content:space-between;gap:12px;">
-        <a class="btn-link" href="/api/v1/settings/backup?download=1">Сохранить все настройки в файл</a>
-        <a class="btn-link" href="/api/v1/report?download=1">Скачать отчёт телеметрии (24 ч, .md)</a>
-        <button type="button" class="btn-link" style="width:auto;margin-top:0;cursor:pointer;" onclick="var b=document.getElementById('restore-settings-box');b.style.display=(b.style.display==='none'?'block':'none');">Загрузить все настройки</button>
-      </div>
-      <div id="restore-settings-box" style="display:none;margin-top:12px;padding:12px;background:#fff8c5;border:1px solid #d4a72c;border-radius:8px;">
-        <form method="post" action="/settings?tab=settings&section=system" class="inline-form" onsubmit="return submitAllSettingsRestore(this);">
-          <input type="hidden" name="action" value="restore_all_settings">
-          <input type="hidden" name="settings_backup_text" value="">
-          <input type="file" accept=".json" id="settings-restore-input" style="width:auto;max-width:280px;">
-          <button type="submit" class="btn-danger">Загрузить с перезаписью</button>
-        </form>
-        <p class="meta" style="margin-top:8px;color:#6f4f00;">Внимание: загрузка полностью перезапишет все текущие пары, правила и профили, а также удалит телеметрию отсутствующих в файле пар.</p>
-      </div>
     </div>
 
     {_render_controllers_card(store, active_tz)}
@@ -822,9 +820,9 @@ def _post_restore_all_settings(ctx: _PostCtx) -> dict[str, Any]:
     try:
         cnts = ctx.store.import_all_settings_backup(raw)
         msg = f"Восстановлено: комнат {cnts['devices']}, правил {cnts['rules']}, профилей {cnts['profiles']}"
-        return ctx.redir(f"/settings?tab=settings&section=system&kind=ok&msg={urllib.parse.quote(msg)}")
+        return ctx.redir(f"/settings?tab=settings&kind=ok&msg={urllib.parse.quote(msg)}")
     except ValueError as exc:
-        return ctx.redir(f"/settings?tab=settings&section=system&kind=err&msg={urllib.parse.quote(str(exc))}")
+        return ctx.redir(f"/settings?tab=settings&kind=err&msg={urllib.parse.quote(str(exc))}")
 
 
 def _post_control_cmd(ctx: _PostCtx) -> dict[str, Any]:
@@ -1231,4 +1229,4 @@ def handle_settings_post(
     if handler is not None:
         return handler(ctx)
     return ctx.redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261229T1640Z-4c8e1d9a | prana_local_bridge/src/web_ui.py | add version/instance badges in header and fix Settings Hub redirects
+# BUILD_END: bld-20261229T1645Z-5d7a3c8e | prana_local_bridge/src/web_ui.py | move backup/report card to Settings Hub root and merge General settings card
