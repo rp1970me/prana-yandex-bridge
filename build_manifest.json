@@ -1,13 +1,17 @@
 {
-  "build_id": "bld-20261229T1625Z-3a7f2c1d",
-  "version": "2.0.26",
+  "build_id": "bld-20261229T1640Z-4c8e1d9a",
+  "version": "2.0.27",
   "branch": "local",
-  "commit_message": "bld-20261229T1625Z-3a7f2c1d: v2.0.26 fix Settings Hub nav link with device_id and add SANDBOX_MODE support",
+  "commit_message": "bld-20261229T1640Z-4c8e1d9a: v2.0.27 header version/instance badges, Settings Hub redirects, call_service retry, 60s catalog cache, thread-local SQLite, and report instance_name",
   "files": [
     "prana_local_bridge/config.yaml",
     "prana_local_bridge/src/ha_client.py",
+    "prana_local_bridge/src/local_storage.py",
+    "prana_local_bridge/src/report.py",
     "prana_local_bridge/src/runner.py",
+    "prana_local_bridge/src/settings_ui.py",
     "prana_local_bridge/src/web_ui.py",
+    "prana_local_bridge/src/assets/onboarding.html",
     "tests/test_smoke.py",
     "build_manifest.json"
   ],

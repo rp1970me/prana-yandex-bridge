@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261223T1400Z-4d7e2a9c | prana_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261229T1640Z-4c8e1d9a | prana_local_bridge/src/settings_ui.py
 import html
 import json
 from pathlib import Path
@@ -385,7 +385,7 @@ def _render_profiles_tab(
         apply_disabled = "disabled" if not matched_prof else ""
         apply_html = f"""<div class="dev">
 <h2 style="margin-top:0">Применить профиль комнаты</h2>
-<form method="post" action="/settings?tab=profiles&device_id={dev_q}">
+<form method="post" action="/settings?tab=settings&section=profiles&device_id={dev_q}">
 <input type="hidden" name="action" value="control_apply_profile">
 <input type="hidden" name="device_id" value="{html.escape(dev_id)}">
 <label for="ctrl_room_profile">Выберите профиль из БД</label>
@@ -436,7 +436,7 @@ def _render_profiles_tab(
     save_html = f"""<div class="dev">
 <h2 style="margin-top:0">Сохранить текущие настройки как профиль</h2>
 <div class="meta">Будут сохранены все текущие правила контура устройства <code>{html.escape(dev_name)}</code>. Привязка текущего устройства к выбранному профилю при сохранении не меняется.</div>
-<form method="post" action="/settings?tab=profiles&device_id={dev_q}">
+<form method="post" action="/settings?tab=settings&section=profiles&device_id={dev_q}">
 <input type="hidden" name="action" value="profile_save">
 <input type="hidden" name="device_id" value="{html.escape(dev_id)}">
 <label for="prof_new_name">Название профиля</label>
@@ -449,7 +449,7 @@ def _render_profiles_tab(
 
     params_html = f"""<div class="dev">
 <h2 style="margin-top:0">Параметры контура регулирования</h2>
-<form method="post" action="/settings?tab=profiles&device_id={dev_q}">
+<form method="post" action="/settings?tab=settings&section=profiles&device_id={dev_q}">
 <input type="hidden" name="action" value="control_params">
 <input type="hidden" name="device_id" value="{html.escape(dev_id)}">
 <div class="row">
@@ -590,7 +590,7 @@ def _render_profiles_tab(
                 f'<div><strong>{html.escape(pname)}</strong> <span class="meta">(<code>{html.escape(pid)}</code>)</span>{used_badge}</div>'
                 f'<div class="meta">{html.escape(pdesc) if pdesc else "<em>Без описания</em>"}</div>'
                 f'<div id="{ren_id}" class="prof-edit-box">'
-                f'<form method="post" action="/settings?tab=profiles&device_id={dev_q}" class="inline-form">'
+                f'<form method="post" action="/settings?tab=settings&section=profiles&device_id={dev_q}" class="inline-form">'
                 f'<input type="hidden" name="action" value="profile_rename">'
                 f'<input type="hidden" name="device_id" value="{html.escape(dev_id)}">'
                 f'<input type="hidden" name="profile_id" value="{html.escape(pid)}">'
@@ -598,7 +598,7 @@ def _render_profiles_tab(
                 f'<button type="submit" class="btn-primary btn-sm">ОК</button>'
                 f'</form></div>'
                 f'<div id="{desc_id}" class="prof-edit-box">'
-                f'<form method="post" action="/settings?tab=profiles&device_id={dev_q}" class="inline-form">'
+                f'<form method="post" action="/settings?tab=settings&section=profiles&device_id={dev_q}" class="inline-form">'
                 f'<input type="hidden" name="action" value="profile_update_desc">'
                 f'<input type="hidden" name="device_id" value="{html.escape(dev_id)}">'
                 f'<input type="hidden" name="profile_id" value="{html.escape(pid)}">'
@@ -609,7 +609,7 @@ def _render_profiles_tab(
                 f'<div class="prof-acts">'
                 f'<button type="button" class="btn-icon" title="Переименовать" onclick="toggleProfileBox(\'{ren_id}\')">&#9998;</button>'
                 f'<button type="button" class="btn-icon" title="Изменить описание" onclick="toggleProfileBox(\'{desc_id}\')">&#128196;</button>'
-                f'<form method="post" action="/settings?tab=profiles&device_id={dev_q}" style="margin:0" onsubmit="return confirm({html.escape(json.dumps(del_prompt, ensure_ascii=False), quote=True)});">'
+                f'<form method="post" action="/settings?tab=settings&section=profiles&device_id={dev_q}" style="margin:0" onsubmit="return confirm({html.escape(json.dumps(del_prompt, ensure_ascii=False), quote=True)});">'
                 f'<input type="hidden" name="action" value="delete_room_profile">'
                 f'<input type="hidden" name="device_id" value="{html.escape(dev_id)}">'
                 f'<input type="hidden" name="profile_id" value="{html.escape(pid)}">'
@@ -627,7 +627,7 @@ def _render_profiles_tab(
   <button type="button" class="btn-link" style="width:auto;margin-top:0;cursor:pointer" onclick="var b=document.getElementById('restore-prof-box');b.style.display=(b.style.display==='none'?'block':'none');">Восстановить профили из файла</button>
 </div>
 <div id="restore-prof-box" style="display:none;margin-top:12px;padding:12px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px">
-  <form method="post" action="/settings?tab=profiles&device_id={dev_q}" class="inline-form" onsubmit="return submitProfileRestore(this);">
+  <form method="post" action="/settings?tab=settings&section=profiles&device_id={dev_q}" class="inline-form" onsubmit="return submitProfileRestore(this);">
     <input type="hidden" name="action" value="restore_profiles">
     <input type="hidden" name="device_id" value="{html.escape(dev_id)}">
     <input type="hidden" name="profiles_backup_text" value="">
@@ -1236,7 +1236,7 @@ def _render_weather_tab(
         <span class="meta" style="margin:0">{season_hint}</span>
       </div>
       {weather_details_html}
-      <form method="post" action="/settings?tab=weather">
+      <form method="post" action="/settings?tab=settings&section=weather">
         <input type="hidden" name="action" value="save_weather">
         <label class="chk" style="margin:0 0 12px 0;">
           <input type="checkbox" name="weather_ignore" id="chk-weather-ignore" value="1"{' checked' if is_ignored else ''} onchange="onWeatherIgnoreChange(this)">
@@ -1343,4 +1343,4 @@ def _render_weather_tab(
     </div>
     """
 
-# BUILD_END: bld-20261223T1400Z-4d7e2a9c | prana_local_bridge/src/settings_ui.py | add global season switch, warn toast, and Weather tab renderer
+# BUILD_END: bld-20261229T1640Z-4c8e1d9a | prana_local_bridge/src/settings_ui.py | point profiles and weather forms to Settings Hub sections

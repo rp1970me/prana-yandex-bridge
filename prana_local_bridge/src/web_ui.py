@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1625Z-3a7f2c1d | prana_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261229T1640Z-4c8e1d9a | prana_local_bridge/src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -8,7 +8,7 @@ from typing import Callable
 from typing import Any
 
 from automation import apply_prana_command
-from config import SANDBOX_MODE, SUPPORTED_TIMEZONES
+from config import ADDON_VERSION, SANDBOX_MODE, SUPPORTED_TIMEZONES
 from ha_client import DeviceGateway
 from local_auth import (
     build_ha_authorize_url,
@@ -65,7 +65,7 @@ def _load_ui_context(store: StateStore) -> tuple[list[dict[str, Any]], dict[str,
     return devices, rules_by_id, lookahead_by_id, active_tz, tz_name
 
 
-def _render_nav_header(active_tab: str, req_dev_id: str) -> str:
+def _render_nav_header(active_tab: str, req_dev_id: str, instance_name: str = "") -> str:
     dev_q = f"&device_id={urllib.parse.quote(req_dev_id)}" if req_dev_id else ""
     tabs = [
         ("control", "Управление"),
@@ -79,10 +79,21 @@ def _render_nav_header(active_tab: str, req_dev_id: str) -> str:
         href_q = f"/settings?tab={key}" if key == "settings" else f"/settings?tab={key}{dev_q}"
         nav_links.append(f'<a class="{cls}"{pwa_hide} href="{href_q}">{html.escape(label)}</a>')
     nav_links.append(f'<a class="tab" data-pwa-hide="1" href="/settings?tab=settings&help=1{dev_q}" title="Справка">?</a>')
+    ver_raw = str(ADDON_VERSION or "").strip()
+    ver_label = ver_raw if ver_raw.startswith("v") else f"v{ver_raw}"
+    ver_badge = (
+        f'<span style="margin-left:8px;padding:2px 7px;border-radius:4px;background:#eef2ff;color:#3730a3;font-size:11px;font-weight:600;">{html.escape(ver_label)}</span>'
+        if ver_raw else ""
+    )
+    inst_clean = str(instance_name or "").strip()
+    inst_badge = (
+        f'<span style="margin-left:8px;padding:2px 7px;border-radius:4px;background:#e5e7eb;color:#111;font-size:11px;font-weight:600;">{html.escape(inst_clean)}</span>'
+        if inst_clean else ""
+    )
     sandbox_badge = '<span style="margin-left:8px;padding:2px 6px;border-radius:4px;background:#f59e0b;color:#111;font-size:11px;font-weight:700;">SANDBOX</span>' if SANDBOX_MODE else ""
     return (
         '<div class="topbar">'
-        f'<div class="brand" data-pwa-hide="1"><img src="/prana-192.png" alt="Prana" class="brand-ico"><span>Prana Local</span>{sandbox_badge}</div>'
+        f'<div class="brand" data-pwa-hide="1"><img src="/prana-192.png" alt="Prana" class="brand-ico"><span>Prana Local</span>{ver_badge}{inst_badge}{sandbox_badge}</div>'
         f'<div class="tabs">{"".join(nav_links)}</div>'
         "</div>"
     )
@@ -557,8 +568,9 @@ def _wrap_local_page(
     base_path: str = "",
     onboarding_modal_html: str = "",
     last_cron_at: str = "",
+    instance_name: str = "",
 ) -> dict[str, Any]:
-    nav = _render_nav_header(tab, req_dev_id)
+    nav = _render_nav_header(tab, req_dev_id, instance_name=instance_name)
     res = _html_page(
         "Prana Local",
         toast_html + nav + inner_html,
@@ -681,6 +693,7 @@ def handle_settings_get(
         base_path=base_path,
         onboarding_modal_html=onb_modal,
         last_cron_at=str((cron_status or {}).get("last_cron_at") or ""),
+        instance_name=resolve_instance_info(store, gateway, fetch_ha=False)["instance_name"],
     )
 
 
@@ -717,8 +730,8 @@ def _post_save_timezone(ctx: _PostCtx) -> dict[str, Any]:
     tz_val = str(ctx.form.get("tz_name") or "").strip()
     if tz_val in SUPPORTED_TIMEZONES:
         ctx.store.set_tz_name(tz_val)
-        return ctx.redir(f"/settings?tab=settings&device_id={urllib.parse.quote(ctx.dev_id)}&kind=ok&msg={urllib.parse.quote('Часовой пояс сохранён')}")
-    return ctx.redir(f"/settings?tab=settings&kind=err&msg={urllib.parse.quote('Некорректный часовой пояс')}")
+        return ctx.redir(f"/settings?tab=settings&section=system&device_id={urllib.parse.quote(ctx.dev_id)}&kind=ok&msg={urllib.parse.quote('Часовой пояс сохранён')}")
+    return ctx.redir(f"/settings?tab=settings&section=system&kind=err&msg={urllib.parse.quote('Некорректный часовой пояс')}")
 
 
 def _post_save_pair(ctx: _PostCtx) -> dict[str, Any]:
@@ -768,19 +781,19 @@ def _post_save_pair(ctx: _PostCtx) -> dict[str, Any]:
         },
     )
     ctx.store.get_or_default_rule(dev_id, device_name=eff_name, ensure_row=True)
-    return ctx.redir(f"/settings?tab=settings&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Пара устройств сохранена')}")
+    return ctx.redir(f"/settings?tab=settings&section=devices&device_id={urllib.parse.quote(dev_id)}&kind=ok&msg={urllib.parse.quote('Пара устройств сохранена')}")
 
 
 def _post_delete_pair(ctx: _PostCtx) -> dict[str, Any]:
     if not ctx.dev_id:
-        return ctx.redir("/settings?tab=settings")
+        return ctx.redir("/settings?tab=settings&section=devices")
     ctx.store.delete_device_state(ctx.dev_id)
-    return ctx.redir(f"/settings?tab=settings&kind=ok&msg={urllib.parse.quote('Комната удалена')}")
+    return ctx.redir(f"/settings?tab=settings&section=devices&kind=ok&msg={urllib.parse.quote('Комната удалена')}")
 
 
 def _post_validate_room(ctx: _PostCtx) -> dict[str, Any]:
     if not ctx.dev_id:
-        return ctx.redir("/settings?tab=settings&kind=err&msg=" + urllib.parse.quote("Выберите комнату"))
+        return ctx.redir("/settings?tab=settings&section=devices&kind=err&msg=" + urllib.parse.quote("Выберите комнату"))
     res = validate_room_settings(ctx.store, ctx.gateway, ctx.dev_id)
     devices, rules_by_id, lookahead_by_id, active_tz, tz_name = _load_ui_context(ctx.store)
     inner_settings = _render_ha_pair_settings_tab(
@@ -809,9 +822,9 @@ def _post_restore_all_settings(ctx: _PostCtx) -> dict[str, Any]:
     try:
         cnts = ctx.store.import_all_settings_backup(raw)
         msg = f"Восстановлено: комнат {cnts['devices']}, правил {cnts['rules']}, профилей {cnts['profiles']}"
-        return ctx.redir(f"/settings?tab=settings&kind=ok&msg={urllib.parse.quote(msg)}")
+        return ctx.redir(f"/settings?tab=settings&section=system&kind=ok&msg={urllib.parse.quote(msg)}")
     except ValueError as exc:
-        return ctx.redir(f"/settings?tab=settings&kind=err&msg={urllib.parse.quote(str(exc))}")
+        return ctx.redir(f"/settings?tab=settings&section=system&kind=err&msg={urllib.parse.quote(str(exc))}")
 
 
 def _post_control_cmd(ctx: _PostCtx) -> dict[str, Any]:
@@ -924,7 +937,7 @@ def _post_window_override(ctx: _PostCtx) -> dict[str, Any]:
 
 def _post_control_params(ctx: _PostCtx) -> dict[str, Any]:
     if not ctx.dev_id:
-        return ctx.redir("/settings?tab=profiles")
+        return ctx.redir("/settings?tab=settings&section=profiles")
     cur_rule = ctx.store.get_or_default_rule(ctx.dev_id, ensure_row=False)
     cur_rule["yellow_ppm"] = safe_float(ctx.form.get("yellow_ppm"), cur_rule["yellow_ppm"])
     cur_rule["red_ppm"] = safe_float(ctx.form.get("red_ppm"), cur_rule["red_ppm"])
@@ -955,54 +968,54 @@ def _post_control_params(ctx: _PostCtx) -> dict[str, Any]:
     ctx.store.upsert_rule(ctx.dev_id, cur_rule)
     if cur_rule.get("auto_co2") is not None:
         ctx.store.upsert_device_state(ctx.dev_id, {"auto_co2": bool(cur_rule["auto_co2"])})
-    return ctx.redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=ok&msg={urllib.parse.quote('Правила сохранены')}")
+    return ctx.redir(f"/settings?tab=settings&section=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=ok&msg={urllib.parse.quote('Правила сохранены')}")
 
 
 def _post_apply_profile(ctx: _PostCtx) -> dict[str, Any]:
     pid = str(ctx.form.get("profile_id") or "").strip()
     if ctx.dev_id and pid and ctx.store.apply_room_profile(ctx.dev_id, pid) is not None:
-        return ctx.redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=ok&msg={urllib.parse.quote('Профиль применён')}")
-    return ctx.redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=err&msg={urllib.parse.quote('Профиль не найден')}")
+        return ctx.redir(f"/settings?tab=settings&section=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=ok&msg={urllib.parse.quote('Профиль применён')}")
+    return ctx.redir(f"/settings?tab=settings&section=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=err&msg={urllib.parse.quote('Профиль не найден')}")
 
 
 def _post_save_profile(ctx: _PostCtx) -> dict[str, Any]:
     if not ctx.dev_id:
-        return ctx.redir("/settings?tab=profiles")
+        return ctx.redir("/settings?tab=settings&section=profiles")
     pname = str(ctx.form.get("profile_name") or "").strip()
     pdesc = str(ctx.form.get("description") or "").strip()
     pid = str(ctx.form.get("profile_id") or "").strip()
     if not pname:
-        return ctx.redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=err&msg={urllib.parse.quote('Укажите имя профиля')}")
+        return ctx.redir(f"/settings?tab=settings&section=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=err&msg={urllib.parse.quote('Укажите имя профиля')}")
     ctx.store.save_room_profile_from_device(ctx.dev_id, pname, description=pdesc, profile_id=pid)
-    return ctx.redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=ok&msg={urllib.parse.quote('Профиль сохранён')}")
+    return ctx.redir(f"/settings?tab=settings&section=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=ok&msg={urllib.parse.quote('Профиль сохранён')}")
 
 
 def _post_profile_rename(ctx: _PostCtx) -> dict[str, Any]:
     pid = str(ctx.form.get("profile_id") or "").strip()
     new_name = str(ctx.form.get("new_profile_name") or "").strip()
     if not pid or not new_name:
-        return ctx.redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=err&msg={urllib.parse.quote('Укажите профиль и новое имя')}")
+        return ctx.redir(f"/settings?tab=settings&section=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=err&msg={urllib.parse.quote('Укажите профиль и новое имя')}")
     if ctx.store.find_profile_by_name(new_name, exclude_id=pid) is not None:
-        return ctx.redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=err&msg={urllib.parse.quote(f'Профиль с именем «{new_name}» уже существует')}")
+        return ctx.redir(f"/settings?tab=settings&section=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=err&msg={urllib.parse.quote(f'Профиль с именем «{new_name}» уже существует')}")
     if ctx.store.rename_room_profile(pid, new_name):
-        return ctx.redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=ok&msg={urllib.parse.quote('Профиль переименован')}")
-    return ctx.redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=err&msg={urllib.parse.quote('Профиль не найден')}")
+        return ctx.redir(f"/settings?tab=settings&section=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=ok&msg={urllib.parse.quote('Профиль переименован')}")
+    return ctx.redir(f"/settings?tab=settings&section=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=err&msg={urllib.parse.quote('Профиль не найден')}")
 
 
 def _post_profile_update_desc(ctx: _PostCtx) -> dict[str, Any]:
     pid = str(ctx.form.get("profile_id") or "").strip()
     new_desc = str(ctx.form.get("new_profile_description") or "").strip()
     if pid and ctx.store.update_room_profile_description(pid, new_desc):
-        return ctx.redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=ok&msg={urllib.parse.quote('Описание профиля обновлено')}")
-    return ctx.redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=err&msg={urllib.parse.quote('Профиль не найден')}")
+        return ctx.redir(f"/settings?tab=settings&section=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=ok&msg={urllib.parse.quote('Описание профиля обновлено')}")
+    return ctx.redir(f"/settings?tab=settings&section=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=err&msg={urllib.parse.quote('Профиль не найден')}")
 
 
 def _post_restore_profiles(ctx: _PostCtx) -> dict[str, Any]:
     raw = str(ctx.form.get("profiles_backup_text") or "").strip()
     cnt = ctx.store.restore_room_profiles(raw)
     if cnt > 0:
-        return ctx.redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=ok&msg={urllib.parse.quote(f'Дозаписано профилей: {cnt}')}")
-    return ctx.redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=err&msg={urllib.parse.quote('Профили для импорта не найдены')}")
+        return ctx.redir(f"/settings?tab=settings&section=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=ok&msg={urllib.parse.quote(f'Дозаписано профилей: {cnt}')}")
+    return ctx.redir(f"/settings?tab=settings&section=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=err&msg={urllib.parse.quote('Профили для импорта не найдены')}")
 
 
 def _post_delete_profile(ctx: _PostCtx) -> dict[str, Any]:
@@ -1012,7 +1025,7 @@ def _post_delete_profile(ctx: _PostCtx) -> dict[str, Any]:
         deleted, detached = ctx.store.delete_profile_with_report(pid)
         if deleted and detached:
             msg_txt = f"Профиль удалён (отвязан от: {', '.join(detached)})"
-    return ctx.redir(f"/settings?tab=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=ok&msg={urllib.parse.quote(msg_txt)}")
+    return ctx.redir(f"/settings?tab=settings&section=profiles&device_id={urllib.parse.quote(ctx.dev_id)}&kind=ok&msg={urllib.parse.quote(msg_txt)}")
 
 
 
@@ -1062,7 +1075,7 @@ def _post_save_weather(ctx: _PostCtx) -> dict[str, Any]:
     ignore = str(ctx.form.get("weather_ignore") or "").strip().lower() in ("1", "true", "on")
     if ignore:
         ctx.store.set_weather_config({**cur, "source": "none"})
-        return ctx.redir(f"/settings?tab=weather&kind=ok&msg={urllib.parse.quote('Настройки погоды сохранены (учёт отключён)')}")
+        return ctx.redir(f"/settings?tab=settings&section=weather&kind=ok&msg={urllib.parse.quote('Настройки погоды сохранены (учёт отключён)')}")
 
     src = str(ctx.form.get("weather_source") or cur.get("last_source") or "sensor").strip().lower()
     if src not in ("sensor", "weather", "manual"):
@@ -1096,8 +1109,8 @@ def _post_save_weather(ctx: _PostCtx) -> dict[str, Any]:
         }
     )
     if saved["source"] in ("sensor", "weather") and not saved["entity_id"]:
-        return ctx.redir(f"/settings?tab=weather&kind=warn&msg={urllib.parse.quote('Настройки сохранены, но сущность HA не выбрана')}")
-    return ctx.redir(f"/settings?tab=weather&kind=ok&msg={urllib.parse.quote('Настройки погоды сохранены')}")
+        return ctx.redir(f"/settings?tab=settings&section=weather&kind=warn&msg={urllib.parse.quote('Настройки сохранены, но сущность HA не выбрана')}")
+    return ctx.redir(f"/settings?tab=settings&section=weather&kind=ok&msg={urllib.parse.quote('Настройки погоды сохранены')}")
 
 
 def _post_save_instance_name(ctx: _PostCtx) -> dict[str, Any]:
@@ -1218,4 +1231,4 @@ def handle_settings_post(
     if handler is not None:
         return handler(ctx)
     return ctx.redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261229T1625Z-3a7f2c1d | prana_local_bridge/src/web_ui.py | open Settings Hub cleanly from nav tab even with device_id and show SANDBOX badge
+# BUILD_END: bld-20261229T1640Z-4c8e1d9a | prana_local_bridge/src/web_ui.py | add version/instance badges in header and fix Settings Hub redirects

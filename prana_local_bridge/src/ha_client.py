@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1625Z-3a7f2c1d | prana_local_bridge/src/ha_client.py
+# FILE_BUILD: bld-20261229T1640Z-4c8e1d9a | prana_local_bridge/src/ha_client.py
 import base64
 import json
 import math
@@ -6,6 +6,7 @@ import os
 import socket
 import ssl
 import struct
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -170,6 +171,15 @@ class DeviceGateway:
         self.ha_token = ha_token if ha_token is not None else default_token
         self.timeout = float(timeout)
         self.sandbox_mode = SANDBOX_MODE if sandbox_mode is None else bool(sandbox_mode)
+        self._catalog_lock = threading.Lock()
+        self._catalog_cache: dict[str, Any] | None = None
+        self._catalog_cache_ts: float = 0.0
+        self._catalog_ttl_sec: float = 60.0
+
+    def invalidate_catalog_cache(self) -> None:
+        with self._catalog_lock:
+            self._catalog_cache = None
+            self._catalog_cache_ts = 0.0
 
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
@@ -239,18 +249,32 @@ class DeviceGateway:
         domain: str,
         service: str,
         data: dict[str, Any],
+        *,
+        max_attempts: int = 3,
     ) -> tuple[bool, dict[str, Any]]:
         if self.sandbox_mode:
             return True, {"status": 200, "elapsed_ms": 0.0, "sandbox": True, "resp": {"sandbox_blocked": True, "domain": domain, "service": service, "data": data}}
         t0 = time.monotonic()
-        status, resp = self._rest_json(
-            f"/api/services/{domain}/{service}",
-            method="POST",
-            body=data,
-        )
+        attempts = max(1, int(max_attempts))
+        status = 0
+        resp: Any = {}
+        used = 0
+        for attempt in range(1, attempts + 1):
+            used = attempt
+            status, resp = self._rest_json(
+                f"/api/services/{domain}/{service}",
+                method="POST",
+                body=data,
+            )
+            if status in (200, 201):
+                break
+            if status != 0 and status < 500:
+                break
+            if attempt < attempts:
+                time.sleep(0.5 * attempt)
         elapsed_ms = round((time.monotonic() - t0) * 1000.0, 1)
         ok = status in (200, 201)
-        return ok, {"status": status, "elapsed_ms": elapsed_ms, "resp": resp}
+        return ok, {"status": status, "elapsed_ms": elapsed_ms, "attempts": used, "resp": resp}
 
     def _ws_url_parts(self) -> tuple[bool, str, int, str]:
         parsed = urllib.parse.urlparse(self.ha_url)
@@ -417,7 +441,11 @@ class DeviceGateway:
                 roles["humidity_sensor"] = eid
         return roles
 
-    def list_available_devices(self) -> dict[str, Any]:
+    def list_available_devices(self, *, force_refresh: bool = False) -> dict[str, Any]:
+        if not force_refresh:
+            with self._catalog_lock:
+                if self._catalog_cache is not None and (time.monotonic() - self._catalog_cache_ts) < self._catalog_ttl_sec:
+                    return self._catalog_cache
         devices, entities, areas = self.fetch_registries()
         states_by_id = {
             str(st.get("entity_id")): st
@@ -558,13 +586,17 @@ class DeviceGateway:
                         }
                     )
 
-        return {
+        catalog_out = {
             "prana_devices": prana_devices,
             "co2_devices": co2_devices,
             "areas": area_list,
             "weather_entities": weather_entities,
             "temperature_sensors": temperature_sensors,
         }
+        with self._catalog_lock:
+            self._catalog_cache = catalog_out
+            self._catalog_cache_ts = time.monotonic()
+        return catalog_out
 
     def resolve_pair_entities(
         self,
@@ -755,4 +787,4 @@ def read_outdoor_temperature(
             return None, "unavailable"
         return round(val, 2), "ok"
     return None, "disabled"
-# BUILD_END: bld-20261229T1625Z-3a7f2c1d | prana_local_bridge/src/ha_client.py | support SANDBOX_MODE in DeviceGateway.call_service
+# BUILD_END: bld-20261229T1640Z-4c8e1d9a | prana_local_bridge/src/ha_client.py | add call_service retry (max_attempts=3) and 60s catalog cache

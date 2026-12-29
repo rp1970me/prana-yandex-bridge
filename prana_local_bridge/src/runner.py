@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1625Z-3a7f2c1d | prana_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261229T1640Z-4c8e1d9a | prana_local_bridge/src/runner.py
 import base64
 import json
 import argparse
@@ -404,7 +404,8 @@ def dispatch_http_request(
             except (TypeError, ValueError):
                 tail_n = 200
             fname = build_report_filename(store)
-            md_body = build_markdown_report(store, hours=hours_n, log_tail=tail_n)
+            inst_name = resolve_instance_info(store, gateway)["instance_name"]
+            md_body = build_markdown_report(store, hours=hours_n, log_tail=tail_n, instance_name=inst_name)
             if dl in ("1", "true", "yes"):
                 return {
                     "statusCode": 200,
@@ -492,6 +493,8 @@ def make_http_handler(
                     self.wfile.write(str(body).encode("utf-8"))
             except _IGNORED_SOCKET_ERRORS:
                 return
+            finally:
+                store.close_thread_connection()
 
         def do_GET(self) -> None:
             self._handle("GET")
@@ -558,4 +561,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261229T1625Z-3a7f2c1d | prana_local_bridge/src/runner.py | log sandbox flag in prana_local_started
+# BUILD_END: bld-20261229T1640Z-4c8e1d9a | prana_local_bridge/src/runner.py | close thread-local sqlite connection in finally and pass instance_name to report

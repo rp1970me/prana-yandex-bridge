@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1625Z-3a7f2c1d | tests/test_smoke.py
+# FILE_BUILD: bld-20261229T1640Z-4c8e1d9a | tests/test_smoke.py
 import base64
 import json
 import os
@@ -80,7 +80,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.26")
+        self.assertEqual(config.ADDON_VERSION, "2.0.27")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -1614,6 +1614,125 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
             finally:
                 store.close()
 
+
+    def test_v227_header_badges_redirects_retry_cache_and_report(self) -> None:
+        import tempfile
+        import threading
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "prana_v227.db"
+            store = local_storage.StateStore(db_path)
+            gw = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok")
+            ing_hdrs = {"X-Ingress-Path": "/api/hassio_ingress/tok1", "X-Remote-User-Id": "admin"}
+            try:
+                store.set_setting("instance_name", "Prana-Cab-Test")
+                store.set_onboarding_dismissed(True)
+
+                # 1. Header badges: version + instance_name
+                r_ctrl = runner.dispatch_http_request(
+                    store, gw, "GET", "/settings", query_params={"tab": "control"}, headers=ing_hdrs, client_ip="172.30.32.2"
+                )
+                self.assertEqual(r_ctrl["statusCode"], 200)
+                self.assertIn("v2.0.27", r_ctrl["body"])
+                self.assertIn("Prana-Cab-Test", r_ctrl["body"])
+
+                # 2. Settings Hub redirects & form actions
+                r_tz = runner.dispatch_http_request(
+                    store, gw, "POST", "/settings",
+                    query_params={"tab": "settings", "section": "system"},
+                    headers=ing_hdrs, body_text="action=save_timezone&tz_name=Europe%2FMoscow", client_ip="172.30.32.2"
+                )
+                self.assertEqual(r_tz["statusCode"], 303)
+                self.assertIn("section=system", r_tz["headers"]["Location"])
+
+                r_del = runner.dispatch_http_request(
+                    store, gw, "POST", "/settings",
+                    query_params={"tab": "settings", "section": "devices"},
+                    headers=ing_hdrs, body_text="action=delete_pair&device_id=nonexistent", client_ip="172.30.32.2"
+                )
+                self.assertEqual(r_del["statusCode"], 303)
+                self.assertIn("section=devices", r_del["headers"]["Location"])
+
+                r_prof_p = runner.dispatch_http_request(
+                    store, gw, "POST", "/settings",
+                    query_params={"tab": "settings", "section": "profiles"},
+                    headers=ing_hdrs, body_text="action=save_room_profile&profile_name=TestProf", client_ip="172.30.32.2"
+                )
+                self.assertEqual(r_prof_p["statusCode"], 303)
+                self.assertIn("section=profiles", r_prof_p["headers"]["Location"])
+
+                r_weath_p = runner.dispatch_http_request(
+                    store, gw, "POST", "/settings",
+                    query_params={"tab": "settings", "section": "weather"},
+                    headers=ing_hdrs, body_text="action=save_weather&weather_ignore=1", client_ip="172.30.32.2"
+                )
+                self.assertEqual(r_weath_p["statusCode"], 303)
+                self.assertIn("section=weather", r_weath_p["headers"]["Location"])
+
+                with patch.object(gw, "list_available_devices", return_value={"weather_entities": [], "temperature_sensors": []}):
+                    r_w = runner.dispatch_http_request(
+                        store, gw, "GET", "/settings", query_params={"tab": "settings", "section": "weather"}, headers=ing_hdrs, client_ip="172.30.32.2"
+                    )
+                    self.assertIn('settings?tab=settings&section=weather"', r_w["body"])
+
+                store.upsert_device_state("cab", {"device_name": "Кабинет"})
+                r_p = runner.dispatch_http_request(
+                    store, gw, "GET", "/settings", query_params={"tab": "settings", "section": "profiles"}, headers=ing_hdrs, client_ip="172.30.32.2"
+                )
+                self.assertIn('settings?tab=settings&section=profiles', r_p["body"])
+
+                # Onboarding text updated
+                r_help = runner.dispatch_http_request(
+                    store, gw, "GET", "/settings", query_params={"tab": "settings", "help": "1"}, headers=ing_hdrs, client_ip="172.30.32.2"
+                )
+                self.assertIn("Профили регулирования", r_help["body"])
+
+                # 3. Markdown report includes instance_name
+                r_rep = runner.dispatch_http_request(
+                    store, gw, "GET", "/api/v1/report", headers=ing_hdrs, client_ip="172.30.32.2"
+                )
+                self.assertEqual(r_rep["statusCode"], 200)
+                self.assertIn("- Инстанс: **Prana-Cab-Test**", r_rep["body"])
+
+                # 4. DeviceGateway.call_service retries on 502 -> 200
+                gw_live = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok", sandbox_mode=False)
+                calls = []
+                def _fake_rest(path, method="GET", body=None):
+                    calls.append(path)
+                    if len(calls) < 2:
+                        return 502, {"error": "bad_gateway"}
+                    return 200, {"ok": True}
+
+                with patch.object(gw_live, "_rest_json", side_effect=_fake_rest), patch("ha_client.time.sleep"):
+                    ok_cs, meta_cs = gw_live.call_service("fan", "turn_on", {"entity_id": "fan.p1"})
+                self.assertTrue(ok_cs)
+                self.assertEqual(meta_cs["attempts"], 2)
+
+                # 5. 60s catalog cache in list_available_devices
+                ws_calls = []
+                def _fake_ws(cmds):
+                    ws_calls.append(len(cmds))
+                    return [[], [], []]
+                with patch.object(gw_live, "ws_commands", side_effect=_fake_ws), patch.object(gw_live, "get_states", return_value=[]):
+                    gw_live.list_available_devices()
+                    gw_live.list_available_devices()
+                    self.assertEqual(len(ws_calls), 1)
+                    gw_live.list_available_devices(force_refresh=True)
+                    self.assertEqual(len(ws_calls), 2)
+
+                # 6. Thread-local SQLite connection cleanup
+                def _worker():
+                    store.get_setting("instance_name")
+                    store.close_thread_connection()
+                t = threading.Thread(target=_worker)
+                t.start()
+                t.join(timeout=2.0)
+                self.assertEqual(len(store._conns), 1)
+            finally:
+                store.close()
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261229T1625Z-3a7f2c1d | tests/test_smoke.py | test v2.0.26 SANDBOX_MODE and Settings Hub nav link
+# BUILD_END: bld-20261229T1640Z-4c8e1d9a | tests/test_smoke.py | test v2.0.27 header badges, Settings Hub redirects, call_service retry, catalog cache, thread-local SQLite, and report instance_name

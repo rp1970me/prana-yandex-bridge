@@ -1,13 +1,13 @@
-# FILE_BUILD: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/local_storage.py
-import hashlib
-import ipaddress
+# FILE_BUILD: bld-20261229T1640Z-4c8e1d9a | prana_local_bridge/src/local_storage.py
 import json
 import math
 import os
 import re
+import sqlite3
+import hashlib
+import ipaddress
 import secrets
 import socket
-import sqlite3
 import threading
 import time
 import uuid
@@ -94,32 +94,97 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
     def __init__(self, db_path: str | Path = DEFAULT_LOCAL_DB_PATH) -> None:
         self.db_path = Path(db_path)
         self._lock = threading.RLock()
-        self._conn: sqlite3.Connection | None = None
+        self._conns_lock = threading.Lock()
+        self._conns: dict[int, tuple[threading.Thread, sqlite3.Connection]] = {}
+        self._local = threading.local()
+        self._mem_conn: sqlite3.Connection | None = None
+        if str(self.db_path) != ":memory:":
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        else:
+            self._mem_conn = self._open_connection()
         self.init_schema()
 
+    def _prune_dead_connections(self) -> None:
+        dead: list[sqlite3.Connection] = []
+        with self._conns_lock:
+            for tid in list(self._conns.keys()):
+                thr, conn = self._conns[tid]
+                if not thr.is_alive():
+                    dead.append(conn)
+                    del self._conns[tid]
+        for conn in dead:
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+
+    def _open_connection(self) -> sqlite3.Connection:
+        self._prune_dead_connections()
+        conn = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=15.0)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        conn.execute("PRAGMA foreign_keys=ON;")
+        conn.execute("PRAGMA busy_timeout=5000;")
+        thr = threading.current_thread()
+        tid = thr.ident or id(thr)
+        with self._conns_lock:
+            old = self._conns.get(tid)
+            self._conns[tid] = (thr, conn)
+        if old is not None and old[1] is not conn:
+            try:
+                old[1].close()
+            except sqlite3.Error:
+                pass
+        return conn
+
     def _get_conn(self) -> sqlite3.Connection:
-        if self._conn is None:
-            if str(self.db_path) != ":memory:":
-                self.db_path.parent.mkdir(parents=True, exist_ok=True)
-            conn = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=10.0)
-            conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA journal_mode=WAL;")
-            conn.execute("PRAGMA synchronous=NORMAL;")
-            conn.execute("PRAGMA foreign_keys=ON;")
-            conn.execute("PRAGMA busy_timeout=5000;")
-            self._conn = conn
-        return self._conn
+        if self._mem_conn is not None:
+            return self._mem_conn
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = self._open_connection()
+            self._local.conn = conn
+        return conn
+
+    @property
+    def _conn(self) -> sqlite3.Connection:
+        return self._get_conn()
+
+    def close_thread_connection(self) -> None:
+        if self._mem_conn is not None:
+            return
+        conn = getattr(self._local, "conn", None)
+        if conn is not None:
+            self._local.conn = None
+            thr = threading.current_thread()
+            tid = thr.ident or id(thr)
+            with self._conns_lock:
+                self._conns.pop(tid, None)
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
 
     def close(self) -> None:
         with self._lock:
-            if self._conn is not None:
+            with self._conns_lock:
+                conns_to_close = [c for _t, c in self._conns.values()]
+                self._conns.clear()
+            if self._mem_conn is not None and self._mem_conn not in conns_to_close:
+                conns_to_close.append(self._mem_conn)
+            self._mem_conn = None
+            self._local = threading.local()
+            for conn in conns_to_close:
                 try:
                     if str(self.db_path) != ":memory:":
-                        self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                        conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
                 except sqlite3.Error:
                     pass
-                self._conn.close()
-                self._conn = None
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
 
     def health_check(self) -> dict[str, Any]:
         with self._lock:
@@ -263,6 +328,7 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
         return self.get_weather_config()
 
 
+
     def list_trusted_controllers(self) -> list[dict[str, Any]]:
         with self._lock:
             conn = self._get_conn()
@@ -362,8 +428,8 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
                     "UPDATE trusted_controllers SET allowed_cidrs_json = ? WHERE kid = ?",
                     (json.dumps(cidrs, ensure_ascii=False), clean_kid),
                 )
-        if cur.rowcount <= 0:
-            return None
+                if cur.rowcount == 0:
+                    return None
         return self.get_trusted_controller(clean_kid)
 
     def delete_trusted_controller(self, kid: str) -> bool:
@@ -376,7 +442,7 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
                 cur = conn.execute("DELETE FROM trusted_controllers WHERE kid = ?", (clean_kid,))
                 return cur.rowcount > 0
 
-    def consume_jti(self, jti: str, exp_ts: int) -> bool:
+    def consume_jti(self, jti: str, expires_at: int) -> bool:
         clean_jti = str(jti or "").strip()
         if not clean_jti:
             return False
@@ -388,14 +454,14 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
                 try:
                     conn.execute(
                         "INSERT INTO auth_jti_replay (jti, expires_at) VALUES (?, ?)",
-                        (clean_jti, int(exp_ts)),
+                        (clean_jti, int(expires_at)),
                     )
                     return True
                 except sqlite3.IntegrityError:
                     return False
 
     def create_handoff_ticket(self, kid: str, ttl_sec: int = 30) -> str:
-        raw_ticket = secrets.token_urlsafe(24)
+        raw_ticket = secrets.token_urlsafe(32)
         t_hash = hashlib.sha256(raw_ticket.encode("utf-8")).hexdigest()
         now_ts = int(time.time())
         exp_ts = now_ts + max(10, min(120, int(ttl_sec)))
@@ -409,45 +475,46 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
                 )
         return raw_ticket
 
-    def consume_handoff_ticket(self, ticket: str) -> dict[str, Any] | None:
-        clean = str(ticket or "").strip()
-        if not clean:
+    def consume_handoff_ticket(self, raw_ticket: str) -> str | None:
+        tok = str(raw_ticket or "").strip()
+        if not tok:
             return None
-        t_hash = hashlib.sha256(clean.encode("utf-8")).hexdigest()
+        t_hash = hashlib.sha256(tok.encode("utf-8")).hexdigest()
         now_ts = int(time.time())
         with self._lock:
             conn = self._get_conn()
             with conn:
                 conn.execute("DELETE FROM auth_handoff_tickets WHERE expires_at < ?", (now_ts,))
                 row = conn.execute(
-                    "SELECT ticket_hash, kid, expires_at FROM auth_handoff_tickets WHERE ticket_hash = ?",
+                    "SELECT kid, expires_at FROM auth_handoff_tickets WHERE ticket_hash = ?",
                     (t_hash,),
                 ).fetchone()
-                if row:
-                    conn.execute("DELETE FROM auth_handoff_tickets WHERE ticket_hash = ?", (t_hash,))
-        if not row or int(row["expires_at"]) < now_ts:
-            return None
-        return {"kid": str(row["kid"] or "")}
+                if not row:
+                    return None
+                conn.execute("DELETE FROM auth_handoff_tickets WHERE ticket_hash = ?", (t_hash,))
+                if int(row["expires_at"]) < now_ts:
+                    return None
+                return str(row["kid"] or "")
 
     def create_pair_code(self, ttl_sec: int = 120) -> tuple[str, int]:
-        raw_code = f"{secrets.randbelow(900000) + 100000}"
-        c_hash = hashlib.sha256(raw_code.encode("utf-8")).hexdigest()
+        code = f"{secrets.randbelow(1000000):06d}"
+        c_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
         now_ts = int(time.time())
         exp_ts = now_ts + max(30, min(600, int(ttl_sec)))
         with self._lock:
             conn = self._get_conn()
             with conn:
-                conn.execute("DELETE FROM auth_pair_codes")
+                conn.execute("DELETE FROM auth_pair_codes WHERE expires_at < ? OR attempts >= max_attempts", (now_ts,))
                 conn.execute(
                     "INSERT INTO auth_pair_codes (code_hash, attempts, max_attempts, expires_at, created_at) VALUES (?, 0, 3, ?, ?)",
                     (c_hash, exp_ts, _to_utc_iso()),
                 )
-        return raw_code, exp_ts
+        return code, exp_ts
 
     def verify_and_consume_pair_code(self, code: str) -> tuple[bool, str]:
         clean = str(code or "").strip()
         if not clean:
-            return False, "missing_code"
+            return False, "missing_pair_code"
         c_hash = hashlib.sha256(clean.encode("utf-8")).hexdigest()
         now_ts = int(time.time())
         with self._lock:
@@ -458,26 +525,24 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
                     "SELECT code_hash, attempts, max_attempts, expires_at FROM auth_pair_codes ORDER BY created_at DESC LIMIT 1"
                 ).fetchone()
                 if not row:
-                    return False, "no_active_code"
-                if str(row["code_hash"]) == c_hash:
-                    conn.execute("DELETE FROM auth_pair_codes WHERE code_hash = ?", (c_hash,))
-                    return True, "ok"
-                new_att = int(row["attempts"]) + 1
-                if new_att >= int(row["max_attempts"]):
-                    conn.execute("DELETE FROM auth_pair_codes WHERE code_hash = ?", (str(row["code_hash"]),))
-                    return False, "code_burned"
-                conn.execute(
-                    "UPDATE auth_pair_codes SET attempts = ? WHERE code_hash = ?",
-                    (new_att, str(row["code_hash"])),
-                )
-                return False, "invalid_code"
-
-
+                    return False, "no_active_pair_code"
+                if int(row["expires_at"]) < now_ts:
+                    conn.execute("DELETE FROM auth_pair_codes WHERE code_hash = ?", (row["code_hash"],))
+                    return False, "pair_code_expired"
+                if int(row["attempts"]) >= int(row["max_attempts"]):
+                    conn.execute("DELETE FROM auth_pair_codes WHERE code_hash = ?", (row["code_hash"],))
+                    return False, "pair_code_locked"
+                if row["code_hash"] != c_hash:
+                    conn.execute(
+                        "UPDATE auth_pair_codes SET attempts = attempts + 1 WHERE code_hash = ?",
+                        (row["code_hash"],),
+                    )
+                    return False, "invalid_pair_code"
+                conn.execute("DELETE FROM auth_pair_codes WHERE code_hash = ?", (row["code_hash"],))
+                return True, "ok"
 
 _LOG_LOCK = threading.Lock()
 _DEFAULT_LOG_MAX_BYTES = 10 * 1024 * 1024
-
-
 
 
 def append_log(event_type: str, details: dict[str, Any] | None = None, level: str = "info") -> None:
@@ -541,9 +606,13 @@ _MEM_HOST_UUID = str(uuid.uuid4())
 def normalize_cidr_entries(raw: Any) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     seen: set[str] = set()
-    if not isinstance(raw, list):
-        return items
-    for item in raw:
+    if isinstance(raw, str):
+        raw_list: list[Any] = [p.strip() for p in re.split(r"[\s,;]+", raw) if p.strip()]
+    elif isinstance(raw, (list, tuple)):
+        raw_list = list(raw)
+    else:
+        raw_list = []
+    for item in raw_list:
         if isinstance(item, dict):
             cidr_raw = str(item.get("cidr") or "").strip()
             enabled = bool(item.get("enabled", True))
@@ -580,9 +649,10 @@ def _read_or_create_uuid_file(base_dir: Path, filename: str, fallback: str) -> s
 
 
 def resolve_instance_uuid(db_path: str | Path = LOCAL_DB_PATH) -> str:
-    if str(db_path) == ":memory:":
+    db_s = str(db_path or LOCAL_DB_PATH)
+    if db_s == ":memory:":
         return _MEM_INSTANCE_UUID
-    return _read_or_create_uuid_file(Path(db_path).parent, "instance_uuid", _MEM_INSTANCE_UUID)
+    return _read_or_create_uuid_file(Path(db_s).parent, "instance_uuid", _MEM_INSTANCE_UUID)
 
 
 def resolve_host_id(db_path: str | Path = LOCAL_DB_PATH) -> str:
@@ -605,9 +675,10 @@ def resolve_host_id(db_path: str | Path = LOCAL_DB_PATH) -> str:
                 return f"machine-{mid[:16]}"
         except OSError:
             pass
-    if str(db_path) == ":memory:":
+    db_s = str(db_path or LOCAL_DB_PATH)
+    if db_s == ":memory:":
         return _MEM_HOST_UUID
-    return _read_or_create_uuid_file(Path(db_path).parent, "host_uuid", _MEM_HOST_UUID)
+    return _read_or_create_uuid_file(Path(db_s).parent, "host_uuid", _MEM_HOST_UUID)
 
 
 def resolve_runtime_mode() -> str:
@@ -655,11 +726,11 @@ __all__ = [
     "device_row_to_ui_dict",
     "diff_prana_rule_from_profile",
     "is_prana_rule_matching_profile",
-    "normalize_cidr_entries",
     "normalize_mmdd",
     "resolve_effective_season",
     "read_raw_log_text",
     "read_recent_logs",
+    "normalize_cidr_entries",
     "resolve_effective_window",
     "resolve_host_id",
     "resolve_instance_info",
@@ -667,4 +738,4 @@ __all__ = [
     "resolve_runtime_mode",
 ]
 
-# BUILD_END: bld-20261229T1610Z-6c4e8a2f | prana_local_bridge/src/local_storage.py | add trusted_controllers, auth replay/ticket/pair methods, and instance/host helpers
+# BUILD_END: bld-20261229T1640Z-4c8e1d9a | prana_local_bridge/src/local_storage.py | use threading.local SQLite connections with close_thread_connection and Stage 2 store methods
