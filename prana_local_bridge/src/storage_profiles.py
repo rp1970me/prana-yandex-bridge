@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/storage_profiles.py
+# FILE_BUILD: bld-20261230T1140Z-2d8f4a1c | prana_local_bridge/src/storage_profiles.py
 import json
 import re
 import sqlite3
@@ -98,7 +98,7 @@ class _ProfilesRulesMixin:
                 (
                     str(device_id),
                     str(merged.get("device_name") or ""),
-                    str(merged.get("profile_id") or ""),
+                    (str(merged.get("profile_id") or "").strip() or None),
                     _opt_bool_int(merged.get("auto_co2")),
                     _opt_bool_int(merged.get("predictive_enabled")),
                     _opt_float(merged.get("yellow_ppm")),
@@ -567,6 +567,30 @@ class _ProfilesRulesMixin:
         profiles = [p for p in (parsed.get("room_profiles") or []) if isinstance(p, dict) and str(p.get("profile_id") or "").strip()]
         rules = [r for r in (parsed.get("regulation_rules") or []) if isinstance(r, dict) and str(r.get("device_id") or "").strip()]
 
+        dev_ids_seen: set[str] = set()
+        for d in devices:
+            did = str(d.get("device_id") or "").strip()
+            if did in dev_ids_seen:
+                raise ValueError(f"Дублирующийся device_id в резервной копии: «{did}».")
+            dev_ids_seen.add(did)
+
+        prof_ids_seen: set[str] = set()
+        for p in profiles:
+            pid = str(p.get("profile_id") or "").strip()
+            if pid in prof_ids_seen:
+                raise ValueError(f"Дублирующийся profile_id в резервной копии: «{pid}».")
+            prof_ids_seen.add(pid)
+
+        for r in rules:
+            r_did = str(r.get("device_id") or "").strip()
+            if r_did not in dev_ids_seen:
+                raise ValueError(f"Правило ссылается на отсутствующее устройство «{r_did}».")
+            r_pid = str(r.get("profile_id") or "").strip()
+            if r_pid and r_pid not in prof_ids_seen:
+                raise ValueError(f"Правило устройства «{r_did}» ссылается на отсутствующий профиль «{r_pid}».")
+            if not r_pid:
+                r["profile_id"] = None
+
         now_iso = _to_utc_iso()
         with self._lock:
             conn = self._get_conn()
@@ -605,4 +629,4 @@ class _ProfilesRulesMixin:
             "rules": len(rules),
         }
 
-# BUILD_END: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/storage_profiles.py | support preserve_instance_name in import_all_settings_backup
+# BUILD_END: bld-20261230T1140Z-2d8f4a1c | prana_local_bridge/src/storage_profiles.py | validate device_id and profile_id integrity on backup import

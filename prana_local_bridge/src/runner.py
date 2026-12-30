@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1020Z-a1b2c3d4 | prana_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261230T1140Z-2d8f4a1c | prana_local_bridge/src/runner.py
 import base64
 import json
 import argparse
@@ -90,8 +90,8 @@ def resolve_listen_ports(*, force_refresh: bool = False) -> list[str]:
                             out.append(mapping)
                 except (TypeError, ValueError):
                     pass
-    except Exception:
-        pass
+    except Exception as exc:
+        append_log("resolve_listen_ports_error", {"error": str(exc)}, level="debug")
     _LISTEN_PORTS_CACHE["ts"] = now_m
     _LISTEN_PORTS_CACHE["ports"] = list(out)
     return out
@@ -118,8 +118,8 @@ def _compute_health_status(store: StateStore, db_ok: Any, cs: dict[str, Any]) ->
             state = "warn"
             ev_name = str((ev or {}).get("event") or "log_warn")
             reasons.append(f"Предупреждение в логе за сутки: {ev_name}")
-    except Exception:
-        pass
+    except Exception as exc:
+        append_log("daily_log_health_error", {"error": str(exc)}, level="debug")
     return state, "; ".join(reasons)
 
 
@@ -617,4 +617,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261230T1020Z-a1b2c3d4 | prana_local_bridge/src/runner.py | allow /api/v1/report for trusted controller
+# BUILD_END: bld-20261230T1140Z-2d8f4a1c | prana_local_bridge/src/runner.py | log health and listen_ports fallback errors in debug level

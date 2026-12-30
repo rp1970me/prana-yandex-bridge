@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1100Z-6e2b4d9a | tests/test_smoke.py
+# FILE_BUILD: bld-20261230T1140Z-2d8f4a1c | tests/test_smoke.py
 import base64
 import json
 import os
@@ -80,7 +80,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.37")
+        self.assertEqual(config.ADDON_VERSION, "2.0.38")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -1487,7 +1487,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                     self.assertEqual(h0["statusCode"], 200)
                     d0 = json.loads(h0["body"])
                     self.assertEqual(d0["service_type"], "prana")
-                    self.assertEqual(d0["version"], "2.0.37")
+                    self.assertEqual(d0["version"], "2.0.38")
                     self.assertEqual(d0["health_state"], "healthy")
                     self.assertEqual(d0["instance_name"], "Prana-Test-30")
 
@@ -1920,6 +1920,26 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
             finally:
                 store.close()
 
+
+    def test_v238_import_validation_rejects_dangling_refs_and_foreign_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = local_storage.StateStore(Path(tmpdir) / "prana_v238.db")
+            try:
+                fk_rows = store._get_conn().execute("PRAGMA foreign_key_list(prana_co2_regulation_rules)").fetchall()
+                self.assertTrue(any(r["table"] == "prana_room_profiles" for r in fk_rows))
+                bad_bkp = json.dumps({
+                    "schema": "prana-settings-v1",
+                    "local_settings": {},
+                    "devices": [{"device_id": "room_1", "device_name": "Room 1"}],
+                    "room_profiles": [],
+                    "regulation_rules": [{"device_id": "room_1", "profile_id": "missing_prof"}],
+                })
+                with self.assertRaises(ValueError):
+                    store.import_all_settings_backup(bad_bkp)
+            finally:
+                store.close()
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261230T1100Z-6e2b4d9a | tests/test_smoke.py | add v2.0.37 UI layout, button classes, and breadcrumbs tests
+# BUILD_END: bld-20261230T1140Z-2d8f4a1c | tests/test_smoke.py | add v2.0.38 backup import validation and FK test

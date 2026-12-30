@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1815Z-c3d4e5f6 | prana_local_bridge/src/storage_schema.py
+# FILE_BUILD: bld-20261230T1140Z-2d8f4a1c | prana_local_bridge/src/storage_schema.py
 import sqlite3
 from pathlib import Path
 
@@ -89,7 +89,8 @@ class _SchemaMixin:
                 speed_black TEXT,
                 window_start TEXT,
                 window_end TEXT,
-                updated_at TEXT
+                updated_at TEXT,
+                FOREIGN KEY(profile_id) REFERENCES prana_room_profiles(profile_id) ON DELETE SET NULL
             );
 
             CREATE TABLE IF NOT EXISTS prana_co2_lookahead_state (
@@ -300,6 +301,26 @@ class _SchemaMixin:
                 return
 
             if current_ver == SCHEMA_VERSION:
+                tbls = {str(r[0]) for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+                if "prana_device_states" in tbls:
+                    if "prana_co2_regulation_rules" in tbls:
+                        conn.execute(
+                            "DELETE FROM prana_co2_regulation_rules WHERE device_id NOT IN (SELECT device_id FROM prana_device_states)"
+                        )
+                        r_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(prana_co2_regulation_rules)").fetchall()}
+                        if "profile_id" in r_cols and "prana_room_profiles" in tbls:
+                            conn.execute(
+                                "UPDATE prana_co2_regulation_rules SET profile_id = NULL WHERE profile_id IS NOT NULL AND profile_id != '' AND profile_id NOT IN (SELECT profile_id FROM prana_room_profiles)"
+                            )
+                    if "prana_co2_lookahead_state" in tbls:
+                        conn.execute(
+                            "DELETE FROM prana_co2_lookahead_state WHERE device_id NOT IN (SELECT device_id FROM prana_device_states)"
+                        )
+                    if "prana_telemetry_points" in tbls:
+                        conn.execute(
+                            "DELETE FROM prana_telemetry_points WHERE device_id NOT IN (SELECT device_id FROM prana_device_states)"
+                        )
+                    conn.commit()
                 return
 
             bak_path = self._backup_before_migration_locked(conn, current_ver)
@@ -340,4 +361,4 @@ class _SchemaMixin:
                     )
                     raise
 
-# BUILD_END: bld-20261229T1815Z-c3d4e5f6 | prana_local_bridge/src/storage_schema.py | schema v5 migration repairing legacy auth_handoff_tickets table
+# BUILD_END: bld-20261230T1140Z-2d8f4a1c | prana_local_bridge/src/storage_schema.py | add FOREIGN KEY constraints and orphan cleanup in schema init

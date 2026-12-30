@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1730Z-6a4d8e2c | tests/ui_e2e.py
+# FILE_BUILD: bld-20261230T1140Z-2d8f4a1c | tests/ui_e2e.py
 """Headless browser UI E2E smoke tests for Prana Local Bridge."""
 
 from __future__ import annotations
@@ -10,7 +10,6 @@ import threading
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 SRC_DIR = ROOT_DIR / "prana_local_bridge" / "src"
@@ -115,4 +114,4 @@ def run_e2e() -> None:
 if __name__ == "__main__":
     run_e2e()
     print("Prana UI E2E smoke test passed.")
-# BUILD_END: bld-20261229T1730Z-6a4d8e2c | tests/ui_e2e.py | update Playwright E2E navigation for Settings Hub sections
+# BUILD_END: bld-20261230T1140Z-2d8f4a1c | tests/ui_e2e.py | remove unused mock.patch import
