@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1215Z-e2e1a1b1 | .github/workflows/deploy.yml
+# FILE_BUILD: bld-20261230T1240Z-a1b2c3d4 | .github/workflows/deploy.yml
 name: Local CI Gate (prana)
 
 on:
@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  ci-gate:
+  ci-gate-prana:
     runs-on: ubuntu-latest
 
     steps:
@@ -223,4 +223,4 @@ jobs:
           DEBUG: 'false'
           TZ_NAME: 'Europe/Podgorica'
         run: python3 -m unittest discover -s tests -v
-# BUILD_END: bld-20261230T1215Z-e2e1a1b1 | .github/workflows/deploy.yml | move Playwright UI E2E to dedicated e2e.yml workflow
+# BUILD_END: bld-20261230T1240Z-a1b2c3d4 | .github/workflows/deploy.yml | use project-specific job name ci-gate-prana

@@ -1,8 +1,8 @@
 {
-  "build_id": "bld-20261230T1215Z-e2e1a1b1",
+  "build_id": "bld-20261230T1240Z-a1b2c3d4",
   "version": "2.0.38",
   "branch": "local",
-  "commit_message": "bld-20261230T1215Z-e2e1a1b1: expand UI E2E and move Playwright to dedicated e2e.yml workflow",
+  "commit_message": "bld-20261230T1240Z-a1b2c3d4: fix E2E clipboard wait, project-scoped CI/log filenames (v2.0.38)",
   "files": [
     "prana_local_bridge/config.yaml",
     "prana_local_bridge/src/storage_profiles.py",
@@ -12,6 +12,7 @@
     "tests/test_smoke.py",
     ".github/workflows/deploy.yml",
     ".github/workflows/e2e.yml",
+    "prana_local_bridge/src/report.py",
     "build_manifest.json"
   ],
   "post_deploy": ""

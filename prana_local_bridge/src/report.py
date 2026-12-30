@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/report.py
+# FILE_BUILD: bld-20261230T1240Z-a1b2c3d4 | prana_local_bridge/src/report.py
 import json
 import math
 from datetime import datetime, timedelta, timezone
@@ -40,6 +40,12 @@ def build_report_filename(store: StateStore, now_utc: datetime | None = None) ->
     now_dt = now_utc or datetime.now(timezone.utc)
     now_local = now_dt.astimezone(store.get_tz())
     return f"prana-yandex-bridge_local_{now_local.strftime('%Y-%m-%d-%H%M')}_telemetry.md"
+
+
+def build_logs_filename(store: StateStore, now_utc: datetime | None = None) -> str:
+    now_dt = now_utc or datetime.now(timezone.utc)
+    now_local = now_dt.astimezone(store.get_tz())
+    return f"prana-yandex-bridge_local_{now_local.strftime('%Y-%m-%d-%H%M')}_logs.jsonl"
 
 
 def _compute_device_metrics(
@@ -261,4 +267,4 @@ def build_markdown_report(
             lines.append("")
 
     return "\n".join(lines)
-# BUILD_END: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/report.py | include instance_name in markdown telemetry report
+# BUILD_END: bld-20261230T1240Z-a1b2c3d4 | prana_local_bridge/src/report.py | add build_logs_filename with project id

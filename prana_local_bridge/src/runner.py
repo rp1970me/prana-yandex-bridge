@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1140Z-2d8f4a1c | prana_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261230T1240Z-a1b2c3d4 | prana_local_bridge/src/runner.py
 import base64
 import json
 import argparse
@@ -42,7 +42,7 @@ from local_storage import (
     resolve_instance_uuid,
     resolve_runtime_mode,
 )
-from report import build_markdown_report, build_report_filename
+from report import build_logs_filename, build_markdown_report, build_report_filename
 from utils import extract_ingress_path
 from web_ui import handle_settings_get, handle_settings_post
 
@@ -457,7 +457,7 @@ def dispatch_http_request(
                     "statusCode": 200,
                     "headers": {
                         "Content-Type": "application/x-ndjson; charset=utf-8",
-                        "Content-Disposition": 'attachment; filename="prana.jsonl"',
+                        "Content-Disposition": f'attachment; filename="{build_logs_filename(store)}"',
                     },
                     "body": read_raw_log_text(),
                 }
@@ -617,4 +617,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261230T1140Z-2d8f4a1c | prana_local_bridge/src/runner.py | log health and listen_ports fallback errors in debug level
+# BUILD_END: bld-20261230T1240Z-a1b2c3d4 | prana_local_bridge/src/runner.py | include project id in downloaded log filename

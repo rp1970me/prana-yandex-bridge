@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1215Z-e2e1a1b1 | tests/ui_e2e.py
+# FILE_BUILD: bld-20261230T1240Z-a1b2c3d4 | tests/ui_e2e.py
 """Headless browser UI E2E smoke tests for Prana Local Bridge."""
 
 from __future__ import annotations
@@ -71,7 +71,7 @@ def run_e2e() -> None:
                 base_url = f"http://localhost:{port}"
                 with sync_playwright() as p:
                     browser = p.chromium.launch(headless=True)
-                    ctx = browser.new_context()
+                    ctx = browser.new_context(permissions=["clipboard-write"])
                     ctx.add_cookies([{"name": config.SETTINGS_COOKIE_NAME, "value": local_auth.create_session_token(), "url": base_url}])
                     page = ctx.new_page()
                     page_errors: list[str] = []
@@ -117,7 +117,10 @@ def run_e2e() -> None:
                             page.locator("form button:has-text('Сгенерировать код привязки')").click()
                             page.locator("#pairCodeModal").wait_for(state="visible", timeout=3000)
                             page.locator("#copyPairCodeBtn").click()
-                            assert page.locator("#copyPairCodeBtn").inner_text().strip() == "Скопировано"
+                            page.wait_for_function(
+                                "() => (document.getElementById('copyPairCodeBtn')?.textContent || '').trim() === 'Скопировано'",
+                                timeout=3000,
+                            )
                             page.locator("#pairCodeModal button:has-text('Закрыть')").click()
                             page.locator("#pairCodeModal").wait_for(state="detached", timeout=3000)
                             assert "pair_code=" not in page.url, f"pair_code not cleaned from URL: {page.url}"
@@ -134,4 +137,4 @@ def run_e2e() -> None:
 if __name__ == "__main__":
     run_e2e()
     print("Prana UI E2E smoke test passed.")
-# BUILD_END: bld-20261230T1215Z-e2e1a1b1 | tests/ui_e2e.py | add layout wrap, breadcrumbs, pairCodeModal and logs download checks
+# BUILD_END: bld-20261230T1240Z-a1b2c3d4 | tests/ui_e2e.py | grant clipboard-write permission and wait for copy button text

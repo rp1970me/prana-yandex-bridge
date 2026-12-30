@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1140Z-2d8f4a1c | tests/test_smoke.py
+# FILE_BUILD: bld-20261230T1240Z-a1b2c3d4 | tests/test_smoke.py
 import base64
 import json
 import os
@@ -679,7 +679,8 @@ class SmokeLocalWebAndRunnerTest(unittest.TestCase):
                     self.assertTrue(json.loads(api_logs["body"])["ok"])
                     dl_logs = runner.dispatch_http_request(store, gw, "GET", "/api/v1/logs", query_params={"download": "1"}, headers=auth_hdrs)
                     self.assertEqual(dl_logs["statusCode"], 200)
-                    self.assertIn("prana.jsonl", dl_logs["headers"]["Content-Disposition"])
+                    self.assertIn("prana-yandex-bridge_local_", dl_logs["headers"]["Content-Disposition"])
+                    self.assertIn("_logs.jsonl", dl_logs["headers"]["Content-Disposition"])
 
                     unauth_rep = runner.dispatch_http_request(store, gw, "GET", "/api/v1/report")
                     self.assertEqual(unauth_rep["statusCode"], 401)
@@ -1942,4 +1943,4 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261230T1140Z-2d8f4a1c | tests/test_smoke.py | add v2.0.38 backup import validation and FK test
+# BUILD_END: bld-20261230T1240Z-a1b2c3d4 | tests/test_smoke.py | assert project id in downloaded logs filename
