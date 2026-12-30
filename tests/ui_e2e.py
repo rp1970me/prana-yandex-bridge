@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1140Z-2d8f4a1c | tests/ui_e2e.py
+# FILE_BUILD: bld-20261230T1215Z-e2e1a1b1 | tests/ui_e2e.py
 """Headless browser UI E2E smoke tests for Prana Local Bridge."""
 
 from __future__ import annotations
@@ -95,12 +95,32 @@ def run_e2e() -> None:
                         assert meta["status"] == "200", f"Bad asset status: {u} {meta}"
                         assert "v=dev" not in u, f"Unexpected v=dev in {u}"
                         assert "no-cache" in meta["cache_control"].lower(), f"Missing no-cache: {u} {meta}"
+                    assert page.locator(".wrap.wrap-narrow").count() == 1, "Control tab must use wrap-narrow"
                     for tab_href in ("tab=history", "tab=settings"):
                         page.locator(f".tabs a[href*='{tab_href}']").first.click()
                         page.wait_for_load_state("networkidle")
+                    assert page.locator(".wrap").count() == 1 and page.locator(".wrap.wrap-narrow").count() == 0, "Settings tab must use wide .wrap"
                     for sec in ("section=devices", "section=profiles", "section=weather", "section=system"):
                         page.locator(f"a.settings-menu-item[href*='{sec}']").first.click()
                         page.wait_for_load_state("networkidle")
+                        if sec == "section=devices":
+                            page.locator("a[href*='device_id=bed']").first.click()
+                            page.wait_for_load_state("networkidle")
+                            assert page.locator(".breadcrumbs .bc-cur").inner_text().strip() == "Bedroom"
+                            page.locator(".breadcrumbs a[href*='section=devices']").first.click()
+                            page.wait_for_load_state("networkidle")
+                        elif sec == "section=system":
+                            dl_link = page.locator("a[href*='/api/v1/logs?download=1']")
+                            assert dl_link.is_visible(), "Logs download link missing"
+                            dl_resp = page.request.get(f"{base_url}/api/v1/logs?download=1")
+                            assert dl_resp.status == 200, f"Logs download failed: {dl_resp.status}"
+                            page.locator("form button:has-text('Сгенерировать код привязки')").click()
+                            page.locator("#pairCodeModal").wait_for(state="visible", timeout=3000)
+                            page.locator("#copyPairCodeBtn").click()
+                            assert page.locator("#copyPairCodeBtn").inner_text().strip() == "Скопировано"
+                            page.locator("#pairCodeModal button:has-text('Закрыть')").click()
+                            page.locator("#pairCodeModal").wait_for(state="detached", timeout=3000)
+                            assert "pair_code=" not in page.url, f"pair_code not cleaned from URL: {page.url}"
                         page.locator(".breadcrumbs a[href*='tab=settings']").first.click()
                         page.wait_for_load_state("networkidle")
                     assert not page_errors, f"Page errors: {page_errors}"
@@ -114,4 +134,4 @@ def run_e2e() -> None:
 if __name__ == "__main__":
     run_e2e()
     print("Prana UI E2E smoke test passed.")
-# BUILD_END: bld-20261230T1140Z-2d8f4a1c | tests/ui_e2e.py | remove unused mock.patch import
+# BUILD_END: bld-20261230T1215Z-e2e1a1b1 | tests/ui_e2e.py | add layout wrap, breadcrumbs, pairCodeModal and logs download checks
