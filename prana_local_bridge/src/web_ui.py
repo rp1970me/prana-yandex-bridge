@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1815Z-c3d4e5f6 | prana_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261230T0950Z-4f8a2c1d | prana_local_bridge/src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -458,11 +458,13 @@ def _render_controllers_card(store: StateStore, active_tz: Any) -> str:
             c_val = str(item.get("cidr") or "")
             c_on = bool(item.get("enabled", False))
             c_esc = html.escape(c_val, quote=True)
+            auto_kid = str(item.get("auto_kid") or "").strip()
+            auto_tag = f' <span class="hint" style="font-size:11px;">(авто · <code>{html.escape(auto_kid)}</code>)</span>' if auto_kid else ""
             cidr_rows.append(
                 f"""<div class="inline-row" style="gap:8px;margin-top:6px;flex-wrap:wrap;align-items:center;">
                   <label class="cidr-chk-lbl">
                     <input type="checkbox" name="cidr_enabled" value="{c_esc}" {"checked" if c_on else ""}>
-                    <code>{html.escape(c_val)}</code>
+                    <code>{html.escape(c_val)}</code>{auto_tag}
                   </label>
                   <button type="submit" name="del_cidr" value="{c_esc}" class="btn-link" style="width:auto;margin-top:0;padding:2px 8px;font-size:12px;">Удалить</button>
                 </div>"""
@@ -471,7 +473,7 @@ def _render_controllers_card(store: StateStore, active_tz: Any) -> str:
         ctrl_blocks.append(
             f"""<div style="border:1px solid #d0d7de;border-radius:8px;padding:10px;margin-top:10px;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                <div><strong>{lbl}</strong> <span class="hint" style="font-size:12px;">· IP: <code>{ctrl_ip}</code> · авторизован: {auth_dt}</span></div>
+                <div><strong>{lbl}</strong> <code>{html.escape(kid)}</code> <span class="hint" style="font-size:12px;">· IP: <code>{ctrl_ip}</code> · авторизован: {auth_dt}</span></div>
                 <form method="post" action="/settings?tab=settings&section=system" style="margin:0;">
                   <input type="hidden" name="action" value="revoke_controller">
                   <input type="hidden" name="kid" value="{kid_q}">
@@ -1191,7 +1193,10 @@ def _post_save_controller_cidrs(ctx: _PostCtx) -> dict[str, Any]:
         c_str = str(item.get("cidr") or "").strip()
         if not c_str or (del_cidr and c_str == del_cidr):
             continue
-        updated.append({"cidr": c_str, "enabled": c_str in enabled_vals})
+        entry_u: dict[str, Any] = {"cidr": c_str, "enabled": c_str in enabled_vals}
+        if item.get("auto_kid"):
+            entry_u["auto_kid"] = str(item["auto_kid"]).strip()
+        updated.append(entry_u)
     new_cidr = str(ctx.form.get("new_cidr") or "").strip()
     if new_cidr:
         try:
@@ -1273,4 +1278,4 @@ def handle_settings_post(
     if handler is not None:
         return handler(ctx)
     return ctx.redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261229T1815Z-c3d4e5f6 | prana_local_bridge/src/web_ui.py | add clear_logs button and POST handler in System settings
+# BUILD_END: bld-20261230T0950Z-4f8a2c1d | prana_local_bridge/src/web_ui.py | show controller kid and auto_kid CIDR tag in UI

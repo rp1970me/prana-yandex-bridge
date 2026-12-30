@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1815Z-c3d4e5f6 | tests/test_smoke.py
+# FILE_BUILD: bld-20261230T0950Z-4f8a2c1d | tests/test_smoke.py
 import base64
 import json
 import os
@@ -80,7 +80,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.33")
+        self.assertEqual(config.ADDON_VERSION, "2.0.34")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -1453,6 +1453,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
 
     def test_v230_log_health_filtered_logs_ed25519_and_sandbox(self) -> None:
         import base64
+        import time
         import json
         import tempfile
         import time
@@ -1486,7 +1487,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                     self.assertEqual(h0["statusCode"], 200)
                     d0 = json.loads(h0["body"])
                     self.assertEqual(d0["service_type"], "prana")
-                    self.assertEqual(d0["version"], "2.0.33")
+                    self.assertEqual(d0["version"], "2.0.34")
                     self.assertEqual(d0["health_state"], "healthy")
                     self.assertEqual(d0["instance_name"], "Prana-Test-30")
 
@@ -1725,6 +1726,91 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                 store.close()
 
 
+    def test_v234_auto_kid_cidr_on_pair_and_multi_controller(self) -> None:
+        import base64
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        def _b64u(raw: bytes) -> str:
+            return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+        def _sign_token(priv_k: Ed25519PrivateKey, kid_v: str, aud: str, jti: str) -> str:
+            import time as _t
+            now_i = int(_t.time())
+            h_s = _b64u(json.dumps({"alg": "EdDSA", "typ": "JWT", "kid": kid_v}, separators=(",", ":")).encode("utf-8"))
+            p_s = _b64u(json.dumps({"aud": aud, "iat": now_i, "exp": now_i + 60, "jti": jti}, separators=(",", ":")).encode("utf-8"))
+            s_s = _b64u(priv_k.sign(f"{h_s}.{p_s}".encode("ascii")))
+            return f"{h_s}.{p_s}.{s_s}"
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "prana_v234.db"
+            store = local_storage.StateStore(db_path)
+            gw = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok", sandbox_mode=True)
+            try:
+                ing_hdrs = {"X-Ingress-Path": "/api/hassio_ingress/tok"}
+
+                def _pair_from(ip: str, kid: str) -> tuple[Ed25519PrivateKey, str]:
+                    r_gen = runner.dispatch_http_request(
+                        store, gw, "POST", "/settings",
+                        query_params={"tab": "settings", "section": "system"},
+                        headers=ing_hdrs, body_text="action=gen_pair_code", client_ip="172.30.32.2",
+                    )
+                    code = urllib.parse.parse_qs(urllib.parse.urlparse(r_gen["headers"]["Location"]).query)["pair_code"][0]
+                    priv = Ed25519PrivateKey.generate()
+                    pub_raw = priv.public_key().public_bytes(encoding=serialization.Encoding.Raw, format=serialization.PublicFormat.Raw)
+                    r_p = runner.dispatch_http_request(
+                        store, gw, "POST", "/api/v1/auth/pair",
+                        body_text=json.dumps({
+                            "code": code, "kid": kid, "pubkey_b64": _b64u(pub_raw),
+                            "allowed_cidrs": [{"cidr": "192.168.1.0/24", "enabled": False}],
+                        }),
+                        client_ip=ip,
+                    )
+                    self.assertEqual(r_p["statusCode"], 200)
+                    return priv, json.loads(r_p["body"])["instance_uuid"]
+
+                priv1, inst_uuid = _pair_from("172.19.0.1", "sa-one")
+                priv2, _ = _pair_from("10.8.0.5", "sa-two")
+
+                c1 = store.get_trusted_controller("sa-one")
+                self.assertTrue(any(x["cidr"] == "172.19.0.1/32" and x["enabled"] and x.get("auto_kid") == "sa-one" for x in c1["allowed_cidrs"]))
+                c2 = store.get_trusted_controller("sa-two")
+                self.assertTrue(any(x["cidr"] == "10.8.0.5/32" and x["enabled"] and x.get("auto_kid") == "sa-two" for x in c2["allowed_cidrs"]))
+
+                # Handoff works from 172.19.0.1 for sa-one
+                tok1 = _sign_token(priv1, "sa-one", inst_uuid, "jti-234-1")
+                r_ho1 = runner.dispatch_http_request(
+                    store, gw, "POST", "/api/v1/auth/handoff",
+                    headers={"Authorization": f"Bearer {tok1}"}, client_ip="172.19.0.1",
+                )
+                self.assertEqual(r_ho1["statusCode"], 200)
+
+                # UI shows kid and (авто · kid)
+                r_sys = runner.dispatch_http_request(
+                    store, gw, "GET", "/settings",
+                    query_params={"tab": "settings", "section": "system"},
+                    headers=ing_hdrs, client_ip="172.30.32.2",
+                )
+                self.assertIn("sa-one", r_sys["body"])
+                self.assertIn("(авто · <code>sa-one</code>)", r_sys["body"])
+
+                # Revoking sa-one leaves sa-two intact
+                runner.dispatch_http_request(
+                    store, gw, "POST", "/settings",
+                    query_params={"tab": "settings", "section": "system"},
+                    headers=ing_hdrs, body_text="action=revoke_controller&kid=sa-one", client_ip="172.30.32.2",
+                )
+                self.assertIsNone(store.get_trusted_controller("sa-one"))
+                self.assertIsNotNone(store.get_trusted_controller("sa-two"))
+                tok2 = _sign_token(priv2, "sa-two", inst_uuid, "jti-234-2")
+                r_ho2 = runner.dispatch_http_request(
+                    store, gw, "POST", "/api/v1/auth/handoff",
+                    headers={"Authorization": f"Bearer {tok2}"}, client_ip="10.8.0.5",
+                )
+                self.assertEqual(r_ho2["statusCode"], 200)
+            finally:
+                store.close()
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261229T1815Z-c3d4e5f6 | tests/test_smoke.py | test v2.0.33 schema v5 auth_handoff_tickets migration and clear_logs
+# BUILD_END: bld-20261230T0950Z-4f8a2c1d | tests/test_smoke.py | test v2.0.34 auto_kid CIDR and multi-controller revoke

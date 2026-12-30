@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1815Z-c3d4e5f6 | prana_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20261230T0950Z-4f8a2c1d | prana_local_bridge/src/local_storage.py
 import ipaddress
 import json
 import math
@@ -393,10 +393,35 @@ class StateStore(_SchemaMixin, _DevicesMixin, _ProfilesRulesMixin, _TelemetryMix
         if not clean_kid or not clean_pub:
             raise ValueError("kid and pubkey_b64 are required")
         cidrs = normalize_cidr_entries(allowed_cidrs)
+        ip_s = str(controller_ip or "").strip()
+        if ip_s.startswith("::ffff:"):
+            ip_s = ip_s[7:]
+        if ip_s:
+            try:
+                ip_obj = ipaddress.ip_address(ip_s)
+                covered = False
+                for entry in cidrs:
+                    if not entry.get("enabled", False):
+                        continue
+                    try:
+                        if ip_obj in ipaddress.ip_network(str(entry.get("cidr") or ""), strict=False):
+                            covered = True
+                            break
+                    except ValueError:
+                        continue
+                if not covered:
+                    host_cidr = f"{ip_obj}/32" if ip_obj.version == 4 else f"{ip_obj}/128"
+                    existing = next((x for x in cidrs if x.get("cidr") == host_cidr), None)
+                    if existing is not None:
+                        existing["enabled"] = True
+                        existing["auto_kid"] = clean_kid
+                    else:
+                        cidrs.append({"cidr": host_cidr, "enabled": True, "auto_kid": clean_kid})
+            except ValueError:
+                pass
         if not cidrs:
             cidrs = [{"cidr": "192.168.1.0/24", "enabled": False}]
         now_s = _to_utc_iso()
-        ip_s = str(controller_ip or "").strip()
         with self._lock:
             conn = self._get_conn()
             with conn:
@@ -738,9 +763,11 @@ def normalize_cidr_entries(raw: Any) -> list[dict[str, Any]]:
     else:
         raw_list = []
     for item in raw_list:
+        auto_kid = ""
         if isinstance(item, dict):
             cidr_raw = str(item.get("cidr") or "").strip()
             enabled = bool(item.get("enabled", True))
+            auto_kid = str(item.get("auto_kid") or "").strip()
         else:
             cidr_raw = str(item or "").strip()
             enabled = True
@@ -754,7 +781,10 @@ def normalize_cidr_entries(raw: Any) -> list[dict[str, Any]]:
         if norm in seen:
             continue
         seen.add(norm)
-        items.append({"cidr": norm, "enabled": enabled})
+        entry_out: dict[str, Any] = {"cidr": norm, "enabled": enabled}
+        if auto_kid:
+            entry_out["auto_kid"] = auto_kid
+        items.append(entry_out)
     return items
 
 
@@ -868,4 +898,4 @@ __all__ = [
     "resolve_effective_window",
 ]
 
-# BUILD_END: bld-20261229T1815Z-c3d4e5f6 | prana_local_bridge/src/local_storage.py | add clear_logs helper to reset prana.jsonl and log_health.json
+# BUILD_END: bld-20261230T0950Z-4f8a2c1d | prana_local_bridge/src/local_storage.py | auto-add controller_ip CIDR tagged with auto_kid
