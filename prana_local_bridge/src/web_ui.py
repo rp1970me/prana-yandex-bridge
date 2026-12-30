@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T0950Z-4f8a2c1d | prana_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261230T1100Z-6e2b4d9a | prana_local_bridge/src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -92,8 +92,9 @@ def _render_nav_header(active_tab: str, req_dev_id: str, instance_name: str = ""
         if inst_s else ""
     )
     sandbox_badge = '<span style="margin-left:8px;padding:2px 6px;border-radius:4px;background:#f59e0b;color:#111;font-size:11px;font-weight:700;">SANDBOX</span>' if SANDBOX_MODE else ""
+    tb_cls = "topbar settings-topbar" if active_tab == "settings" else "topbar"
     return (
-        '<div class="topbar">'
+        f'<div class="{tb_cls}">'
         f'<div class="brand" data-pwa-hide="1"><img src="/prana-192.png" alt="Prana" class="brand-ico"><span>Prana Local</span>{ver_badge}{inst_badge}{sandbox_badge}</div>'
         f'<div class="tabs">{"".join(nav_links)}</div>'
         "</div>"
@@ -428,7 +429,7 @@ def _render_settings_hub() -> str:
       <div class="backup-actions-row">
         <button type="button" class="btn muted-btn" onclick="var b=document.getElementById('restore-settings-box');b.style.display=(b.style.display==='none'?'block':'none');">{ico_up}<span>Загрузить настройки</span></button>
         <a class="btn muted-btn" href="/api/v1/settings/backup?download=1">{ico_dn}<span>Выгрузить настройки</span></a>
-        <a class="btn muted-btn" href="/api/v1/report?download=1">Скачать телеметрию</a>
+        <a class="btn muted-btn" href="/api/v1/report?download=1">{ico_dn}<span>Скачать телеметрию</span></a>
       </div>
       <div id="restore-settings-box" style="display:none;margin-top:12px;padding:12px;background:#fff8c5;border:1px solid #d4a72c;border-radius:8px;">
         <form method="post" action="/settings?tab=settings" class="inline-row" onsubmit="return submitAllSettingsRestore(this);">
@@ -466,7 +467,7 @@ def _render_controllers_card(store: StateStore, active_tz: Any) -> str:
                     <input type="checkbox" name="cidr_enabled" value="{c_esc}" {"checked" if c_on else ""}>
                     <code>{html.escape(c_val)}</code>{auto_tag}
                   </label>
-                  <button type="submit" name="del_cidr" value="{c_esc}" class="btn-link" style="width:auto;margin-top:0;padding:2px 8px;font-size:12px;">Удалить</button>
+                  <button type="submit" name="del_cidr" value="{c_esc}" class="btn sm">Удалить</button>
                 </div>"""
             )
         cidr_list_html = "".join(cidr_rows) if cidr_rows else '<p class="hint">Нет добавленных CIDR-блоков (доступ закрыт).</p>'
@@ -477,7 +478,7 @@ def _render_controllers_card(store: StateStore, active_tz: Any) -> str:
                 <form method="post" action="/settings?tab=settings&section=system" style="margin:0;">
                   <input type="hidden" name="action" value="revoke_controller">
                   <input type="hidden" name="kid" value="{kid_q}">
-                  <button type="submit" class="btn-danger" style="width:auto;margin-top:0;padding:4px 10px;font-size:12px;">Отозвать</button>
+                  <button type="submit" class="btn danger sm">Отозвать</button>
                 </form>
               </div>
               <form method="post" action="/settings?tab=settings&section=system" style="margin-top:8px;">
@@ -487,7 +488,7 @@ def _render_controllers_card(store: StateStore, active_tz: Any) -> str:
                 {cidr_list_html}
                 <div class="inline-row" style="margin-top:8px;gap:8px;flex-wrap:wrap;">
                   <input type="text" name="new_cidr" placeholder="например 172.18.0.0/16" style="width:auto;min-width:190px;margin-top:0;">
-                  <button type="submit" class="btn-primary" style="width:auto;margin-top:0;padding:5px 12px;font-size:12px;">Сохранить сети</button>
+                  <button type="submit" class="btn primary sm">Сохранить сети</button>
                 </div>
               </form>
             </div>"""
@@ -499,11 +500,12 @@ def _render_controllers_card(store: StateStore, active_tz: Any) -> str:
       <div class="inline-row" style="margin-top:10px;gap:8px;flex-wrap:wrap;">
         <form method="post" action="/settings?tab=settings&section=system" style="margin:0;">
           <input type="hidden" name="action" value="gen_pair_code">
-          <button type="submit" class="btn-primary" style="width:auto;margin-top:0;">Сгенерировать код привязки (2 мин)</button>
+          <button type="submit" class="btn primary">Сгенерировать код привязки (2 мин)</button>
         </form>
+        <a class="btn muted-btn" href="/api/v1/logs?download=1">Скачать журнал (.jsonl)</a>
         <form method="post" action="/settings?tab=settings&section=system" style="margin:0;" onsubmit="return confirm('Очистить журнал событий и сбросить статус ошибок за сутки?');">
           <input type="hidden" name="action" value="clear_logs">
-          <button type="submit" class="btn muted-btn" style="width:auto;margin-top:0;">Очистить журнал</button>
+          <button type="submit" class="btn muted-btn">Очистить журнал</button>
         </form>
       </div>
       {ctrls_html}
@@ -687,7 +689,24 @@ def handle_settings_get(
         )
     elif tab == "settings":
         if section == "devices":
-            bc = _render_breadcrumbs([("Настройки", "/settings?tab=settings"), ("Устройства и пары Prana", "")])
+            if req_dev_id == "__new__":
+                bc = _render_breadcrumbs([
+                    ("Настройки", "/settings?tab=settings"),
+                    ("Устройства и пары Prana", "/settings?tab=settings&section=devices&device_id=__all__"),
+                    ("Новая пара", ""),
+                ])
+            elif req_dev_id and req_dev_id != "__all__":
+                matched_d = next((d for d in devices if str(d.get("id") or "") == req_dev_id), None)
+                if matched_d:
+                    bc = _render_breadcrumbs([
+                        ("Настройки", "/settings?tab=settings"),
+                        ("Устройства и пары Prana", "/settings?tab=settings&section=devices&device_id=__all__"),
+                        (str(matched_d.get("name") or req_dev_id), ""),
+                    ])
+                else:
+                    bc = _render_breadcrumbs([("Настройки", "/settings?tab=settings"), ("Устройства и пары Prana", "")])
+            else:
+                bc = _render_breadcrumbs([("Настройки", "/settings?tab=settings"), ("Устройства и пары Prana", "")])
             inner = bc + _render_ha_pair_settings_tab(
                 devices, rules_by_id, lookahead_by_id, active_tz, tz_name, gateway, req_dev_id, area_filter=area_filter, store=store
             )
@@ -1278,4 +1297,4 @@ def handle_settings_post(
     if handler is not None:
         return handler(ctx)
     return ctx.redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261230T0950Z-4f8a2c1d | prana_local_bridge/src/web_ui.py | show controller kid and auto_kid CIDR tag in UI
+# BUILD_END: bld-20261230T1100Z-6e2b4d9a | prana_local_bridge/src/web_ui.py | fix devices breadcrumbs, add telemetry icon, unify controller card button classes, style settings topbar

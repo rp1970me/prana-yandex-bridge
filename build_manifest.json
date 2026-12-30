@@ -1,8 +1,8 @@
 {
-  "build_id": "bld-20261230T1020Z-a1b2c3d4",
-  "version": "2.0.35",
+  "build_id": "bld-20261230T1100Z-6e2b4d9a",
+  "version": "2.0.37",
   "branch": "local",
-  "commit_message": "bld-20261230T1020Z-a1b2c3d4: allow /api/v1/report for trusted controller (v2.0.35)",
+  "commit_message": "bld-20261230T1100Z-6e2b4d9a: polish settings UI (no double card, compact buttons, breadcrumbs) (v2.0.37)",
   "files": [
     ".github/workflows/deploy.yml",
     "prana_local_bridge/Dockerfile",

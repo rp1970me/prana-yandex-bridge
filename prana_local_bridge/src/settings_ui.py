@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20261230T1100Z-6e2b4d9a | prana_local_bridge/src/settings_ui.py
 import html
 import json
 from pathlib import Path
@@ -63,6 +63,7 @@ def _load_onboarding_html() -> str:
         return "<p>Добавьте первую пару «Prana + Датчик CO₂» на вкладке «Настройки».</p>"
 
 def _html_page(title: str, body_html: str, extra_headers: dict[str, str] | None = None, onboarding_modal_html: str = "", active_tab: str = "", last_cron_at: str = "") -> dict[str, Any]:
+    wrap_cls = "wrap wrap-narrow" if active_tab in ("control", "history") else "wrap"
     page = f"""<!doctype html>
 <html lang="ru">
 <head>
@@ -79,7 +80,7 @@ def _html_page(title: str, body_html: str, extra_headers: dict[str, str] | None 
 <title>{html.escape(title)}</title>
 <link rel="stylesheet" href="/assets/app.css?v={html.escape(ADDON_VERSION, quote=True)}">
 </head>
-<body data-active-tab="{html.escape(active_tab, quote=True)}" data-cron-interval="{CRON_INTERVAL_SEC}" data-last-cron-at="{html.escape(last_cron_at, quote=True)}">{onboarding_modal_html}<div class="card"><div id="pwaInstallWrap" class="pwa-bar"><span>Установить Prana как приложение</span><button type="button" id="pwaInstallBtn" class="pwa-btn">Установить</button></div><div id="pwaIosHint" class="pwa-bar"><span>Для установки на iPhone: <b>Поделиться</b> &rarr; <b>На экран &laquo;Домой&raquo;</b></span><button type="button" id="pwaIosClose" class="pwa-close" aria-label="Скрыть">&times;</button></div>{body_html}</div>
+<body data-active-tab="{html.escape(active_tab, quote=True)}" data-cron-interval="{CRON_INTERVAL_SEC}" data-last-cron-at="{html.escape(last_cron_at, quote=True)}">{onboarding_modal_html}<div class="{wrap_cls}">{'' if active_tab == 'settings' else '<div class="card">'}<div id="pwaInstallWrap" class="pwa-bar"><span>Установить Prana как приложение</span><button type="button" id="pwaInstallBtn" class="pwa-btn">Установить</button></div><div id="pwaIosHint" class="pwa-bar"><span>Для установки на iPhone: <b>Поделиться</b> &rarr; <b>На экран &laquo;Домой&raquo;</b></span><button type="button" id="pwaIosClose" class="pwa-close" aria-label="Скрыть">&times;</button></div>{body_html}{'' if active_tab == 'settings' else '</div>'}</div>
 <div id="histZoomOverlay" class="hist-zoom-ov" role="dialog" aria-modal="true" aria-label="Увеличенный график"><button type="button" id="histZoomClose" class="hist-zoom-close" aria-label="Закрыть">&times;</button><div id="histZoomStage" class="hist-zoom-stage"></div></div>
 <div id="navSpinner" class="nav-spin-ov" aria-hidden="true"><div class="nav-spin-ring"></div></div>
 <script src="/assets/app.js?v={html.escape(ADDON_VERSION, quote=True)}"></script>
@@ -383,7 +384,7 @@ def _render_profiles_tab(
         else:
             diff_badge = ""
         apply_disabled = "disabled" if not matched_prof else ""
-        apply_html = f"""<div class="dev">
+        apply_html = f"""<div class="card" style="margin-top:12px;">
 <h2 style="margin-top:0">Применить профиль комнаты</h2>
 <form method="post" action="/settings?tab=settings&section=profiles&device_id={dev_q}">
 <input type="hidden" name="action" value="control_apply_profile">
@@ -395,11 +396,11 @@ def _render_profiles_tab(
 {diff_badge}
 <div class="meta" style="margin-top:8px">Создан: <strong id="ctrl_profile_created">{html.escape(first_info["created"])}</strong></div>
 <div id="ctrl_profile_desc" class="meta" style="margin-top:4px">{html.escape(first_info["desc"])}</div>
-<button id="ctrl_profile_apply_btn" type="submit" class="btn-neutral" style="margin-top:8px" {apply_disabled}>Применить профиль</button>
+<button id="ctrl_profile_apply_btn" type="submit" class="btn" style="margin-top:8px" {apply_disabled}>Применить профиль</button>
 </form>
 </div>"""
     else:
-        apply_html = '<div class="dev"><h2 style="margin-top:0">Применить профиль комнаты</h2><div class="meta">Сохранённых профилей в БД пока нет.</div></div>'
+        apply_html = '<div class="card" style="margin-top:12px;"><h2 style="margin-top:0">Применить профиль комнаты</h2><div class="meta">Сохранённых профилей в БД пока нет.</div></div>'
 
     win_start = normalize_hhmm(rule.get("window_start"))
     win_end = normalize_hhmm(rule.get("window_end"))
@@ -433,7 +434,7 @@ def _render_profiles_tab(
             )
         )
 
-    save_html = f"""<div class="dev">
+    save_html = f"""<div class="card" style="margin-top:12px;">
 <h2 style="margin-top:0">Сохранить текущие настройки как профиль</h2>
 <div class="meta">Будут сохранены все текущие правила контура устройства <code>{html.escape(dev_name)}</code>. Привязка текущего устройства к выбранному профилю при сохранении не меняется.</div>
 <form method="post" action="/settings?tab=settings&section=profiles&device_id={dev_q}">
@@ -443,11 +444,11 @@ def _render_profiles_tab(
 <input id="prof_new_name" type="text" name="profile_name" required maxlength="80" placeholder="Например: Спальня (ночь)">
 <label for="prof_new_desc">Описание</label>
 <input id="prof_new_desc" type="text" name="description" maxlength="400" placeholder="Необязательно — если оставить пустым, заполнится сводкой параметров">
-<button type="submit" style="margin-top:10px">Сохранить профиль</button>
+<button type="submit" class="btn primary" style="margin-top:10px">Сохранить профиль</button>
 </form>
 </div>"""
 
-    params_html = f"""<div class="dev">
+    params_html = f"""<div class="card" style="margin-top:12px;">
 <h2 style="margin-top:0">Параметры контура регулирования</h2>
 <form method="post" action="/settings?tab=settings&section=profiles&device_id={dev_q}">
 <input type="hidden" name="action" value="control_params">
@@ -553,7 +554,7 @@ def _render_profiles_tab(
     </label>
   </div>
 </details>
-<button type="submit">Сохранить параметры контура</button>
+<button type="submit" class="btn primary" style="margin-top:12px">Сохранить параметры контура</button>
 </form>
 </div>"""
 
@@ -616,15 +617,15 @@ def _render_profiles_tab(
                 f'<button type="submit" class="btn-icon danger" title="Удалить">&times;</button>'
                 f'</form></div></div>'
             )
-        manage_html = '<div class="dev"><h2 style="margin-top:0">Управление профилями</h2>' + "".join(prof_rows) + '</div>'
+        manage_html = '<div class="card" style="margin-top:12px;"><h2 style="margin-top:0">Управление профилями</h2>' + "".join(prof_rows) + '</div>'
     else:
         manage_html = ""
 
-    backup_html = f"""<div class="dev">
+    backup_html = f"""<div class="card" style="margin-top:12px;">
 <h2 style="margin-top:0">Резервное копирование профилей</h2>
-<div class="actions-row" style="margin-top:0;justify-content:space-between;gap:12px">
-  <a class="btn-link" href="/api/v1/profiles/backup?download=1">Сохранить все профили в файл</a>
-  <button type="button" class="btn-link" style="width:auto;margin-top:0;cursor:pointer" onclick="var b=document.getElementById('restore-prof-box');b.style.display=(b.style.display==='none'?'block':'none');">Восстановить профили из файла</button>
+<div class="actions-row" style="margin-top:0;gap:8px">
+  <a class="btn" href="/api/v1/profiles/backup?download=1">Сохранить все профили в файл</a>
+  <button type="button" class="btn" onclick="var b=document.getElementById('restore-prof-box');b.style.display=(b.style.display==='none'?'block':'none');">Восстановить профили из файла</button>
 </div>
 <div id="restore-prof-box" style="display:none;margin-top:12px;padding:12px;background:#f6f8fa;border:1px solid #d0d7de;border-radius:8px">
   <form method="post" action="/settings?tab=settings&section=profiles&device_id={dev_q}" class="inline-form" onsubmit="return submitProfileRestore(this);">
@@ -1230,7 +1231,7 @@ def _render_weather_tab(
         season_hint += ' <span class="warn-txt">Для сезонных правил выберите сезон вручную на вкладке «Управление» или задайте даты в «Настройках».</span>'
 
     return f"""
-    <div class="dev" style="margin-top:0;">
+    <div class="card">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
         <h2 style="margin:0">Погода</h2>
         <span class="meta" style="margin:0">{season_hint}</span>
@@ -1343,4 +1344,4 @@ def _render_weather_tab(
     </div>
     """
 
-# BUILD_END: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/settings_ui.py | update profiles and weather form actions to Settings Hub sections
+# BUILD_END: bld-20261230T1100Z-6e2b4d9a | prana_local_bridge/src/settings_ui.py | remove outer card on settings tab, use .card and compact .btn on profiles/weather tabs

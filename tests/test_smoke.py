@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1020Z-a1b2c3d4 | tests/test_smoke.py
+# FILE_BUILD: bld-20261230T1100Z-6e2b4d9a | tests/test_smoke.py
 import base64
 import json
 import os
@@ -80,7 +80,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.35")
+        self.assertEqual(config.ADDON_VERSION, "2.0.37")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -1487,7 +1487,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                     self.assertEqual(h0["statusCode"], 200)
                     d0 = json.loads(h0["body"])
                     self.assertEqual(d0["service_type"], "prana")
-                    self.assertEqual(d0["version"], "2.0.35")
+                    self.assertEqual(d0["version"], "2.0.37")
                     self.assertEqual(d0["health_state"], "healthy")
                     self.assertEqual(d0["instance_name"], "Prana-Test-30")
 
@@ -1854,6 +1854,72 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                 store.close()
 
 
+    def test_v236_layout_wrap_and_logs_download_button(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = local_storage.StateStore(Path(tmpdir) / "prana_v236.db")
+            gw = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok", sandbox_mode=True)
+            try:
+                hdrs = {"X-Ingress-Path": "/api/hassio_ingress/tok"}
+                r_ctrl = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "control"}, headers=hdrs, client_ip="172.30.32.2")
+                self.assertEqual(r_ctrl["statusCode"], 200)
+                self.assertIn('class="wrap wrap-narrow"', r_ctrl["body"])
+
+                r_sys = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "settings", "section": "system"}, headers=hdrs, client_ip="172.30.32.2")
+                self.assertEqual(r_sys["statusCode"], 200)
+                self.assertIn('class="wrap"', r_sys["body"])
+                self.assertNotIn('class="wrap wrap-narrow"', r_sys["body"])
+                self.assertIn('/api/v1/logs?download=1', r_sys["body"])
+                self.assertIn("Скачать журнал (.jsonl)", r_sys["body"])
+            finally:
+                store.close()
+
+
+
+    def test_v237_settings_no_double_card_compact_buttons_and_breadcrumbs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = local_storage.StateStore(Path(tmpdir) / "prana_v237.db")
+            gw = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok", sandbox_mode=True)
+            try:
+                hdrs = {"X-Ingress-Path": "/api/hassio_ingress/tok", "X-Remote-User-Id": "admin"}
+                cat_mock = {
+                    "prana_devices": [{"ha_device_id": "ha-p1", "name": "Кабинет Prana", "area_id": "a1", "area_name": "Кабинет", "all_entities": []}],
+                    "co2_devices": [],
+                    "areas": [],
+                    "weather_entities": [],
+                    "temperature_sensors": [],
+                }
+                with patch.object(gw, "list_available_devices", return_value=cat_mock):
+                    r_save = runner.dispatch_http_request(
+                        store, gw, "POST", "/settings",
+                        query_params={"tab": "settings", "section": "devices"},
+                        headers=hdrs,
+                        body_text="action=save_pair&prana_ha_device_id=ha-p1",
+                        client_ip="172.30.32.2",
+                    )
+                    self.assertEqual(r_save["statusCode"], 303)
+                    dev_id = store.list_device_states()[0]["device_id"]
+
+                    r_hub = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "settings"}, headers=hdrs, client_ip="172.30.32.2")
+                    self.assertEqual(r_hub["statusCode"], 200)
+                    self.assertIn('class="topbar settings-topbar"', r_hub["body"])
+                    self.assertNotIn('<div class="wrap"><div class="card"><div id="pwaInstallWrap"', r_hub["body"])
+                    self.assertEqual(r_hub["body"].count("viewBox=\"0 0 16 16\""), 3)
+
+                    r_prof = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "settings", "section": "profiles"}, headers=hdrs, client_ip="172.30.32.2")
+                    self.assertEqual(r_prof["statusCode"], 200)
+                    self.assertIn('class="btn primary" style="margin-top:10px">Сохранить профиль</button>', r_prof["body"])
+                    self.assertIn('class="btn primary" style="margin-top:12px">Сохранить параметры контура</button>', r_prof["body"])
+
+                    r_new = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "settings", "section": "devices", "device_id": "__new__"}, headers=hdrs, client_ip="172.30.32.2")
+                    self.assertEqual(r_new["statusCode"], 200)
+                    self.assertIn('<span class="bc-cur">Новая пара</span>', r_new["body"])
+
+                    r_dev = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "settings", "section": "devices", "device_id": dev_id}, headers=hdrs, client_ip="172.30.32.2")
+                    self.assertEqual(r_dev["statusCode"], 200)
+                    self.assertIn('<span class="bc-cur">Кабинет</span>', r_dev["body"])
+            finally:
+                store.close()
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261230T1020Z-a1b2c3d4 | tests/test_smoke.py | add v2.0.35 controller /api/v1/report download test
+# BUILD_END: bld-20261230T1100Z-6e2b4d9a | tests/test_smoke.py | add v2.0.37 UI layout, button classes, and breadcrumbs tests
