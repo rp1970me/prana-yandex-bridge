@@ -1,19 +1,12 @@
 {
-  "build_id": "bld-20261230T1345Z-e2e1d4e5",
-  "version": "2.0.38",
+  "build_id": "bld-20261230T1400Z-a1b2c3d4",
+  "version": "2.0.39",
   "files": [
     "prana_local_bridge/config.yaml",
-    "prana_local_bridge/src/web_ui.py",
-    "prana_local_bridge/src/runner.py",
-    "prana_local_bridge/src/report.py",
-    "prana_local_bridge/src/automation.py",
     "tests/test_smoke.py",
-    "tests/ui_e2e.py",
-    ".github/workflows/deploy.yml",
-    ".github/workflows/e2e.yml",
     "build_manifest.json"
   ],
-  "commit_message": "bld-20261230T1345Z-e2e1d4e5: use window.URL in pairCodeModal close_js (v2.0.38)",
+  "commit_message": "bld-20261230T1400Z-a1b2c3d4: bump addon version to 2.0.39 for HA Supervisor update",
   "branch": "local",
   "post_deploy": ""
 }

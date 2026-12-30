@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1240Z-a1b2c3d4 | tests/test_smoke.py
+# FILE_BUILD: bld-20261230T1400Z-a1b2c3d4 | tests/test_smoke.py
 import base64
 import json
 import os
@@ -80,7 +80,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.38")
+        self.assertEqual(config.ADDON_VERSION, "2.0.39")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -1488,7 +1488,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                     self.assertEqual(h0["statusCode"], 200)
                     d0 = json.loads(h0["body"])
                     self.assertEqual(d0["service_type"], "prana")
-                    self.assertEqual(d0["version"], "2.0.38")
+                    self.assertEqual(d0["version"], "2.0.39")
                     self.assertEqual(d0["health_state"], "healthy")
                     self.assertEqual(d0["instance_name"], "Prana-Test-30")
 
@@ -1943,4 +1943,4 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261230T1240Z-a1b2c3d4 | tests/test_smoke.py | assert project id in downloaded logs filename
+# BUILD_END: bld-20261230T1400Z-a1b2c3d4 | tests/test_smoke.py | update expected addon version to 2.0.39
