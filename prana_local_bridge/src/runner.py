@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1815Z-c3d4e5f6 | prana_local_bridge/src/runner.py
+# FILE_BUILD: bld-20261230T1020Z-a1b2c3d4 | prana_local_bridge/src/runner.py
 import base64
 import json
 import argparse
@@ -351,7 +351,7 @@ def dispatch_http_request(
         ctrl_token = extract_controller_token(hdrs)
         ctrl_meta: dict[str, Any] | None = None
         if ctrl_token:
-            if clean_path not in ("/api/v1/settings/backup", "/api/v1/settings/restore", "/api/v1/logs", "/api/v1/rooms"):
+            if clean_path not in ("/api/v1/settings/backup", "/api/v1/settings/restore", "/api/v1/logs", "/api/v1/rooms", "/api/v1/report"):
                 return _json_response({"ok": False, "error": "forbidden_endpoint_for_controller"}, status_code=403)
             ok_ctrl, reason, meta = verify_controller_request(store, hdrs, client_ip, inst_uuid)
             if not ok_ctrl:
@@ -617,4 +617,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261229T1815Z-c3d4e5f6 | prana_local_bridge/src/runner.py | add POST /api/v1/logs/clear endpoint
+# BUILD_END: bld-20261230T1020Z-a1b2c3d4 | prana_local_bridge/src/runner.py | allow /api/v1/report for trusted controller

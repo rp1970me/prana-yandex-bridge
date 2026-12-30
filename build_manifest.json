@@ -1,6 +1,8 @@
 {
-  "build_id": "bld-20261230T1005Z-8c1e4a2f",
-  "version": "2.0.34",
+  "build_id": "bld-20261230T1020Z-a1b2c3d4",
+  "version": "2.0.35",
+  "branch": "local",
+  "commit_message": "bld-20261230T1020Z-a1b2c3d4: allow /api/v1/report for trusted controller (v2.0.35)",
   "files": [
     ".github/workflows/deploy.yml",
     "prana_local_bridge/Dockerfile",
@@ -22,7 +24,5 @@
     "tests/ui_e2e.py",
     "build_manifest.json"
   ],
-  "branch": "local",
-  "commit_message": "bld-20261230T1005Z-8c1e4a2f: auto-add controller client_ip/32 with auto_kid on pair (v2.0.34)",
   "post_deploy": ""
 }

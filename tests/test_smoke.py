@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T0950Z-4f8a2c1d | tests/test_smoke.py
+# FILE_BUILD: bld-20261230T1020Z-a1b2c3d4 | tests/test_smoke.py
 import base64
 import json
 import os
@@ -80,7 +80,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.34")
+        self.assertEqual(config.ADDON_VERSION, "2.0.35")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -1487,7 +1487,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                     self.assertEqual(h0["statusCode"], 200)
                     d0 = json.loads(h0["body"])
                     self.assertEqual(d0["service_type"], "prana")
-                    self.assertEqual(d0["version"], "2.0.34")
+                    self.assertEqual(d0["version"], "2.0.35")
                     self.assertEqual(d0["health_state"], "healthy")
                     self.assertEqual(d0["instance_name"], "Prana-Test-30")
 
@@ -1811,6 +1811,49 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
             finally:
                 store.close()
 
+
+    def test_v235_controller_can_download_report(self) -> None:
+        import base64
+        import time as _t
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        def _b64u(raw: bytes) -> str:
+            return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = local_storage.StateStore(Path(tmpdir) / "prana_v235.db")
+            gw = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok", sandbox_mode=True)
+            try:
+                priv = Ed25519PrivateKey.generate()
+                pub_raw = priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+                code, _ = store.create_pair_code(ttl_sec=120)
+                p_res = runner.dispatch_http_request(
+                    store, gw, "POST", "/api/v1/auth/pair",
+                    body_text=json.dumps({"code": code, "kid": "sa-rep", "pubkey_b64": _b64u(pub_raw), "allowed_cidrs": []}),
+                    client_ip="172.19.0.1",
+                )
+                self.assertEqual(p_res["statusCode"], 200)
+                inst_uuid = json.loads(p_res["body"])["instance_uuid"]
+                now_i = int(_t.time())
+                hb = _b64u(json.dumps({"alg": "EdDSA", "typ": "JWT", "kid": "sa-rep"}).encode("utf-8"))
+                pb = _b64u(json.dumps({"iat": now_i, "exp": now_i + 60, "aud": inst_uuid, "jti": "jti-rep-1"}).encode("utf-8"))
+                tok = f"{hb}.{pb}.{_b64u(priv.sign(f'{hb}.{pb}'.encode('ascii')))}"
+
+                rep = runner.dispatch_http_request(
+                    store, gw, "GET", "/api/v1/report",
+                    query_params={"download": "1", "hours": "24"},
+                    headers={"Authorization": f"Bearer {tok}"},
+                    client_ip="172.19.0.1",
+                )
+                self.assertEqual(rep["statusCode"], 200)
+                self.assertIn("text/markdown", rep["headers"].get("Content-Type", ""))
+                self.assertIn("attachment; filename=", rep["headers"].get("Content-Disposition", ""))
+                self.assertIn("prana-yandex-bridge", rep["body"])
+            finally:
+                store.close()
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261230T0950Z-4f8a2c1d | tests/test_smoke.py | test v2.0.34 auto_kid CIDR and multi-controller revoke
+# BUILD_END: bld-20261230T1020Z-a1b2c3d4 | tests/test_smoke.py | add v2.0.35 controller /api/v1/report download test
