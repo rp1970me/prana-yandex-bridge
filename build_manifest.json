@@ -1,20 +1,19 @@
 {
-  "build_id": "bld-20261230T1300Z-e2e1b2c3",
+  "build_id": "bld-20261230T1325Z-e2e1c2d3",
   "version": "2.0.38",
-  "branch": "local",
-  "commit_message": "bld-20261230T1300Z-e2e1b2c3: fix pairCodeModal URL cleanup race in UI E2E (v2.0.38)",
   "files": [
     "prana_local_bridge/config.yaml",
-    "prana_local_bridge/src/storage_profiles.py",
-    "prana_local_bridge/src/storage_schema.py",
+    "prana_local_bridge/src/web_ui.py",
     "prana_local_bridge/src/runner.py",
-    "tests/ui_e2e.py",
+    "prana_local_bridge/src/report.py",
+    "prana_local_bridge/src/automation.py",
     "tests/test_smoke.py",
+    "tests/ui_e2e.py",
     ".github/workflows/deploy.yml",
     ".github/workflows/e2e.yml",
-    "prana_local_bridge/src/report.py",
-    "prana_local_bridge/src/web_ui.py",
     "build_manifest.json"
   ],
+  "commit_message": "bld-20261230T1325Z-e2e1c2d3: log pairCodeModal close_js errors and dump E2E browser diagnostics on failure (v2.0.38)",
+  "branch": "local",
   "post_deploy": ""
 }

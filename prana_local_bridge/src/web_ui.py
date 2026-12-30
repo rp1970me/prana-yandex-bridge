@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1300Z-e2e1b2c3 | prana_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20261230T1325Z-e2e1c2d3 | prana_local_bridge/src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -601,7 +601,7 @@ def _render_pair_code_modal(code: str) -> str:
         "}else{try{document.execCommand('copy');ok();}catch(e){}}"
     )
     close_js = (
-        "try{var u=new URL(window.location.href);if(u.searchParams.has('pair_code')){u.searchParams.delete('pair_code');window.history.replaceState({},'',u.pathname+u.search);}}catch(e){}"
+        "try{var u=new URL(window.location.href);if(u.searchParams.has('pair_code')){u.searchParams.delete('pair_code');window.history.replaceState({},'',u.pathname+u.search);}}catch(e){console.error('pairCodeModal close_js error:',e);}"
         "var m=document.getElementById('pairCodeModal');if(m&&m.parentNode)m.parentNode.removeChild(m);"
     )
     return f"""<div id="pairCodeModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="Одноразовый код привязки">
@@ -1297,4 +1297,4 @@ def handle_settings_post(
     if handler is not None:
         return handler(ctx)
     return ctx.redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261230T1300Z-e2e1b2c3 | prana_local_bridge/src/web_ui.py | run history.replaceState before removing pairCodeModal
+# BUILD_END: bld-20261230T1325Z-e2e1c2d3 | prana_local_bridge/src/web_ui.py | log pairCodeModal close_js errors instead of silent catch
