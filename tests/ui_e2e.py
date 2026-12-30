@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1240Z-a1b2c3d4 | tests/ui_e2e.py
+# FILE_BUILD: bld-20261230T1300Z-e2e1b2c3 | tests/ui_e2e.py
 """Headless browser UI E2E smoke tests for Prana Local Bridge."""
 
 from __future__ import annotations
@@ -123,7 +123,7 @@ def run_e2e() -> None:
                             )
                             page.locator("#pairCodeModal button:has-text('Закрыть')").click()
                             page.locator("#pairCodeModal").wait_for(state="detached", timeout=3000)
-                            assert "pair_code=" not in page.url, f"pair_code not cleaned from URL: {page.url}"
+                            page.wait_for_function("() => !window.location.search.includes('pair_code=')", timeout=3000)
                         page.locator(".breadcrumbs a[href*='tab=settings']").first.click()
                         page.wait_for_load_state("networkidle")
                     assert not page_errors, f"Page errors: {page_errors}"
@@ -137,4 +137,4 @@ def run_e2e() -> None:
 if __name__ == "__main__":
     run_e2e()
     print("Prana UI E2E smoke test passed.")
-# BUILD_END: bld-20261230T1240Z-a1b2c3d4 | tests/ui_e2e.py | grant clipboard-write permission and wait for copy button text
+# BUILD_END: bld-20261230T1300Z-e2e1b2c3 | tests/ui_e2e.py | wait for window.location.search cleanup after closing pairCodeModal

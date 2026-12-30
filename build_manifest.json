@@ -1,8 +1,8 @@
 {
-  "build_id": "bld-20261230T1240Z-a1b2c3d4",
+  "build_id": "bld-20261230T1300Z-e2e1b2c3",
   "version": "2.0.38",
   "branch": "local",
-  "commit_message": "bld-20261230T1240Z-a1b2c3d4: fix E2E clipboard wait, project-scoped CI/log filenames (v2.0.38)",
+  "commit_message": "bld-20261230T1300Z-e2e1b2c3: fix pairCodeModal URL cleanup race in UI E2E (v2.0.38)",
   "files": [
     "prana_local_bridge/config.yaml",
     "prana_local_bridge/src/storage_profiles.py",
@@ -13,6 +13,7 @@
     ".github/workflows/deploy.yml",
     ".github/workflows/e2e.yml",
     "prana_local_bridge/src/report.py",
+    "prana_local_bridge/src/web_ui.py",
     "build_manifest.json"
   ],
   "post_deploy": ""
