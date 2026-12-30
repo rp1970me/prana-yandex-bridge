@@ -1,5 +1,5 @@
 {
-  "build_id": "bld-20261230T1325Z-e2e1c2d3",
+  "build_id": "bld-20261230T1345Z-e2e1d4e5",
   "version": "2.0.38",
   "files": [
     "prana_local_bridge/config.yaml",
@@ -13,7 +13,7 @@
     ".github/workflows/e2e.yml",
     "build_manifest.json"
   ],
-  "commit_message": "bld-20261230T1325Z-e2e1c2d3: log pairCodeModal close_js errors and dump E2E browser diagnostics on failure (v2.0.38)",
+  "commit_message": "bld-20261230T1345Z-e2e1d4e5: use window.URL in pairCodeModal close_js (v2.0.38)",
   "branch": "local",
   "post_deploy": ""
 }
