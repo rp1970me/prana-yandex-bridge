@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1240Z-a1b2c3d4 | prana_local_bridge/src/runner.py
+# FILE_BUILD: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/runner.py
 import base64
 import json
 import argparse
@@ -195,22 +195,38 @@ def dispatch_http_request(
     if clean_path == "/health":
         db_ok = store.health_check()
         db_is_ok = bool(db_ok.get("ok")) if isinstance(db_ok, dict) else bool(db_ok)
-        ha_ok = False
+        ha_ok: bool | None = False
+        ha_target = ""
+        ha_error = ""
         try:
-            ha_ok = gateway.ping()
-        except Exception:
+            ping_fn = getattr(gateway, "ping", None)
+            default_ping = getattr(DeviceGateway, "ping", None)
+            if ping_fn is not None and getattr(ping_fn, "__func__", None) is not default_ping:
+                ha_ok = bool(ping_fn())
+                ha_target = gateway.safe_ha_target() if hasattr(gateway, "safe_ha_target") else ""
+            elif hasattr(gateway, "ping_status"):
+                pst = gateway.ping_status(timeout=2.5)
+                ha_ok = pst.get("ha_ok")
+                ha_target = str(pst.get("ha_target") or "")
+                ha_error = str(pst.get("ha_error") or "")
+            else:
+                ha_ok = bool(gateway.ping())
+        except Exception as exc:
             ha_ok = False
+            ha_error = str(exc)[:120]
         rooms_cnt = len(store.list_device_states())
         cs = cron_status or {}
         inst_uuid = resolve_instance_uuid(str(store.db_path))
         host_id = resolve_host_id(str(store.db_path))
-        inst_info = resolve_instance_info(store, gateway, fetch_ha=True)
+        inst_info = resolve_instance_info(store, gateway, fetch_ha=bool(ha_ok))
         h_state, h_reason = _compute_health_status(store, db_ok, cs)
         return _json_response(
             {
                 "ok": db_is_ok,
                 "db_ok": db_ok,
                 "ha_ok": ha_ok,
+                "ha_target": ha_target,
+                "ha_error": ha_error,
                 "service_type": "prana",
                 "appliance_type": "recuperator",
                 "version": ADDON_VERSION,
@@ -617,4 +633,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20261230T1240Z-a1b2c3d4 | prana_local_bridge/src/runner.py | include project id in downloaded log filename
+# BUILD_END: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/runner.py | expose ha_target/ha_error via ping_status and avoid extra /api/config fetch when HA is down

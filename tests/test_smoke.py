@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1400Z-a1b2c3d4 | tests/test_smoke.py
+# FILE_BUILD: bld-20270101T1100Z-5e8a2c1d | tests/test_smoke.py
 import base64
 import json
 import os
@@ -955,7 +955,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
         import local_auth
         from storage_schema import SCHEMA_VERSION
 
-        self.assertEqual(SCHEMA_VERSION, 5)
+        self.assertEqual(SCHEMA_VERSION, 6)
 
         with tempfile.TemporaryDirectory() as tmpdir:
             # 1. Test v1 -> v2 migration adds pending_window_off & device_unavailable_since
@@ -990,7 +990,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
 
             mig = local_storage.StateStore(str(v1_db))
             try:
-                self.assertEqual(mig.get_schema_version(), 5)
+                self.assertEqual(mig.get_schema_version(), 6)
                 cols = {r[1] for r in mig._get_conn().execute("PRAGMA table_info(prana_co2_lookahead_state)").fetchall()}
                 self.assertIn("pending_window_off", cols)
                 self.assertIn("device_unavailable_since", cols)
@@ -1701,7 +1701,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
 
             store = local_storage.StateStore(str(v4_db))
             try:
-                self.assertEqual(store.get_schema_version(), 5)
+                self.assertEqual(store.get_schema_version(), 6)
                 ht_cols = {r[1] for r in store._get_conn().execute("PRAGMA table_info(auth_handoff_tickets)").fetchall()}
                 self.assertIn("ticket", ht_cols)
                 tkt = store.create_handoff_ticket("sa-kid", ttl_sec=30)
@@ -1941,6 +1941,255 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                 store.close()
 
 
+
+    def test_v239_manual_run_migration_svg_and_selector_contracts(self) -> None:
+        import sqlite3
+        from zoneinfo import ZoneInfo
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_v5 = Path(tmpdir) / "legacy_v5.db"
+            c5 = sqlite3.connect(str(db_v5))
+            c5.executescript(
+                """
+                CREATE TABLE local_settings (key TEXT PRIMARY KEY, value TEXT, updated_at TEXT);
+                CREATE TABLE prana_device_states (
+                    device_id TEXT PRIMARY KEY, device_name TEXT,
+                    prana_ha_device_id TEXT, prana_ha_device_name TEXT,
+                    sensor_ha_device_id TEXT, sensor_ha_device_name TEXT,
+                    auto_co2 INTEGER, vacation_mode INTEGER, mini_heater INTEGER,
+                    is_on INTEGER, speed TEXT, co2_ppm REAL, co2_level TEXT,
+                    temperature REAL, humidity REAL, defrost INTEGER,
+                    entity_mapping_json TEXT, last_command_at TEXT, updated_at TEXT
+                );
+                CREATE TABLE prana_room_profiles (
+                    profile_id TEXT PRIMARY KEY, profile_name TEXT, description TEXT,
+                    auto_co2 INTEGER, predictive_enabled INTEGER,
+                    yellow_ppm REAL, red_ppm REAL, black_ppm REAL, hysteresis_ppm REAL,
+                    window_minutes INTEGER, look_ahead_minutes INTEGER,
+                    min_r2 REAL, min_slope_ppm_h REAL, min_hold_minutes INTEGER,
+                    min_points INTEGER, ignore_negative_slope INTEGER,
+                    speed_green TEXT, speed_yellow TEXT, speed_red TEXT, speed_black TEXT,
+                    window_start TEXT, window_end TEXT, created_at TEXT, updated_at TEXT
+                );
+                CREATE TABLE prana_co2_regulation_rules (
+                    device_id TEXT PRIMARY KEY, device_name TEXT, profile_id TEXT,
+                    auto_co2 INTEGER, predictive_enabled INTEGER,
+                    yellow_ppm REAL, red_ppm REAL, black_ppm REAL, hysteresis_ppm REAL,
+                    window_minutes INTEGER, look_ahead_minutes INTEGER,
+                    min_r2 REAL, min_slope_ppm_h REAL, min_hold_minutes INTEGER,
+                    min_points INTEGER, ignore_negative_slope INTEGER,
+                    speed_green TEXT, speed_yellow TEXT, speed_red TEXT, speed_black TEXT,
+                    window_start TEXT, window_end TEXT, updated_at TEXT
+                );
+                CREATE TABLE prana_co2_lookahead_state (
+                    device_id TEXT PRIMARY KEY, hold_until TEXT, window_reset_at TEXT,
+                    last_predictive_at TEXT, last_slope_ppm_h REAL, last_r2 REAL,
+                    last_predicted_co2 REAL, last_eff_co2 REAL, last_target_speed TEXT,
+                    window_override_mode TEXT, window_override_until TEXT,
+                    pending_window_off INTEGER NOT NULL DEFAULT 0,
+                    device_unavailable_since TEXT, updated_at TEXT
+                );
+                CREATE TABLE prana_telemetry_points (
+                    device_id TEXT NOT NULL, ts TEXT NOT NULL, device_name TEXT,
+                    co2_ppm REAL, temperature_c REAL, humidity_pct REAL,
+                    target_speed TEXT, applied_speed TEXT, is_on INTEGER,
+                    mini_heater INTEGER, defrost INTEGER, status TEXT, expires_at TEXT,
+                    PRIMARY KEY (device_id, ts)
+                );
+                CREATE TABLE trusted_controllers (
+                    kid TEXT PRIMARY KEY, pubkey_b64 TEXT NOT NULL, allowed_cidrs_json TEXT NOT NULL,
+                    label TEXT, controller_ip TEXT, expires_at TEXT, created_at TEXT NOT NULL
+                );
+                CREATE TABLE auth_jti_replay (jti TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
+                CREATE TABLE auth_handoff_tickets (ticket TEXT PRIMARY KEY, kid TEXT NOT NULL, expires_at INTEGER NOT NULL);
+                CREATE TABLE auth_pair_codes (code TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
+                PRAGMA user_version = 5;
+                """
+            )
+            c5.commit()
+            c5.close()
+
+            store = local_storage.StateStore(db_v5)
+            try:
+                self.assertEqual(store.get_schema_version(), 6)
+                r_cols = {r[1] for r in store._get_conn().execute("PRAGMA table_info(prana_co2_regulation_rules)").fetchall()}
+                p_cols = {r[1] for r in store._get_conn().execute("PRAGMA table_info(prana_room_profiles)").fetchall()}
+                self.assertIn("manual_run", r_cols)
+                self.assertIn("manual_run", p_cols)
+
+                class _FakeGateway(ha_client.DeviceGateway):
+                    def __init__(self) -> None:
+                        super().__init__(ha_url="http://ha.local:8123", ha_token="tok")
+                        self.states: list[dict] = []
+                    def get_states(self) -> list[dict]:
+                        return list(self.states)
+                    def call_service(self, domain: str, service: str, data: dict | None = None):
+                        return True, {"ok": True, "status": 200}
+                    def ping_status(self, timeout: float = 2.5) -> dict:
+                        return {"ha_ok": True, "ha_target": "http://ha.local:8123", "ha_error": ""}
+                gw = _FakeGateway()
+                hdrs = {"Cookie": f"{config.SETTINGS_COOKIE_NAME}={local_auth.create_session_token()}"}
+                store.upsert_device_state("bed", {
+                    "device_name": "Спальня",
+                    "entity_mapping": {"supply_fan": "fan.bed_supply", "extract_fan": "fan.bed_extract", "co2_sensor": "sensor.bed_co2"},
+                    "is_on": False,
+                    "speed": "low",
+                    "auto_co2": True,
+                })
+                store.upsert_rule("bed", {
+                    **local_storage.default_regulation_rule("bed", "Спальня"),
+                    "window_start": "22:00",
+                    "window_end": "10:00",
+                    "manual_run": True,
+                })
+
+                # 1. manual_run blocks auto-start even inside 22:00-10:00
+                tz = ZoneInfo("Europe/Podgorica")
+                now_in = datetime(2027, 1, 1, 23, 0, tzinfo=tz)
+                win_info = local_storage.resolve_effective_window(now_in, "22:00", "10:00", {}, now_utc=now_in.astimezone(timezone.utc), manual_run=True)
+                self.assertFalse(win_info["in_window"])
+                self.assertTrue(win_info["has_window"])
+
+                # 2. cycle_start activates force_in, cycle_stop clears override and turns OFF
+                r_cs = runner.dispatch_http_request(
+                    store, gw, "POST", "/settings", headers=hdrs,
+                    body_text="action=control_modes&device_id=bed&mode_cmd=cycle_start",
+                )
+                self.assertEqual(r_cs["statusCode"], 303)
+                lh_cs = store.get_lookahead_state("bed") or {}
+                self.assertEqual(lh_cs.get("window_override_mode"), "force_in")
+                store.upsert_device_state("bed", {"is_on": True})
+                r_ce = runner.dispatch_http_request(
+                    store, gw, "POST", "/settings", headers=hdrs,
+                    body_text="action=control_modes&device_id=bed&mode_cmd=cycle_stop",
+                )
+                self.assertEqual(r_ce["statusCode"], 303)
+                lh_ce = store.get_lookahead_state("bed") or {}
+                self.assertEqual(lh_ce.get("window_override_mode") or "", "")
+                self.assertIsNone(lh_ce.get("window_override_until"))
+                self.assertFalse(store.get_device_state("bed")["is_on"])
+
+                # 3. Forced OFF at window_end even when already __OUT_OF_WINDOW__ and turned on manually
+                store.upsert_device_state("bed", {"is_on": True})
+                store.upsert_lookahead_state("bed", {"last_target_speed": "__OUT_OF_WINDOW__", "pending_window_off": False})
+                gw.states = [
+                    {"entity_id": "fan.bed_supply", "state": "on", "attributes": {"percentage": 20}},
+                    {"entity_id": "fan.bed_extract", "state": "on", "attributes": {"percentage": 30}},
+                    {"entity_id": "sensor.bed_co2", "state": "650", "attributes": {"device_class": "carbon_dioxide"}},
+                ]
+                now_grace = datetime(2027, 1, 1, 10, 5, tzinfo=tz).astimezone(timezone.utc)
+                cron_res = automation.run_cron_cycle(store, gw, now_utc=now_grace)
+                self.assertEqual(cron_res["changed"], 1)
+                self.assertFalse(store.get_device_state("bed")["is_on"])
+
+                # 4. History SVG renders window_end marker in manual_run mode
+                pts_ts = datetime(2027, 1, 1, 6, 0, tzinfo=tz).astimezone(timezone.utc)
+                store.append_telemetry_point("bed", {
+                    "ts": pts_ts.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "co2_ppm": 680.0,
+                    "is_on": True,
+                    "applied_speed": "low",
+                    "status": "ok",
+                })
+                r_hist = runner.dispatch_http_request(
+                    store, gw, "GET", "/settings",
+                    query_params={"tab": "history", "device_id": "bed", "interval": "2027-01-01"},
+                    headers=hdrs,
+                )
+                self.assertEqual(r_hist["statusCode"], 200)
+                self.assertIn("вручную до 10:00", r_hist["body"])
+                self.assertIn('stroke-dasharray="3,3"', r_hist["body"])
+
+                # 5. UI selector contracts for ui_e2e
+                r_ctrl = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "control", "device_id": "bed"}, headers=hdrs)
+                for tid in ("nav-tab-control", "nav-tab-history", "nav-tab-settings", "nav-tab-help", "appConfirmModal"):
+                    self.assertIn(tid, r_ctrl["body"])
+                r_hub = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "settings"}, headers=hdrs)
+                for sec_id in ("settings-sec-devices", "settings-sec-profiles", "settings-sec-weather", "settings-sec-system"):
+                    self.assertIn(sec_id, r_hub["body"])
+                r_prof = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "settings", "section": "profiles", "device_id": "bed"}, headers=hdrs)
+                for el_id in ('id="chk-manual-run"', 'id="inp-win-start"', 'id="btn-save-profile"', 'id="btn-save-params"'):
+                    self.assertIn(el_id, r_prof["body"])
+            finally:
+                store.close()
+
+    def test_v239_log_health_isolation_by_device_room_and_global(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            log_dir = Path(tmpdir) / "logs"
+            store = local_storage.StateStore(Path(tmpdir) / "prana_lh.db")
+            try:
+                class _FakeGateway(ha_client.DeviceGateway):
+                    def __init__(self) -> None:
+                        super().__init__(ha_url="http://ha.local:8123", ha_token="tok")
+                        self.states: list[dict] = []
+                    def get_states(self) -> list[dict]:
+                        return list(self.states)
+                    def call_service(self, domain: str, service: str, data: dict | None = None):
+                        return True, {"ok": True, "status": 200}
+                    def ping_status(self, timeout: float = 2.5) -> dict:
+                        return {"ha_ok": True, "ha_target": "http://ha.local:8123", "ha_error": ""}
+                gw = _FakeGateway()
+                hdrs = {"Cookie": f"{config.SETTINGS_COOKIE_NAME}={local_auth.create_session_token()}"}
+                store.upsert_device_state("bed", {"device_name": "Спальня"})
+                store.upsert_device_state("cab", {"device_name": "Кабинет"})
+                with patch.object(local_storage, "LOCAL_LOG_DIR", str(log_dir)):
+                    local_storage.append_log("prana_warn_bed", {"device_id": "bed"}, level="warn")
+                    r_bed = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "control", "device_id": "bed"}, headers=hdrs)
+                    r_cab = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "control", "device_id": "cab"}, headers=hdrs)
+                    self.assertIn("Лог: Предупреждения", r_bed["body"])
+                    self.assertIn("prana_warn_bed", r_bed["body"])
+                    self.assertIn('<span class="badge on">ОК</span>', r_cab["body"])
+                    self.assertNotIn("prana_warn_bed", r_cab["body"])
+
+                    # Global error affects all devices
+                    local_storage.append_log("cron_loop_error", {"error": "db_locked"}, level="error")
+                    r_cab2 = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "control", "device_id": "cab"}, headers=hdrs)
+                    self.assertIn("Лог: Ошибки", r_cab2["body"])
+                    self.assertIn("cron_loop_error", r_cab2["body"])
+            finally:
+                store.close()
+
+    def test_v239_ha_ping_status_health_and_system_ui(self) -> None:
+        import socket
+        import urllib.error
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = local_storage.StateStore(Path(tmpdir) / "prana_ha.db")
+            try:
+                hdrs = {"Cookie": f"{config.SETTINGS_COOKIE_NAME}={local_auth.create_session_token()}"}
+                # 1. Standalone without HA_URL/SUPERVISOR_TOKEN -> ha_ok: None
+                with patch.dict(os.environ, {"HA_URL": "", "SUPERVISOR_TOKEN": ""}, clear=False):
+                    gw_none = ha_client.DeviceGateway(ha_token="tok")
+                    pst_none = gw_none.ping_status(timeout=1.0)
+                    self.assertIsNone(pst_none["ha_ok"])
+                    self.assertEqual(pst_none["ha_error"], "Не настроен HA_URL")
+
+                # 2. HTTP 401 -> concise token hint
+                gw_401 = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="bad")
+                with patch.object(gw_401, "_rest_json", return_value=(401, {"message": "Unauthorized"})):
+                    r_h = runner.dispatch_http_request(store, gw_401, "GET", "/health")
+                    self.assertEqual(r_h["statusCode"], 200)
+                    d_h = json.loads(r_h["body"])
+                    self.assertFalse(d_h["ha_ok"])
+                    self.assertEqual(d_h["ha_target"], "http://ha.local:8123")
+                    self.assertIn("401", d_h["ha_error"])
+
+                    r_sys = runner.dispatch_http_request(store, gw_401, "GET", "/settings", query_params={"tab": "settings", "section": "system"}, headers=hdrs)
+                    self.assertEqual(r_sys["statusCode"], 200)
+                    self.assertIn("Связь с Home Assistant", r_sys["body"])
+                    self.assertIn("Нет связи", r_sys["body"])
+                    self.assertIn("http://ha.local:8123", r_sys["body"])
+
+                # 3. DNS error -> DNS hint
+                gw_dns = ha_client.DeviceGateway(ha_url="http://ha:8123", ha_token="tok")
+                with patch.object(gw_dns, "_rest_json", return_value=(0, {"error": "[Errno -2] Name or service not known"})):
+                    pst_dns = gw_dns.ping_status(timeout=1.0)
+                    self.assertFalse(pst_dns["ha_ok"])
+                    self.assertIn("DNS:", pst_dns["ha_error"])
+            finally:
+                store.close()
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20261230T1400Z-a1b2c3d4 | tests/test_smoke.py | update expected addon version to 2.0.39
+# BUILD_END: bld-20270101T1100Z-5e8a2c1d | tests/test_smoke.py | add v239 tests for manual_run, log_health isolation, and HA diagnostics

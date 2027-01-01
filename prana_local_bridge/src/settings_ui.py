@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1100Z-6e2b4d9a | prana_local_bridge/src/settings_ui.py
+# FILE_BUILD: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/settings_ui.py
 import html
 import json
 from pathlib import Path
@@ -33,6 +33,7 @@ from config import (
 )
 from local_storage import (
     diff_prana_rule_from_profile,
+    get_daily_log_health,
     is_prana_rule_matching_profile,
     resolve_effective_window,
 )
@@ -82,6 +83,7 @@ def _html_page(title: str, body_html: str, extra_headers: dict[str, str] | None 
 </head>
 <body data-active-tab="{html.escape(active_tab, quote=True)}" data-cron-interval="{CRON_INTERVAL_SEC}" data-last-cron-at="{html.escape(last_cron_at, quote=True)}">{onboarding_modal_html}<div class="{wrap_cls}">{'' if active_tab == 'settings' else '<div class="card">'}<div id="pwaInstallWrap" class="pwa-bar"><span>Установить Prana как приложение</span><button type="button" id="pwaInstallBtn" class="pwa-btn">Установить</button></div><div id="pwaIosHint" class="pwa-bar"><span>Для установки на iPhone: <b>Поделиться</b> &rarr; <b>На экран &laquo;Домой&raquo;</b></span><button type="button" id="pwaIosClose" class="pwa-close" aria-label="Скрыть">&times;</button></div>{body_html}{'' if active_tab == 'settings' else '</div>'}</div>
 <div id="histZoomOverlay" class="hist-zoom-ov" role="dialog" aria-modal="true" aria-label="Увеличенный график"><button type="button" id="histZoomClose" class="hist-zoom-close" aria-label="Закрыть">&times;</button><div id="histZoomStage" class="hist-zoom-stage"></div></div>
+<div id="appConfirmModal" class="modal-backdrop" style="display:none" role="dialog" aria-modal="true" aria-label="Подтверждение"><div class="modal-box"><h2 style="margin-top:0">Подтверждение</h2><p id="appConfirmMsg" style="margin:8px 0 14px"></p><div class="actions-row" style="justify-content:flex-end;gap:8px;margin-top:0"><button type="button" id="appConfirmCancel" class="btn muted-btn">Отмена</button><button type="button" id="appConfirmOk" class="btn-danger">Удалить</button></div></div></div>
 <div id="navSpinner" class="nav-spin-ov" aria-hidden="true"><div class="nav-spin-ring"></div></div>
 <script src="/assets/app.js?v={html.escape(ADDON_VERSION, quote=True)}"></script>
 </body>
@@ -195,6 +197,36 @@ def _format_override_badge(win_info: dict[str, Any], user_tz: Any) -> str:
     return ""
 
 
+def _render_log_health_badge(health: dict[str, Any], tz: Any) -> tuple[str, str]:
+    status = str(health.get("status") or "healthy")
+    ev = health.get("event")
+    if status not in ("error", "warn") or not isinstance(ev, dict):
+        return '<span class="badge on">ОК</span>', ""
+    is_err = status == "error"
+    badge_cls = "err" if is_err else "vac"
+    badge_lbl = "Лог: Ошибки" if is_err else "Лог: Предупреждения"
+    pop_cls = "diff-pop err" if is_err else "diff-pop"
+    ev_name = str(ev.get("event") or "log")
+    ev_lvl = str(ev.get("level") or status).upper()
+    ev_ts = _fmt_local_ts(ev.get("ts"), tz)
+    ev_data = ev.get("details") if isinstance(ev.get("details"), dict) else ev.get("data")
+    data_line = ""
+    if isinstance(ev_data, dict) and ev_data:
+        data_line = f'<div>Детали: <code>{html.escape(json.dumps(ev_data, ensure_ascii=False))}</code></div>'
+    badge_html = (
+        f'<button type="button" class="badge {badge_cls} badge-btn{(" err" if is_err else "")}" aria-expanded="false" '
+        'onclick="toggleLogHealthPop(this);">'
+        f"{badge_lbl} &#9662;</button>"
+    )
+    pop_html = (
+        f'<div id="logHealthPop" class="{pop_cls}">'
+        f'<div><b>Последнее событие ({html.escape(ev_lvl)}):</b> <code>{html.escape(ev_name)}</code> · {html.escape(ev_ts)}</div>'
+        f"{data_line}"
+        "</div>"
+    )
+    return badge_html, pop_html
+
+
 def _render_control_tab(
     devices: list[dict[str, Any]],
     rules_by_id: dict[str, dict[str, Any]],
@@ -221,6 +253,8 @@ def _render_control_tab(
 
     win_start = normalize_hhmm(rule.get("window_start"))
     win_end = normalize_hhmm(rule.get("window_end"))
+    manual_run = bool(rule.get("manual_run", False))
+    manual_run = bool(rule.get("manual_run", False))
 
     co2_str = f"{_fmt_num(ls.get('co2_ppm'), ' ppm', digits=0)}"
     temp_str = f"{_fmt_num(ls.get('temperature'), ' °C', digits=1)}"
@@ -229,19 +263,21 @@ def _render_control_tab(
     user_tz = active_tz if active_tz is not None else get_user_tz(str(dev.get("user_id") or rule.get("user_id") or ""))
     now_local = now_utc.astimezone(user_tz)
     lh_state = lookahead_by_id.get(dev_id) or {}
-    win_info = resolve_effective_window(now_local, win_start, win_end, lh_state, now_utc=now_utc)
+    win_info = resolve_effective_window(now_local, win_start, win_end, lh_state, now_utc=now_utc, manual_run=bool(rule.get("manual_run", False)))
     eff_in_window = bool(win_info.get("in_window"))
     has_window = bool(win_info.get("has_window"))
     ov_badge = _format_override_badge(win_info, user_tz)
 
     on_badge = '<span class="badge on">ВКЛ</span>' if is_on else '<span class="badge">ВЫКЛ</span>'
     auto_badge = '<span class="badge on">Авто CO₂: ВКЛ</span>' if auto_co2 else '<span class="badge vac">Авто CO₂: ВЫКЛ</span>'
-    vac_badge = '<span class="badge vac">Отпуск: ВКЛ</span>' if vacation_mode else '<span class="badge">Отпуск: ВЫКЛ</span>'
+    vac_badge = '<span class="badge vac">Отпуск: ВКЛ</span>' if vacation_mode else '<span class="badge">Отпуск</span>'
+    log_badge_html, log_pop_html = _render_log_health_badge(get_daily_log_health(user_tz, device_id=dev_id), user_tz)
 
     telemetry_ts_str = _fmt_local_ts(ls.get("updated_at") or dev.get("updated_at"), user_tz, fmt="%d.%m %H:%M")
     status_html = (
         '<div class="dev">'
-        f'<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px">{on_badge} {auto_badge} {vac_badge}{ov_badge}</div>'
+        f'<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px">{on_badge} {auto_badge} {vac_badge}{ov_badge} {log_badge_html}</div>'
+        f'{log_pop_html}'
         f'<div class="meta">Скорость: <code>{html.escape(cur_speed)}</code> | Подогрев: <code>{_fmt_bool(mini_heater)}</code> | CO₂: <code>{html.escape(co2_str)}</code> | T: <code>{html.escape(temp_str)}</code> | Телеметрия: <code>{html.escape(telemetry_ts_str)}</code></div>'
         '</div>'
     )
@@ -404,6 +440,7 @@ def _render_profiles_tab(
 
     win_start = normalize_hhmm(rule.get("window_start"))
     win_end = normalize_hhmm(rule.get("window_end"))
+    manual_run = bool(rule.get("manual_run", False))
     yellow_ppm = int(round(float(rule.get("yellow_ppm") if rule.get("yellow_ppm") is not None else CO2_YELLOW_PPM)))
     red_ppm = int(round(float(rule.get("red_ppm") if rule.get("red_ppm") is not None else CO2_RED_PPM)))
     black_ppm = int(round(float(rule.get("black_ppm") if rule.get("black_ppm") is not None else CO2_BLACK_PPM)))
@@ -444,7 +481,7 @@ def _render_profiles_tab(
 <input id="prof_new_name" type="text" name="profile_name" required maxlength="80" placeholder="Например: Спальня (ночь)">
 <label for="prof_new_desc">Описание</label>
 <input id="prof_new_desc" type="text" name="description" maxlength="400" placeholder="Необязательно — если оставить пустым, заполнится сводкой параметров">
-<button type="submit" class="btn primary" style="margin-top:10px">Сохранить профиль</button>
+<button id="btn-save-profile" data-testid="btn-save-profile" type="submit" class="btn primary" style="margin-top:10px">Сохранить профиль</button>
 </form>
 </div>"""
 
@@ -453,14 +490,19 @@ def _render_profiles_tab(
 <form method="post" action="/settings?tab=settings&section=profiles&device_id={dev_q}">
 <input type="hidden" name="action" value="control_params">
 <input type="hidden" name="device_id" value="{html.escape(dev_id)}">
+<input type="hidden" name="has_manual_run" value="1">
+<label style="display:flex;align-items:center;gap:8px;margin:8px 0 6px;font-weight:600;cursor:pointer">
+  <input id="chk-manual-run" type="checkbox" name="manual_run" value="1" style="width:auto" {'checked' if manual_run else ''} onchange="onManualRunToggle(this)">
+  Ручной запуск цикла (игнорировать начало окна)
+</label>
 <div class="row">
   <div>
-    <label for="ctrl_win_start">Начало окна регулирования</label>
-    <input id="ctrl_win_start" type="time" name="win_start" value="{html.escape(win_start)}">
+    <label for="inp-win-start">Начало окна регулирования</label>
+    <input id="inp-win-start" type="time" name="win_start" value="{html.escape(win_start)}" {'disabled' if manual_run else ''}>
   </div>
   <div>
-    <label for="ctrl_win_end">Конец окна регулирования</label>
-    <input id="ctrl_win_end" type="time" name="win_end" value="{html.escape(win_end)}">
+    <label for="inp-win-end">Конец окна регулирования</label>
+    <input id="inp-win-end" type="time" name="win_end" value="{html.escape(win_end)}">
   </div>
 </div>
 <div class="meta">Пустые поля = круглосуточно 24/7; поддерживается ночное окно (например, 22:00 – 10:00).</div>
@@ -554,7 +596,7 @@ def _render_profiles_tab(
     </label>
   </div>
 </details>
-<button type="submit" class="btn primary" style="margin-top:12px">Сохранить параметры контура</button>
+<button id="btn-save-params" data-testid="btn-save-params" type="submit" class="btn primary" style="margin-top:12px">Сохранить параметры контура</button>
 </form>
 </div>"""
 
@@ -610,11 +652,11 @@ def _render_profiles_tab(
                 f'<div class="prof-acts">'
                 f'<button type="button" class="btn-icon" title="Переименовать" onclick="toggleProfileBox(\'{ren_id}\')">&#9998;</button>'
                 f'<button type="button" class="btn-icon" title="Изменить описание" onclick="toggleProfileBox(\'{desc_id}\')">&#128196;</button>'
-                f'<form method="post" action="/settings?tab=settings&section=profiles&device_id={dev_q}" style="margin:0" onsubmit="return confirm({html.escape(json.dumps(del_prompt, ensure_ascii=False), quote=True)});">'
+                f'<form method="post" action="/settings?tab=settings&section=profiles&device_id={dev_q}" style="margin:0" data-confirm-msg="{html.escape(del_prompt, quote=True)}" onsubmit="return confirmDeleteProfile(this);">'
                 f'<input type="hidden" name="action" value="delete_room_profile">'
                 f'<input type="hidden" name="device_id" value="{html.escape(dev_id)}">'
                 f'<input type="hidden" name="profile_id" value="{html.escape(pid)}">'
-                f'<button type="submit" class="btn-icon danger" title="Удалить">&times;</button>'
+                f'<button type="submit" class="btn-icon danger" data-testid="btn-del-profile-{html.escape(pid, quote=True)}" title="Удалить">&times;</button>'
                 f'</form></div></div>'
             )
         manage_html = '<div class="card" style="margin-top:12px;"><h2 style="margin-top:0">Управление профилями</h2>' + "".join(prof_rows) + '</div>'
@@ -660,10 +702,14 @@ def _interval_bounds_for_date(
     win_start: str,
     win_end: str,
     active_tz: ZoneInfo,
+    manual_run: bool = False,
 ) -> tuple[datetime, datetime, str]:
     st = _parse_hhmm_tuple(win_start)
     en = _parse_hhmm_tuple(win_end)
-    if st and en:
+    if manual_run and en:
+        end_local = datetime.combine(target_date, dt_time(en[0], en[1]), tzinfo=active_tz)
+        start_local = end_local - timedelta(hours=24)
+    elif st and en:
         if st > en:
             start_local = datetime.combine(target_date - timedelta(days=1), dt_time(st[0], st[1]), tzinfo=active_tz)
             end_local = datetime.combine(target_date, dt_time(en[0], en[1]), tzinfo=active_tz)
@@ -687,6 +733,7 @@ def _build_available_intervals(
     win_end: str,
     active_tz: ZoneInfo,
     max_items: int = 7,
+    manual_run: bool = False,
 ) -> list[dict[str, Any]]:
     if min_ts is not None and max_ts is not None:
         min_d = _telemetry_dt_to_interval_date(min_ts.astimezone(active_tz), win_start, win_end)
@@ -712,7 +759,7 @@ def _build_available_intervals(
     cur_d = max_d
     win_items = 0
     while cur_d >= min_d and win_items < max(1, int(max_items)):
-        win_s, win_e, label = _interval_bounds_for_date(cur_d, win_start, win_end, active_tz)
+        win_s, win_e, label = _interval_bounds_for_date(cur_d, win_start, win_end, active_tz, manual_run=manual_run)
         items.append({
             "key": cur_d.isoformat(),
             "label": label,
@@ -912,6 +959,7 @@ def _render_history_tab(
     rule = rules_by_id.get(dev_id) or {}
     win_start = normalize_hhmm(rule.get("window_start"))
     win_end = normalize_hhmm(rule.get("window_end"))
+    manual_run = bool(rule.get("manual_run", False))
 
     bounds_loader = load_bounds_fn or load_co2_telemetry_bounds
     range_loader = load_range_fn or load_co2_telemetry_range
@@ -928,7 +976,7 @@ def _render_history_tab(
                 continue
         return False
 
-    intervals = _build_available_intervals(min_ts, max_ts, win_start, win_end, active_tz, max_items=7)
+    intervals = _build_available_intervals(min_ts, max_ts, win_start, win_end, active_tz, max_items=7, manual_run=manual_run)
     req_int = str(q_params.get("interval") or q_params.get("date") or "").strip()
     rolling_int = next((it for it in intervals if it.get("is_rolling")), intervals[0])
     default_win_int = next((it for it in intervals if not it.get("is_rolling")), rolling_int)
@@ -1014,7 +1062,7 @@ def _render_history_tab(
 <noscript><button type="submit" style="margin-top:8px">Показать</button></noscript>
 </form>"""
 
-    win_desc = f"{win_start}–{win_end}" if (win_start and win_end) else "24/7"
+    win_desc = f"вручную до {win_end}" if (manual_run and win_end) else (f"{win_start}–{win_end}" if (win_start and win_end) else "24/7")
     if selected_int.get("is_rolling"):
         sub_html = (
             f'<div class="hist-sub">Интервал: <code>{html.escape(selected_int["label"])}</code> '
@@ -1037,7 +1085,7 @@ def _render_history_tab(
             active_tz,
             yellow_ppm,
             red_ppm,
-            win_start_local=win_s,
+            win_start_local=None if manual_run else win_s,
             win_end_local=win_e,
             black_ppm=black_ppm,
         )
@@ -1344,4 +1392,4 @@ def _render_weather_tab(
     </div>
     """
 
-# BUILD_END: bld-20261230T1100Z-6e2b4d9a | prana_local_bridge/src/settings_ui.py | remove outer card on settings tab, use .card and compact .btn on profiles/weather tabs
+# BUILD_END: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/settings_ui.py | add log health badge, manual_run UI, SVG window_end, and #appConfirmModal

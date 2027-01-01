@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261228T0650Z-9c4e2a1f | prana_local_bridge/src/automation.py
+# FILE_BUILD: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/automation.py
 import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -596,9 +596,11 @@ def _handle_out_of_window(run: _PranaCronRun) -> tuple[int, int, int, int]:
     min_hold_min = max(1, int(run.rule.get("min_hold_minutes") or 30))
     already_closed = str(lh.get("last_target_speed") or "") == "__OUT_OF_WINDOW__"
     pending_off = bool(lh.get("pending_window_off"))
+    manual_run = bool(run.rule.get("manual_run", False))
     in_close_grace = _in_window_close_grace(run.now_local, str(run.rule.get("window_end") or ""), min_hold_min)
+    force_close_manual = manual_run and in_close_grace
     need_off_now = run.auto_enabled and (run.cur_on or pending_off) and (
-        ((not already_closed) and in_close_grace) or pending_off
+        ((not already_closed) and in_close_grace) or force_close_manual or pending_off
     )
 
     ch = 0
@@ -998,6 +1000,7 @@ def _process_cron_device(
         str(rule.get("window_end") or ""),
         lh_state,
         now_utc=now_utc,
+        manual_run=bool(rule.get("manual_run", False)),
     )
     if win_info.get("override_expired"):
         run.lh_state = {**lh_state, "window_override_mode": "", "window_override_until": None}
@@ -1098,4 +1101,4 @@ def run_cron_cycle(
         "passive": passive,
         "ts": _to_iso_utc(now_utc),
     }
-# BUILD_END: bld-20261228T0650Z-9c4e2a1f | prana_local_bridge/src/automation.py | choose in_window_auto_on start speed by current CO2 zone
+# BUILD_END: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/automation.py | support manual_run in window resolution and out_of_window forced off

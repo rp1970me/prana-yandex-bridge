@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1345Z-e2e1d4e5 | prana_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/web_ui.py
 import html
 import re
 import urllib.parse
@@ -78,8 +78,8 @@ def _render_nav_header(active_tab: str, req_dev_id: str, instance_name: str = ""
         cls = "tab active" if active_tab == key else "tab"
         pwa_hide = ' data-pwa-hide="1"' if key == "settings" else ""
         href_q = f"/settings?tab={key}" if key == "settings" else f"/settings?tab={key}{dev_q}"
-        nav_links.append(f'<a class="{cls}"{pwa_hide} href="{href_q}">{html.escape(label)}</a>')
-    nav_links.append(f'<a class="tab" data-pwa-hide="1" href="/settings?tab=settings&help=1{dev_q}" title="Справка">?</a>')
+        nav_links.append(f'<a class="{cls}" data-testid="nav-tab-{key}"{pwa_hide} href="{href_q}">{html.escape(label)}</a>')
+    nav_links.append(f'<a class="tab" data-testid="nav-tab-help" data-pwa-hide="1" href="/settings?tab=settings&help=1{dev_q}" title="Справка">?</a>')
     ver_raw = str(ADDON_VERSION or "").strip()
     ver_label = ver_raw if ver_raw.startswith("v") else f"v{ver_raw}"
     ver_badge = (
@@ -408,7 +408,7 @@ def _render_settings_hub() -> str:
         ),
     ]
     links_html = "".join(
-        f'<a class="settings-menu-item" href="/settings?tab=settings&section={html.escape(sec, quote=True)}">'
+        f'<a class="settings-menu-item" data-testid="settings-sec-{html.escape(sec, quote=True)}" href="/settings?tab=settings&section={html.escape(sec, quote=True)}">'
         f'<div><div class="settings-menu-title">{html.escape(title)}</div>'
         f'<div class="settings-menu-desc">{html.escape(desc)}</div></div>'
         f'<span class="settings-menu-arrow">&rarr;</span>'
@@ -513,11 +513,50 @@ def _render_controllers_card(store: StateStore, active_tz: Any) -> str:
     """
 
 
+def _render_ha_status_card(gateway: DeviceGateway) -> str:
+    ha_ok: bool | None = False
+    ha_target = ""
+    ha_error = ""
+    try:
+        ping_fn = getattr(gateway, "ping", None)
+        default_ping = getattr(DeviceGateway, "ping", None)
+        if ping_fn is not None and getattr(ping_fn, "__func__", None) is not default_ping:
+            ha_ok = bool(ping_fn())
+            ha_target = gateway.safe_ha_target() if hasattr(gateway, "safe_ha_target") else ""
+        elif hasattr(gateway, "ping_status"):
+            pst = gateway.ping_status(timeout=2.5)
+            ha_ok = pst.get("ha_ok")
+            ha_target = str(pst.get("ha_target") or "")
+            ha_error = str(pst.get("ha_error") or "")
+        else:
+            ha_ok = bool(gateway.ping())
+    except Exception as exc:
+        ha_ok = False
+        ha_error = str(exc)[:120]
+    if ha_ok is True:
+        st_badge = '<span class="badge on">Подключён</span>'
+    elif ha_ok is None:
+        st_badge = '<span class="badge">Не настроен</span>'
+    else:
+        st_badge = '<span class="badge err">Нет связи</span>'
+    tgt_html = f'<div class="meta" style="margin-top:6px;">Адрес HA: <code>{html.escape(ha_target)}</code></div>' if ha_target else ""
+    err_html = f'<div class="meta" style="margin-top:4px;color:#a40e26;">Причина: <code>{html.escape(ha_error)}</code></div>' if (ha_error and ha_ok is not True) else ""
+    return f"""
+    <div class="card" style="margin-top:12px;">
+      <h2>Связь с Home Assistant</h2>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">{st_badge}</div>
+      {tgt_html}
+      {err_html}
+    </div>
+    """
+
+
 def _render_system_section(store: StateStore, gateway: DeviceGateway, active_tz: Any, tz_name: str, req_clean: str) -> str:
     inst_info = resolve_instance_info(store, gateway, fetch_ha=False)
     inst_ph = html.escape(inst_info["default_name"], quote=True)
     inst_val = html.escape(inst_info["override_name"], quote=True)
     s_cfg = store.get_season_config() if hasattr(store, "get_season_config") else {}
+    ha_card_html = _render_ha_status_card(gateway)
     return f"""
     <div class="card">
       <h2>Общие настройки</h2>
@@ -560,6 +599,7 @@ def _render_system_section(store: StateStore, gateway: DeviceGateway, active_tz:
       </form>
     </div>
 
+    {ha_card_html}
     {_render_controllers_card(store, active_tz)}
     """
 
@@ -941,22 +981,37 @@ def _post_control_modes(ctx: _PostCtx) -> dict[str, Any]:
         msg_txt = "Режим отпуска включён" if vac_next else "Режим отпуска выключен"
         return ctx.redir(f"/settings?tab=control&device_id={urllib.parse.quote(ctx.dev_id)}&kind=ok&msg={urllib.parse.quote(msg_txt)}")
     if mode_cmd in ("cycle_start", "cycle_stop"):
-        ov_mode = "force_in" if mode_cmd == "cycle_start" else "force_out"
-        target_b = "end" if mode_cmd == "cycle_start" else "start"
         rule = ctx.store.get_or_default_rule(ctx.dev_id, ensure_row=False)
+        manual_run = bool(rule.get("manual_run", False))
         now_local = datetime.now(ctx.store.get_tz())
         lh = ctx.store.get_lookahead_state(ctx.dev_id) or {}
-        until_dt = compute_next_window_boundary_utc(
-            now_local, str(rule.get("window_start") or ""), str(rule.get("window_end") or ""), target_boundary=target_b
-        )
-        ctx.store.upsert_lookahead_state(
-            ctx.dev_id,
-            {
-                **lh,
-                "window_override_mode": ov_mode,
-                "window_override_until": until_dt.strftime("%Y-%m-%dT%H:%M:%SZ") if until_dt else None,
-            },
-        )
+        if manual_run and mode_cmd == "cycle_stop":
+            ctx.store.upsert_lookahead_state(
+                ctx.dev_id,
+                {
+                    **lh,
+                    "window_override_mode": "",
+                    "window_override_until": None,
+                },
+            )
+        else:
+            ov_mode = "force_in" if mode_cmd == "cycle_start" else "force_out"
+            target_b = "end" if mode_cmd == "cycle_start" else "start"
+            until_dt = compute_next_window_boundary_utc(
+                now_local,
+                str(rule.get("window_start") or ""),
+                str(rule.get("window_end") or ""),
+                target_boundary=target_b,
+                manual_run=manual_run,
+            )
+            ctx.store.upsert_lookahead_state(
+                ctx.dev_id,
+                {
+                    **lh,
+                    "window_override_mode": ov_mode,
+                    "window_override_until": until_dt.strftime("%Y-%m-%dT%H:%M:%SZ") if until_dt else None,
+                },
+            )
         if mode_cmd == "cycle_start" and not bool(dev_row.get("is_on")):
             apply_prana_command(ctx.store, ctx.gateway, ctx.dev_id, is_on=True, speed="quiet", manual=False)
         elif mode_cmd == "cycle_stop" and bool(dev_row.get("is_on")):
@@ -1017,9 +1072,15 @@ def _post_control_params(ctx: _PostCtx) -> dict[str, Any]:
         sv = str(ctx.form.get(sk) or "").strip()
         if sv:
             cur_rule[sk] = sv
-    ws_raw = ctx.form.get("win_start") if "win_start" in ctx.form else ctx.form.get("window_start")
+    if ctx.form.get("has_manual_run") == "1":
+        cur_rule["manual_run"] = str(ctx.form.get("manual_run") or "").lower() in ("1", "true", "on")
+    elif "manual_run" in ctx.form:
+        cur_rule["manual_run"] = str(ctx.form.get("manual_run") or "").lower() in ("1", "true", "on")
+    has_ws = ("win_start" in ctx.form) or ("window_start" in ctx.form)
+    if not (cur_rule.get("manual_run") and not has_ws):
+        ws_raw = ctx.form.get("win_start") if "win_start" in ctx.form else ctx.form.get("window_start")
+        cur_rule["window_start"] = normalize_hhmm(ws_raw)
     we_raw = ctx.form.get("win_end") if "win_end" in ctx.form else ctx.form.get("window_end")
-    cur_rule["window_start"] = normalize_hhmm(ws_raw)
     cur_rule["window_end"] = normalize_hhmm(we_raw)
     ctx.store.upsert_rule(ctx.dev_id, cur_rule)
     if cur_rule.get("auto_co2") is not None:
@@ -1297,4 +1358,4 @@ def handle_settings_post(
     if handler is not None:
         return handler(ctx)
     return ctx.redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20261230T1345Z-e2e1d4e5 | prana_local_bridge/src/web_ui.py | use window.URL in pairCodeModal close_js
+# BUILD_END: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/web_ui.py | add nav/settings data-testid, HA status card, and manual_run form handling

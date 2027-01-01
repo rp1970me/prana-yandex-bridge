@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1140Z-2d8f4a1c | prana_local_bridge/src/storage_profiles.py
+# FILE_BUILD: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/storage_profiles.py
 import json
 import re
 import sqlite3
@@ -45,6 +45,7 @@ class _ProfilesRulesMixin:
             "speed_black": row["speed_black"],
             "window_start": row["window_start"] or "",
             "window_end": row["window_end"] or "",
+            "manual_run": bool(row["manual_run"]) if ("manual_run" in row.keys() and row["manual_run"] is not None) else False,
             "updated_at": row["updated_at"],
         }
     def get_rule(self, device_id: str) -> dict[str, Any] | None:
@@ -68,9 +69,9 @@ class _ProfilesRulesMixin:
                     window_minutes, look_ahead_minutes, min_r2, min_slope_ppm_h,
                     min_hold_minutes, min_points, ignore_negative_slope,
                     speed_green, speed_yellow, speed_red, speed_black,
-                    window_start, window_end, updated_at
+                    window_start, window_end, manual_run, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(device_id) DO UPDATE SET
                     device_name = excluded.device_name,
                     profile_id = excluded.profile_id,
@@ -93,6 +94,7 @@ class _ProfilesRulesMixin:
                     speed_black = excluded.speed_black,
                     window_start = excluded.window_start,
                     window_end = excluded.window_end,
+                    manual_run = excluded.manual_run,
                     updated_at = excluded.updated_at
                 """,
                 (
@@ -118,6 +120,7 @@ class _ProfilesRulesMixin:
                     merged.get("speed_black"),
                     str(merged.get("window_start") or ""),
                     str(merged.get("window_end") or ""),
+                    1 if bool(merged.get("manual_run", False)) else 0,
                     now_utc,
                 ),
             )
@@ -239,6 +242,7 @@ class _ProfilesRulesMixin:
             "speed_black": row["speed_black"],
             "window_start": row["window_start"] or "",
             "window_end": row["window_end"] or "",
+            "manual_run": bool(row["manual_run"]) if ("manual_run" in row.keys() and row["manual_run"] is not None) else False,
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
         }
@@ -270,9 +274,9 @@ class _ProfilesRulesMixin:
                     window_minutes, look_ahead_minutes, min_r2, min_slope_ppm_h,
                     min_hold_minutes, min_points, ignore_negative_slope,
                     speed_green, speed_yellow, speed_red, speed_black,
-                    window_start, window_end, created_at, updated_at
+                    window_start, window_end, manual_run, created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(profile_id) DO UPDATE SET
                     profile_name = excluded.profile_name,
                     description = excluded.description,
@@ -295,6 +299,7 @@ class _ProfilesRulesMixin:
                     speed_black = excluded.speed_black,
                     window_start = excluded.window_start,
                     window_end = excluded.window_end,
+                    manual_run = excluded.manual_run,
                     updated_at = excluded.updated_at
                 """,
                 (
@@ -320,6 +325,7 @@ class _ProfilesRulesMixin:
                     merged.get("speed_black"),
                     str(merged.get("window_start") or ""),
                     str(merged.get("window_end") or ""),
+                    1 if bool(merged.get("manual_run", False)) else 0,
                     created_at,
                     now_utc,
                 ),
@@ -629,4 +635,4 @@ class _ProfilesRulesMixin:
             "rules": len(rules),
         }
 
-# BUILD_END: bld-20261230T1140Z-2d8f4a1c | prana_local_bridge/src/storage_profiles.py | validate device_id and profile_id integrity on backup import
+# BUILD_END: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/storage_profiles.py | persist manual_run in regulation rules and room profiles

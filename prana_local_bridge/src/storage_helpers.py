@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1330Z-2d4f6a8c | prana_local_bridge/src/storage_helpers.py
+# FILE_BUILD: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/storage_helpers.py
 import json
 import math
 from datetime import datetime, timedelta, timezone
@@ -131,6 +131,7 @@ _RULE_PROFILE_KEYS = (
     "speed_black",
     "window_start",
     "window_end",
+    "manual_run",
 )
 
 def default_regulation_rule(device_id: str, device_name: str = "") -> dict[str, Any]:
@@ -157,6 +158,7 @@ def default_regulation_rule(device_id: str, device_name: str = "") -> dict[str, 
         "speed_black": str(AUTO_SPEED_BLACK),
         "window_start": "",
         "window_end": "",
+        "manual_run": False,
     }
 
 def compute_next_window_boundary_utc(
@@ -164,7 +166,10 @@ def compute_next_window_boundary_utc(
     window_start: str,
     window_end: str,
     target_boundary: str = "end",
+    manual_run: bool = False,
 ) -> datetime | None:
+    if manual_run and target_boundary != "end":
+        return None
     hhmm = normalize_hhmm(window_end if target_boundary == "end" else window_start)
     parsed = parse_hhmm_tuple(hhmm)
     if parsed is None:
@@ -181,12 +186,16 @@ def resolve_effective_window(
     window_end: str,
     lh_state: dict[str, Any] | None = None,
     now_utc: datetime | None = None,
+    manual_run: bool = False,
 ) -> dict[str, Any]:
     s_norm = normalize_hhmm(window_start)
     e_norm = normalize_hhmm(window_end)
     s_parsed = parse_hhmm_tuple(s_norm)
     e_parsed = parse_hhmm_tuple(e_norm)
-    if s_parsed is None or e_parsed is None or s_parsed == e_parsed:
+    is_manual = bool(manual_run)
+    if is_manual:
+        schedule_in_window = False if e_parsed is not None else True
+    elif s_parsed is None or e_parsed is None or s_parsed == e_parsed:
         schedule_in_window = True
     else:
         sm = s_parsed[0] * 60 + s_parsed[1]
@@ -201,12 +210,15 @@ def resolve_effective_window(
     override_active = False
     override_expired = False
 
-    if mode in ("force_in", "force_out"):
+    allowed_modes = ("force_in",) if is_manual else ("force_in", "force_out")
+    if mode in allowed_modes:
         if until_dt is not None and cur_utc >= until_dt:
             override_expired = True
             mode = ""
         else:
             override_active = True
+    elif mode in ("force_in", "force_out"):
+        mode = ""
 
     if override_active and mode == "force_in":
         in_window = True
@@ -215,7 +227,7 @@ def resolve_effective_window(
     else:
         in_window = schedule_in_window
 
-    has_window = s_parsed is not None and e_parsed is not None and s_parsed != e_parsed
+    has_window = (e_parsed is not None) if is_manual else (s_parsed is not None and e_parsed is not None and s_parsed != e_parsed)
     return {
         "has_window": has_window,
         "in_window": in_window,
@@ -246,10 +258,11 @@ _RULE_FIELD_LABELS: dict[str, str] = {
     "speed_black": "Скорость (чёрная)",
     "window_start": "Начало окна",
     "window_end": "Конец окна",
+    "manual_run": "Ручной запуск цикла",
 }
 
 def _fmt_rule_diff_val(key: str, val: Any) -> str:
-    if key in ("auto_co2", "predictive_enabled", "ignore_negative_slope"):
+    if key in ("auto_co2", "predictive_enabled", "ignore_negative_slope", "manual_run"):
         return "вкл" if bool(val) else "выкл"
     if key in ("window_start", "window_end", "speed_green", "speed_yellow", "speed_red", "speed_black"):
         return str(val or "").strip() or "—"
@@ -270,7 +283,7 @@ def diff_prana_rule_from_profile(rule: dict[str, Any], prof: dict[str, Any]) -> 
     for k in _RULE_PROFILE_KEYS:
         rv = rule.get(k)
         pv = prof.get(k)
-        if k in ("auto_co2", "black_ppm", "speed_black") and pv is None:
+        if k in ("auto_co2", "black_ppm", "speed_black", "manual_run") and pv is None:
             continue
         changed = False
         if k in ("window_start", "window_end", "speed_green", "speed_yellow", "speed_red", "speed_black"):
@@ -338,7 +351,7 @@ def build_prana_profile_description(rule: dict[str, Any]) -> str:
     h_ppm = _num("hysteresis_ppm", CO2_HYSTERESIS_PPM)
     ws = normalize_hhmm(rule.get("window_start"))
     we = normalize_hhmm(rule.get("window_end"))
-    win_str = f"{ws}–{we}" if (ws and we and ws != we) else "24/7"
+    win_str = f"вручную до {we}" if (bool(rule.get("manual_run", False)) and we) else (f"{ws}–{we}" if (ws and we and ws != we) else "24/7")
     auto_str = "вкл" if (True if rule.get("auto_co2") is None else bool(rule.get("auto_co2"))) else "выкл"
     pred_on = bool(CO2_PREDICTIVE_ENABLED if rule.get("predictive_enabled") is None else rule.get("predictive_enabled"))
     if pred_on:
@@ -363,4 +376,4 @@ def build_prana_profile_description(rule: dict[str, Any]) -> str:
         f"Скорости: {sp_g}/{sp_y}/{sp_r}/{sp_b}"
     )
     return desc[:400]
-# BUILD_END: bld-20261222T1330Z-2d4f6a8c | prana_local_bridge/src/storage_helpers.py | add build_prana_profile_description helper
+# BUILD_END: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/storage_helpers.py | support manual_run in window resolution, diffs, and profile description

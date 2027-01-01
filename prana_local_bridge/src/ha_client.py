@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/ha_client.py
+# FILE_BUILD: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/ha_client.py
 import base64
 import json
 import math
@@ -162,11 +162,12 @@ class DeviceGateway:
         timeout: float = 10.0,
         sandbox_mode: bool | None = None,
     ) -> None:
-        default_url = os.environ.get("HA_URL", "").strip() or "http://supervisor/core"
-        default_token = (
-            os.environ.get("HA_TOKEN", "").strip()
-            or os.environ.get("SUPERVISOR_TOKEN", "").strip()
-        )
+        raw_env_url = os.environ.get("HA_URL", "").strip()
+        raw_sup_tok = os.environ.get("SUPERVISOR_TOKEN", "").strip()
+        default_url = raw_env_url or "http://supervisor/core"
+        default_token = os.environ.get("HA_TOKEN", "").strip() or raw_sup_tok
+        self._ha_url_explicit = bool((ha_url if ha_url is not None else raw_env_url).strip())
+        self._has_supervisor_token = bool(raw_sup_tok)
         self.ha_url = (ha_url if ha_url is not None else default_url).rstrip("/")
         self.ha_token = ha_token if ha_token is not None else default_token
         self.timeout = float(timeout)
@@ -192,6 +193,7 @@ class DeviceGateway:
         path: str,
         method: str = "GET",
         body: dict[str, Any] | None = None,
+        timeout: float | None = None,
     ) -> tuple[int, Any]:
         url = f"{self.ha_url}{path}"
         data_bytes = (
@@ -206,7 +208,8 @@ class DeviceGateway:
             method=method.upper(),
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            eff_t = float(timeout) if timeout is not None else self.timeout
+            with urllib.request.urlopen(req, timeout=eff_t) as resp:
                 raw = resp.read().decode("utf-8", errors="replace")
                 return resp.status, json.loads(raw) if raw.strip() else {}
         except urllib.error.HTTPError as exc:
@@ -219,9 +222,47 @@ class DeviceGateway:
         except Exception as exc:
             return 0, {"error": str(exc)}
 
+    def safe_ha_target(self) -> str:
+        raw = str(self.ha_url or "").strip()
+        if not raw:
+            return ""
+        try:
+            p = urllib.parse.urlparse(raw)
+            if p.scheme and p.hostname:
+                port_s = f":{p.port}" if p.port else ""
+                path_s = p.path.rstrip("/")
+                return f"{p.scheme}://{p.hostname}{port_s}{path_s}"
+        except Exception:
+            pass
+        return raw.split("?", 1)[0]
+
+    def ping_status(self, timeout: float = 2.5) -> dict[str, Any]:
+        target = self.safe_ha_target()
+        if not self._ha_url_explicit and not self._has_supervisor_token:
+            return {"ha_ok": None, "ha_target": "", "ha_error": "Не настроен HA_URL"}
+        eff_t = max(0.5, float(timeout))
+        status, data = self._rest_json("/api/", timeout=eff_t)
+        if status == 200 and isinstance(data, dict):
+            return {"ha_ok": True, "ha_target": target, "ha_error": ""}
+        if status in (401, 403):
+            return {"ha_ok": False, "ha_target": target, "ha_error": f"HTTP {status}: проверьте HA_TOKEN"}
+        if status > 0:
+            return {"ha_ok": False, "ha_target": target, "ha_error": f"HTTP {status}"}
+        err_raw = str((data or {}).get("error") or "").strip()
+        err_low = err_raw.lower()
+        if "timed out" in err_low or "timeout" in err_low:
+            msg = f"Таймаут ({eff_t:g} с)"
+        elif any(k in err_low for k in ("name or service not known", "temporary failure in name resolution", "nodename nor servname", "getaddrinfo")):
+            host = urllib.parse.urlparse(target).hostname or target
+            msg = f"DNS: не найден хост {host}"
+        elif "connection refused" in err_low:
+            msg = f"Соединение отклонено ({target})"
+        else:
+            msg = err_raw[:120] if err_raw else "Ошибка соединения"
+        return {"ha_ok": False, "ha_target": target, "ha_error": msg}
+
     def ping(self) -> bool:
-        status, data = self._rest_json("/api/")
-        return status == 200 and isinstance(data, dict)
+        return bool(self.ping_status(timeout=self.timeout).get("ha_ok"))
 
     def get_location_name(self) -> str:
         status, data = self._rest_json("/api/config")
@@ -792,4 +833,4 @@ def read_outdoor_temperature(
             return None, "unavailable"
         return round(val, 2), "ok"
     return None, "disabled"
-# BUILD_END: bld-20261229T1730Z-6a4d8e2c | prana_local_bridge/src/ha_client.py | support SANDBOX_MODE, call_service retry, 60s catalog cache, and get_location_name
+# BUILD_END: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/ha_client.py | add ping_status with short timeout and safe ha_target/ha_error diagnostics

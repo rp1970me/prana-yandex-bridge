@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261222T1200Z-3c7d9e1a | src/validator.py
+# FILE_BUILD: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/validator.py
 import math
 from typing import Any
 
@@ -105,10 +105,16 @@ def validate_room_settings(
 
     ws = str(rule.get("window_start") or "").strip()
     we = str(rule.get("window_end") or "").strip()
-    if bool(ws) != bool(we):
-        warnings.append("Задана только одна граница окна расписания; окно будет считаться круглосуточным 24/7.")
-    elif ws and we and (parse_hhmm_tuple(ws) is None or parse_hhmm_tuple(we) is None):
-        errors.append("Некорректный формат времени окна расписания (ожидается HH:MM).")
+    if bool(rule.get("manual_run", False)):
+        if not we:
+            warnings.append("При ручном запуске цикла не задан конец окна (window_end); окно будет считаться круглосуточным 24/7.")
+        elif parse_hhmm_tuple(we) is None:
+            errors.append("Некорректный формат времени конца окна (ожидается HH:MM).")
+    else:
+        if bool(ws) != bool(we):
+            warnings.append("Задана только одна граница окна расписания; окно будет считаться круглосуточным 24/7.")
+        elif ws and we and (parse_hhmm_tuple(ws) is None or parse_hhmm_tuple(we) is None):
+            errors.append("Некорректный формат времени окна расписания (ожидается HH:MM).")
 
     info.append(f"Период цикла автоматики (cron_interval_sec): {CRON_INTERVAL_SEC} с.")
     return {
@@ -117,4 +123,4 @@ def validate_room_settings(
         "warnings": warnings,
         "info": info,
     }
-# BUILD_END: bld-20261222T1200Z-3c7d9e1a | src/validator.py | add non-blocking Prana room settings diagnostic validator
+# BUILD_END: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/validator.py | validate only window_end when manual_run is enabled

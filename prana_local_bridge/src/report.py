@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T1240Z-a1b2c3d4 | prana_local_bridge/src/report.py
+# FILE_BUILD: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/report.py
 import json
 import math
 from datetime import datetime, timedelta, timezone
@@ -197,7 +197,7 @@ def build_markdown_report(
             lh = lh_by_id.get(did) or {}
             ws = normalize_hhmm(rule.get("window_start"))
             we = normalize_hhmm(rule.get("window_end"))
-            win_str = f"{ws}–{we}" if ws and we else "круглосуточно"
+            win_str = f"вручную до {we}" if (bool(rule.get("manual_run", False)) and we) else (f"{ws}–{we}" if ws and we else "круглосуточно")
             auto_str = "вкл" if (True if dev.get("auto_co2") is None else bool(dev.get("auto_co2"))) else "выкл"
             vac_str = "да" if bool(dev.get("vacation_mode")) else "нет"
             pred_str = "вкл" if bool(rule.get("predictive_enabled")) else "выкл"
@@ -267,4 +267,4 @@ def build_markdown_report(
             lines.append("")
 
     return "\n".join(lines)
-# BUILD_END: bld-20261230T1240Z-a1b2c3d4 | prana_local_bridge/src/report.py | add build_logs_filename with project id
+# BUILD_END: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/report.py | format manual_run window in telemetry report

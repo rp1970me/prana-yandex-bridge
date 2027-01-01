@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20261230T0950Z-4f8a2c1d | prana_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/local_storage.py
 import ipaddress
 import json
 import math
@@ -573,17 +573,51 @@ def _normalize_log_severity(level: Any) -> str | None:
     return None
 
 
+def _extract_log_scope(entry: dict[str, Any]) -> tuple[str, str]:
+    raw_d = entry.get("details")
+    if not isinstance(raw_d, dict):
+        raw_d = entry.get("data")
+    if not isinstance(raw_d, dict):
+        return "", ""
+    dev_id = str(raw_d.get("device_id") or "").strip()
+    room_alias = str(raw_d.get("room_alias") or "").strip()
+    return dev_id, room_alias
+
+
+def _update_log_health_map(health: dict[str, Any], entry: dict[str, Any], sev: str) -> None:
+    key = "last_error" if sev == "error" else "last_warn"
+    health["_schema"] = 2
+    health[key] = entry
+    dev_id, room_alias = _extract_log_scope(entry)
+    if dev_id:
+        by_dev = health.setdefault("by_device", {})
+        if isinstance(by_dev, dict):
+            bucket = by_dev.setdefault(dev_id, {})
+            if isinstance(bucket, dict):
+                bucket[key] = entry
+    if room_alias:
+        by_room = health.setdefault("by_room", {})
+        if isinstance(by_room, dict):
+            bucket = by_room.setdefault(room_alias, {})
+            if isinstance(bucket, dict):
+                bucket[key] = entry
+    if not dev_id and not room_alias:
+        glob = health.setdefault("global", {})
+        if isinstance(glob, dict):
+            glob[key] = entry
+
+
 def _read_log_health_unlocked() -> dict[str, Any]:
     hp = _log_health_file_path()
     if hp.exists():
         try:
             raw = json.loads(hp.read_text(encoding="utf-8", errors="replace"))
-            if isinstance(raw, dict):
+            if isinstance(raw, dict) and raw.get("_schema") == 2:
                 return raw
         except (OSError, json.JSONDecodeError):
             pass
     fp = _log_file_path()
-    health: dict[str, Any] = {}
+    health: dict[str, Any] = {"_schema": 2, "by_device": {}, "by_room": {}, "global": {}}
     if fp.exists():
         try:
             lines = fp.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -598,10 +632,8 @@ def _read_log_health_unlocked() -> dict[str, Any]:
                 if not isinstance(obj, dict):
                     continue
                 sev = _normalize_log_severity(obj.get("level"))
-                if sev == "error":
-                    health["last_error"] = obj
-                elif sev == "warn":
-                    health["last_warn"] = obj
+                if sev in ("error", "warn"):
+                    _update_log_health_map(health, obj, sev)
         except OSError:
             pass
     return health
@@ -616,7 +648,11 @@ def _write_log_health_unlocked(health: dict[str, Any]) -> None:
         pass
 
 
-def get_daily_log_health(tz: tzinfo) -> dict[str, Any]:
+def get_daily_log_health(
+    tz: tzinfo,
+    device_id: str | None = None,
+    room_alias: str | None = None,
+) -> dict[str, Any]:
     with _LOG_LOCK:
         health = _read_log_health_unlocked()
     today_date = datetime.now(timezone.utc).astimezone(tz).date()
@@ -627,11 +663,46 @@ def get_daily_log_health(tz: tzinfo) -> dict[str, Any]:
         dt = parse_utc_dt(item.get("ts"))
         return bool(dt and dt.astimezone(tz).date() == today_date)
 
-    last_err = health.get("last_error")
-    if _is_today(last_err):
+    def _pick_latest_today(buckets: list[Any], field: str) -> dict[str, Any] | None:
+        best: dict[str, Any] | None = None
+        best_dt: datetime | None = None
+        for b in buckets:
+            if not isinstance(b, dict):
+                continue
+            item = b.get(field)
+            if not _is_today(item):
+                continue
+            dt = parse_utc_dt(item.get("ts"))
+            if dt is not None and (best_dt is None or dt >= best_dt):
+                best = item
+                best_dt = dt
+        return best
+
+    dev_s = str(device_id or "").strip()
+    room_s = str(room_alias or "").strip()
+    scoped = bool(dev_s or room_s)
+    buckets: list[Any] = []
+    if scoped:
+        if dev_s and isinstance(health.get("by_device"), dict):
+            buckets.append(health["by_device"].get(dev_s))
+        if room_s and isinstance(health.get("by_room"), dict):
+            buckets.append(health["by_room"].get(room_s))
+        if isinstance(health.get("global"), dict):
+            buckets.append(health["global"])
+    else:
+        if isinstance(health.get("global"), dict):
+            buckets.append(health["global"])
+        if isinstance(health.get("by_device"), dict):
+            buckets.extend(health["by_device"].values())
+        if isinstance(health.get("by_room"), dict):
+            buckets.extend(health["by_room"].values())
+        buckets.append(health)
+
+    last_err = _pick_latest_today(buckets, "last_error")
+    if last_err is not None:
         return {"status": "error", "event": last_err}
-    last_warn = health.get("last_warn")
-    if _is_today(last_warn):
+    last_warn = _pick_latest_today(buckets, "last_warn")
+    if last_warn is not None:
         return {"status": "warn", "event": last_warn}
     return {"status": "healthy", "event": None}
 
@@ -662,7 +733,7 @@ def append_log(event_type: str, details: dict[str, Any] | None = None, level: st
                 fh.write(line + "\n")
             if sev in ("error", "warn"):
                 health = _read_log_health_unlocked()
-                health["last_error" if sev == "error" else "last_warn"] = payload
+                _update_log_health_map(health, payload, sev)
                 _write_log_health_unlocked(health)
         except OSError:
             pass
@@ -898,4 +969,4 @@ __all__ = [
     "resolve_effective_window",
 ]
 
-# BUILD_END: bld-20261230T0950Z-4f8a2c1d | prana_local_bridge/src/local_storage.py | auto-add controller_ip CIDR tagged with auto_kid
+# BUILD_END: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/local_storage.py | isolate log_health.json by device_id, room_alias, and global

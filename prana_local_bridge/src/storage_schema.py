@@ -1,10 +1,10 @@
-# FILE_BUILD: bld-20261230T1140Z-2d8f4a1c | prana_local_bridge/src/storage_schema.py
+# FILE_BUILD: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/storage_schema.py
 import sqlite3
 from pathlib import Path
 
 from storage_helpers import _utc_now
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 SCHEMA_BACKUP_KEEP = 5
 
 
@@ -89,6 +89,7 @@ class _SchemaMixin:
                 speed_black TEXT,
                 window_start TEXT,
                 window_end TEXT,
+                manual_run INTEGER NOT NULL DEFAULT 0,
                 updated_at TEXT,
                 FOREIGN KEY(profile_id) REFERENCES prana_room_profiles(profile_id) ON DELETE SET NULL
             );
@@ -133,6 +134,7 @@ class _SchemaMixin:
                 speed_black TEXT,
                 window_start TEXT,
                 window_end TEXT,
+                manual_run INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT,
                 updated_at TEXT
             );
@@ -277,6 +279,20 @@ class _SchemaMixin:
                 """
             )
 
+    def _ensure_post_migration_columns_locked(self, conn: sqlite3.Connection) -> None:
+        tbls = {str(r[0]) for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        if "prana_co2_regulation_rules" in tbls:
+            r_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(prana_co2_regulation_rules)").fetchall()}
+            if "manual_run" not in r_cols:
+                conn.execute("ALTER TABLE prana_co2_regulation_rules ADD COLUMN manual_run INTEGER NOT NULL DEFAULT 0;")
+        if "prana_room_profiles" in tbls:
+            p_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(prana_room_profiles)").fetchall()}
+            if "manual_run" not in p_cols:
+                conn.execute("ALTER TABLE prana_room_profiles ADD COLUMN manual_run INTEGER NOT NULL DEFAULT 0;")
+
+    def _migrate_v5_to_v6_locked(self, conn: sqlite3.Connection) -> None:
+        self._ensure_post_migration_columns_locked(conn)
+
     def init_schema(self) -> None:
         with self._lock:
             conn = self._get_conn()
@@ -321,6 +337,8 @@ class _SchemaMixin:
                             "DELETE FROM prana_telemetry_points WHERE device_id NOT IN (SELECT device_id FROM prana_device_states)"
                         )
                     conn.commit()
+                self._ensure_post_migration_columns_locked(conn)
+                conn.commit()
                 return
 
             bak_path = self._backup_before_migration_locked(conn, current_ver)
@@ -336,6 +354,7 @@ class _SchemaMixin:
                 3: self._migrate_v2_to_v3_locked,
                 4: self._migrate_v3_to_v4_locked,
                 5: self._migrate_v4_to_v5_locked,
+                6: self._migrate_v5_to_v6_locked,
             }
             for target_ver in range(current_ver + 1, SCHEMA_VERSION + 1):
                 fn = migrations.get(target_ver)
@@ -360,5 +379,7 @@ class _SchemaMixin:
                         level="error",
                     )
                     raise
+            self._ensure_post_migration_columns_locked(conn)
+            conn.commit()
 
-# BUILD_END: bld-20261230T1140Z-2d8f4a1c | prana_local_bridge/src/storage_schema.py | add FOREIGN KEY constraints and orphan cleanup in schema init
+# BUILD_END: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/storage_schema.py | bump SCHEMA_VERSION=6, add manual_run and _ensure_post_migration_columns_locked
