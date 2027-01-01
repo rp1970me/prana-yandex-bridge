@@ -1,5 +1,6 @@
-# FILE_BUILD: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20270101T1135Z-9d4e2b1c | prana_local_bridge/src/web_ui.py
 import html
+import json
 import re
 import urllib.parse
 from dataclasses import dataclass
@@ -23,6 +24,7 @@ from local_storage import (
     clear_logs,
     compute_next_window_boundary_utc,
     device_row_to_ui_dict,
+    get_daily_log_health,
 )
 from settings_ui import (
     _html_page,
@@ -66,7 +68,39 @@ def _load_ui_context(store: StateStore) -> tuple[list[dict[str, Any]], dict[str,
     return devices, rules_by_id, lookahead_by_id, active_tz, tz_name
 
 
-def _render_nav_header(active_tab: str, req_dev_id: str, instance_name: str = "") -> str:
+
+
+def _render_sys_log_health_badge(health: dict[str, Any], tz: Any) -> tuple[str, str]:
+    status = str(health.get("status") or "healthy")
+    ev = health.get("event")
+    if status not in ("error", "warn") or not isinstance(ev, dict):
+        return '<span class="badge on" style="margin-left:8px;">Система: ОК</span>', ""
+    is_err = status == "error"
+    badge_cls = "err" if is_err else "vac"
+    badge_lbl = "Система: Ошибки" if is_err else "Система: Предупреждения"
+    pop_cls = "diff-pop err" if is_err else "diff-pop"
+    ev_name = str(ev.get("event") or "log")
+    ev_lvl = str(ev.get("level") or status).upper()
+    ev_ts = _fmt_local_ts(ev.get("ts"), tz)
+    ev_data = ev.get("details") if isinstance(ev.get("details"), dict) else ev.get("data")
+    data_line = ""
+    if isinstance(ev_data, dict) and ev_data:
+        data_line = f'<div>Детали: <code>{html.escape(json.dumps(ev_data, ensure_ascii=False))}</code></div>'
+    badge_html = (
+        f'<button type="button" class="badge {badge_cls} badge-btn{(" err" if is_err else "")}" style="margin-left:8px;" aria-expanded="false" '
+        'onclick="toggleLogHealthPop(this,\'sysLogHealthPop\');">'
+        f"{badge_lbl} &#9662;</button>"
+    )
+    pop_html = (
+        f'<div id="sysLogHealthPop" class="{pop_cls}">'
+        f'<div><b>Системное событие ({html.escape(ev_lvl)}):</b> <code>{html.escape(ev_name)}</code> · {html.escape(ev_ts)}</div>'
+        f"{data_line}"
+        "</div>"
+    )
+    return badge_html, pop_html
+
+
+def _render_nav_header(active_tab: str, req_dev_id: str, instance_name: str = "", sys_log_badge: str = "", sys_log_pop: str = "") -> str:
     dev_q = f"&device_id={urllib.parse.quote(req_dev_id)}" if req_dev_id else ""
     tabs = [
         ("control", "Управление"),
@@ -95,9 +129,10 @@ def _render_nav_header(active_tab: str, req_dev_id: str, instance_name: str = ""
     tb_cls = "topbar settings-topbar" if active_tab == "settings" else "topbar"
     return (
         f'<div class="{tb_cls}">'
-        f'<div class="brand" data-pwa-hide="1"><img src="/prana-192.png" alt="Prana" class="brand-ico"><span>Prana Local</span>{ver_badge}{inst_badge}{sandbox_badge}</div>'
+        f'<div class="brand" data-pwa-hide="1"><img src="/prana-192.png" alt="Prana" class="brand-ico"><span>Prana Local</span>{ver_badge}{inst_badge}{sys_log_badge}{sandbox_badge}</div>'
         f'<div class="tabs">{"".join(nav_links)}</div>'
         "</div>"
+        f"{sys_log_pop}"
     )
 
 
@@ -539,14 +574,16 @@ def _render_ha_status_card(gateway: DeviceGateway) -> str:
         st_badge = '<span class="badge">Не настроен</span>'
     else:
         st_badge = '<span class="badge err">Нет связи</span>'
-    tgt_html = f'<div class="meta" style="margin-top:6px;">Адрес HA: <code>{html.escape(ha_target)}</code></div>' if ha_target else ""
-    err_html = f'<div class="meta" style="margin-top:4px;color:#a40e26;">Причина: <code>{html.escape(ha_error)}</code></div>' if (ha_error and ha_ok is not True) else ""
+    details_html = ""
+    if ha_ok is not True:
+        tgt_html = f'<div class="meta" style="margin-top:6px;">Адрес HA: <code>{html.escape(ha_target)}</code></div>' if ha_target else ""
+        err_html = f'<div class="meta" style="margin-top:4px;color:#a40e26;">Причина: <code>{html.escape(ha_error)}</code></div>' if ha_error else ""
+        details_html = tgt_html + err_html
     return f"""
     <div class="card" style="margin-top:12px;">
       <h2>Связь с Home Assistant</h2>
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">{st_badge}</div>
-      {tgt_html}
-      {err_html}
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;"><span>API HA:</span> {st_badge}</div>
+      {details_html}
     </div>
     """
 
@@ -615,8 +652,11 @@ def _wrap_local_page(
     onboarding_modal_html: str = "",
     last_cron_at: str = "",
     instance_name: str = "",
+    active_tz: Any = None,
 ) -> dict[str, Any]:
-    nav = _render_nav_header(tab, req_dev_id, instance_name=instance_name)
+    eff_tz = active_tz if active_tz is not None else timezone.utc
+    sys_badge, sys_pop = _render_sys_log_health_badge(get_daily_log_health(eff_tz, scope="global"), eff_tz)
+    nav = _render_nav_header(tab, req_dev_id, instance_name=instance_name, sys_log_badge=sys_badge, sys_log_pop=sys_pop)
     res = _html_page(
         "Prana Local",
         toast_html + nav + inner_html,
@@ -790,6 +830,7 @@ def handle_settings_get(
         onboarding_modal_html=onb_modal,
         last_cron_at=str((cron_status or {}).get("last_cron_at") or ""),
         instance_name=inst_name,
+        active_tz=active_tz,
     )
 
 
@@ -1358,4 +1399,4 @@ def handle_settings_post(
     if handler is not None:
         return handler(ctx)
     return ctx.redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/web_ui.py | add nav/settings data-testid, HA status card, and manual_run form handling
+# BUILD_END: bld-20270101T1135Z-9d4e2b1c | prana_local_bridge/src/web_ui.py | add header global log badge and API HA inline status

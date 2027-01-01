@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/local_storage.py
+# FILE_BUILD: bld-20270101T1135Z-9d4e2b1c | prana_local_bridge/src/local_storage.py
 import ipaddress
 import json
 import math
@@ -652,6 +652,8 @@ def get_daily_log_health(
     tz: tzinfo,
     device_id: str | None = None,
     room_alias: str | None = None,
+    *,
+    scope: str = "auto",
 ) -> dict[str, Any]:
     with _LOG_LOCK:
         health = _read_log_health_unlocked()
@@ -680,15 +682,18 @@ def get_daily_log_health(
 
     dev_s = str(device_id or "").strip()
     room_s = str(room_alias or "").strip()
-    scoped = bool(dev_s or room_s)
+    eff_scope = str(scope or "auto").strip().lower()
+    if eff_scope == "auto":
+        eff_scope = "device" if (dev_s or room_s) else "all"
     buckets: list[Any] = []
-    if scoped:
+    if eff_scope == "global":
+        if isinstance(health.get("global"), dict):
+            buckets.append(health["global"])
+    elif eff_scope == "device":
         if dev_s and isinstance(health.get("by_device"), dict):
             buckets.append(health["by_device"].get(dev_s))
         if room_s and isinstance(health.get("by_room"), dict):
             buckets.append(health["by_room"].get(room_s))
-        if isinstance(health.get("global"), dict):
-            buckets.append(health["global"])
     else:
         if isinstance(health.get("global"), dict):
             buckets.append(health["global"])
@@ -969,4 +974,4 @@ __all__ = [
     "resolve_effective_window",
 ]
 
-# BUILD_END: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/local_storage.py | isolate log_health.json by device_id, room_alias, and global
+# BUILD_END: bld-20270101T1135Z-9d4e2b1c | prana_local_bridge/src/local_storage.py | separate device/room log health from global scope

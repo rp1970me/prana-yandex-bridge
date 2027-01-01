@@ -1,4 +1,4 @@
-/* FILE_BUILD: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/assets/app.css */
+/* FILE_BUILD: bld-20270101T1135Z-9d4e2b1c | prana_local_bridge/src/assets/app.css */
 body{font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;margin:0;padding:0;background:#f7f8fa;color:#1f2328}
 .wrap{max-width:980px;margin:16px auto;padding:0 16px;box-sizing:border-box}
 .wrap.wrap-narrow{max-width:640px}
@@ -182,4 +182,7 @@ label.chk input[type=checkbox]{width:auto;margin:0}
 .cidr-chk-lbl{display:flex;flex-direction:row;align-items:center;gap:6px;margin:0;font-weight:400;cursor:pointer;}
 .cidr-chk-lbl input[type=checkbox]{width:auto;margin:0;}
 .settings-topbar{background:#fff;border:1px solid #d0d7de;border-radius:12px;padding:14px 18px;margin-bottom:12px;box-shadow:0 2px 8px rgba(0,0,0,.04);}
-/* BUILD_END: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/assets/app.css | add error badge and popover styles */
+
+.card>h2:first-child,.card>h3:first-child,.dev>h2:first-child,.dev>h3:first-child{margin-top:0}
+#sysLogHealthPop{margin-bottom:10px}
+/* BUILD_END: bld-20270101T1135Z-9d4e2b1c | prana_local_bridge/src/assets/app.css | remove extra heading top margin in cards and style sysLogHealthPop */

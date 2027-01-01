@@ -1,4 +1,4 @@
-// FILE_BUILD: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/assets/app.js
+// FILE_BUILD: bld-20270101T1135Z-9d4e2b1c | prana_local_bridge/src/assets/app.js
 if('serviceWorker' in navigator){var mfLink=document.querySelector('link[rel="manifest"]');var mfHref=mfLink?(mfLink.getAttribute('href')||''):'';var swBase=mfHref.replace(/\/manifest\.json.*$/,'');navigator.serviceWorker.register((swBase||'')+'/sw.js',{scope:(swBase||'')+'/'}).catch(function(){});}
 (function(){
   var isStandalone=(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)||window.navigator.standalone===true;
@@ -302,10 +302,10 @@ function confirmDeleteProfile(form){
   openAppConfirm(msg,function(){form.submit();},'Удалить');
   return false;
 }
-function toggleLogHealthPop(btn){
-  var p=document.getElementById('logHealthPop');
+function toggleLogHealthPop(btn,popId){
+  var p=document.getElementById(popId||'logHealthPop');
   if(!p)return;
   var o=p.classList.toggle('open');
   if(btn)btn.setAttribute('aria-expanded',o?'true':'false');
 }
-// BUILD_END: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/assets/app.js | add manual_run toggle and #appConfirmModal helpers
+// BUILD_END: bld-20270101T1135Z-9d4e2b1c | prana_local_bridge/src/assets/app.js | support popId parameter in toggleLogHealthPop

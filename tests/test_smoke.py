@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20270101T1100Z-5e8a2c1d | tests/test_smoke.py
+# FILE_BUILD: bld-20270101T1135Z-9d4e2b1c | tests/test_smoke.py
 import base64
 import json
 import os
@@ -80,7 +80,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.39")
+        self.assertEqual(config.ADDON_VERSION, "2.0.40")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -1488,7 +1488,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                     self.assertEqual(h0["statusCode"], 200)
                     d0 = json.loads(h0["body"])
                     self.assertEqual(d0["service_type"], "prana")
-                    self.assertEqual(d0["version"], "2.0.39")
+                    self.assertEqual(d0["version"], "2.0.40")
                     self.assertEqual(d0["health_state"], "healthy")
                     self.assertEqual(d0["instance_name"], "Prana-Test-30")
 
@@ -2141,11 +2141,14 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                     self.assertIn('<span class="badge on">ОК</span>', r_cab["body"])
                     self.assertNotIn("prana_warn_bed", r_cab["body"])
 
-                    # Global error affects all devices
+                    # Global error affects ONLY header system badge, NOT device badge
                     local_storage.append_log("cron_loop_error", {"error": "db_locked"}, level="error")
                     r_cab2 = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "control", "device_id": "cab"}, headers=hdrs)
-                    self.assertIn("Лог: Ошибки", r_cab2["body"])
+                    self.assertIn("Система: Ошибки", r_cab2["body"])
+                    self.assertIn('id="sysLogHealthPop"', r_cab2["body"])
                     self.assertIn("cron_loop_error", r_cab2["body"])
+                    self.assertIn('<span class="badge on">ОК</span>', r_cab2["body"])
+                    self.assertNotIn("Лог: Ошибки", r_cab2["body"])
             finally:
                 store.close()
 
@@ -2177,8 +2180,18 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                     r_sys = runner.dispatch_http_request(store, gw_401, "GET", "/settings", query_params={"tab": "settings", "section": "system"}, headers=hdrs)
                     self.assertEqual(r_sys["statusCode"], 200)
                     self.assertIn("Связь с Home Assistant", r_sys["body"])
+                    self.assertIn("API HA:", r_sys["body"])
                     self.assertIn("Нет связи", r_sys["body"])
                     self.assertIn("http://ha.local:8123", r_sys["body"])
+
+                # 2b. When HA is ok, supervisor/core URL is hidden behind API HA: Подключён
+                gw_ok = ha_client.DeviceGateway(ha_url="http://supervisor/core", ha_token="ok")
+                with patch.object(gw_ok, "ping_status", return_value={"ha_ok": True, "ha_target": "http://supervisor/core", "ha_error": ""}):
+                    r_sys_ok = runner.dispatch_http_request(store, gw_ok, "GET", "/settings", query_params={"tab": "settings", "section": "system"}, headers=hdrs)
+                    self.assertEqual(r_sys_ok["statusCode"], 200)
+                    self.assertIn("API HA:", r_sys_ok["body"])
+                    self.assertIn("Подключён", r_sys_ok["body"])
+                    self.assertNotIn("http://supervisor/core", r_sys_ok["body"])
 
                 # 3. DNS error -> DNS hint
                 gw_dns = ha_client.DeviceGateway(ha_url="http://ha:8123", ha_token="tok")
@@ -2192,4 +2205,4 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20270101T1100Z-5e8a2c1d | tests/test_smoke.py | add v239 tests for manual_run, log_health isolation, and HA diagnostics
+# BUILD_END: bld-20270101T1135Z-9d4e2b1c | tests/test_smoke.py | verify separated header system badge and API HA inline status
