@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20270102T0656Z-7d3e1a5c | tests/test_smoke.py
+# FILE_BUILD: bld-20270102T0916Z-5a9c4e2b | tests/test_smoke.py
 import base64
 import json
 import os
@@ -80,7 +80,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.41")
+        self.assertEqual(config.ADDON_VERSION, "2.0.42")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -1488,7 +1488,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                     self.assertEqual(h0["statusCode"], 200)
                     d0 = json.loads(h0["body"])
                     self.assertEqual(d0["service_type"], "prana")
-                    self.assertEqual(d0["version"], "2.0.41")
+                    self.assertEqual(d0["version"], "2.0.42")
                     self.assertEqual(d0["health_state"], "healthy")
                     self.assertEqual(d0["instance_name"], "Prana-Test-30")
 
@@ -2293,6 +2293,45 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                 store.close()
 
 
+    def test_v242_api_rooms_includes_lookahead_and_rule(self) -> None:
+        import base64
+        import time as _t
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        def _b64u(raw: bytes) -> str:
+            return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = local_storage.StateStore(Path(tmpdir) / "rooms_v242.db")
+            gw = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok")
+            try:
+                store.upsert_device_state("bed", {"device_name": "Спальня", "is_on": True, "speed": "medium", "co2_ppm": 710.0})
+                store.upsert_rule("bed", {**local_storage.default_regulation_rule("bed", "Спальня"), "window_start": "22:00", "window_end": "10:00"})
+                store.upsert_lookahead_state("bed", {"last_target_speed": "medium", "last_eff_co2": 735.0})
+                priv = Ed25519PrivateKey.generate()
+                pub_b64 = _b64u(priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw))
+                store.upsert_trusted_controller(kid="kid-v242", pubkey_b64=pub_b64, allowed_cidrs=["127.0.0.1/32"], label="SA")
+                inst_uuid = local_storage.resolve_instance_uuid(str(store.db_path))
+                hdr = _b64u(json.dumps({"alg": "EdDSA", "typ": "JWT", "kid": "kid-v242"}).encode("utf-8"))
+                pld = _b64u(json.dumps({"iss": "climate-superadmin", "aud": inst_uuid, "iat": int(_t.time()), "exp": int(_t.time()) + 60, "jti": "jti-v242"}).encode("utf-8"))
+                sig = _b64u(priv.sign(f"{hdr}.{pld}".encode("ascii")))
+                res = runner.dispatch_http_request(
+                    store, gw, "GET", "/api/v1/rooms",
+                    headers={"Authorization": f"Bearer {hdr}.{pld}.{sig}"},
+                    client_ip="127.0.0.1",
+                )
+                self.assertEqual(res["statusCode"], 200)
+                data = json.loads(res["body"])
+                self.assertTrue(data["ok"])
+                self.assertEqual(len(data["rooms"]), 1)
+                self.assertEqual(data["rooms"][0]["lookahead_state"]["last_target_speed"], "medium")
+                self.assertEqual(data["rooms"][0]["rule"]["window_end"], "10:00")
+                self.assertEqual(data["rooms_catalog"], [])
+                self.assertEqual(data["room_sensors"], [])
+            finally:
+                store.close()
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20270102T0656Z-7d3e1a5c | tests/test_smoke.py | test missed out-of-window recovery and (SB) header badge
+# BUILD_END: bld-20270102T0916Z-5a9c4e2b | tests/test_smoke.py | add test_v242_api_rooms_includes_lookahead_and_rule

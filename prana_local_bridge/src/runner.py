@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/runner.py
+# FILE_BUILD: bld-20270102T0916Z-5a9c4e2b | prana_local_bridge/src/runner.py
 import base64
 import json
 import argparse
@@ -377,8 +377,37 @@ def dispatch_http_request(
         elif not is_request_authenticated(hdrs, client_ip=client_ip):
             return _json_response({"ok": False, "error": "unauthorized"}, status_code=401)
         if clean_path == "/api/v1/rooms" and m == "GET":
-            rooms = [device_row_to_ui_dict(r) for r in store.list_device_states()]
-            return _json_response({"ok": True, "rooms": rooms})
+            rooms = []
+            for r in store.list_device_states():
+                d = device_row_to_ui_dict(r)
+                did = str(r.get("device_id") or d.get("device_id") or d.get("id") or "").strip()
+                dname = str(r.get("device_name") or d.get("name") or did)
+                lh = store.get_lookahead_state(did) or {}
+                rule = store.get_or_default_rule(did, device_name=dname, ensure_row=False)
+                d["lookahead_state"] = {
+                    "last_target_speed": lh.get("last_target_speed"),
+                    "hold_until": lh.get("hold_until"),
+                    "pending_window_off": bool(lh.get("pending_window_off", False)),
+                    "last_eff_co2": lh.get("last_eff_co2"),
+                    "last_slope_ppm_h": lh.get("last_slope_ppm_h"),
+                    "last_predicted_co2": lh.get("last_predicted_co2"),
+                    "window_end_reached_at": lh.get("window_end_reached_at"),
+                    "window_exit_handled_at": lh.get("window_exit_handled_at"),
+                    "window_exit_status": str(lh.get("window_exit_status") or ""),
+                }
+                d["rule"] = {
+                    "window_start": str(rule.get("window_start") or ""),
+                    "window_end": str(rule.get("window_end") or ""),
+                    "manual_run": bool(rule.get("manual_run", False)),
+                    "auto_co2": bool(rule.get("auto_co2", True)),
+                    "predictive_enabled": bool(rule.get("predictive_enabled", True)),
+                    "yellow_ppm": rule.get("yellow_ppm"),
+                    "red_ppm": rule.get("red_ppm"),
+                    "black_ppm": rule.get("black_ppm"),
+                    "hysteresis_ppm": rule.get("hysteresis_ppm"),
+                }
+                rooms.append(d)
+            return _json_response({"ok": True, "rooms": rooms, "rooms_catalog": [], "room_sensors": []})
         if clean_path == "/api/v1/ha/devices" and m == "GET":
             try:
                 cat = gateway.list_available_devices()
@@ -633,4 +662,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/runner.py | expose ha_target/ha_error via ping_status and avoid extra /api/config fetch when HA is down
+# BUILD_END: bld-20270102T0916Z-5a9c4e2b | prana_local_bridge/src/runner.py | extend /api/v1/rooms with lookahead_state and rule
