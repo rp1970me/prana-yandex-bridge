@@ -1,6 +1,6 @@
 # FILE_BUILD: bld-20270102T0941Z-7e2b4d9c | prana_local_bridge/config.yaml
 name: "Prana Local Bridge"
-version: "2.0.43"
+version: "2.0.44"
 slug: "prana_local_bridge"
 description: "Автономное предиктивное управление рекуператорами Prana по CO2 через Home Assistant API"
 arch:

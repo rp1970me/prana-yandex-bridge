@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20270102T0941Z-7e2b4d9c | tests/test_smoke.py
+# FILE_BUILD: bld-20270102T1024Z-8a3f2d1e | tests/test_smoke.py
 import base64
 import json
 import os
@@ -80,7 +80,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.43")
+        self.assertEqual(config.ADDON_VERSION, "2.0.44")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -1488,7 +1488,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                     self.assertEqual(h0["statusCode"], 200)
                     d0 = json.loads(h0["body"])
                     self.assertEqual(d0["service_type"], "prana")
-                    self.assertEqual(d0["version"], "2.0.43")
+                    self.assertEqual(d0["version"], "2.0.44")
                     self.assertEqual(d0["health_state"], "healthy")
                     self.assertEqual(d0["instance_name"], "Prana-Test-30")
 
@@ -2331,9 +2331,22 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                 self.assertIn("components", data["rooms"][0])
                 self.assertEqual(data["rooms_catalog"], [])
                 self.assertEqual(data["room_sensors"], [])
+                self.assertIsNone(data["weather"])
+                store.set_weather_config({"source": "manual", "manual_temp_c": -2.5})
+                pld2 = _b64u(json.dumps({"iss": "climate-superadmin", "aud": inst_uuid, "iat": int(_t.time()), "exp": int(_t.time()) + 60, "jti": "jti-v244-w"}).encode("utf-8"))
+                sig2 = _b64u(priv.sign(f"{hdr}.{pld2}".encode("ascii")))
+                res_w = runner.dispatch_http_request(
+                    store, gw, "GET", "/api/v1/rooms",
+                    headers={"Authorization": f"Bearer {hdr}.{pld2}.{sig2}"},
+                    client_ip="127.0.0.1",
+                )
+                self.assertEqual(res_w["statusCode"], 200)
+                dw = json.loads(res_w["body"])
+                self.assertEqual(dw["weather"]["source"], "manual")
+                self.assertEqual(dw["weather"]["outdoor_temp_c"], -2.5)
             finally:
                 store.close()
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20270102T0941Z-7e2b4d9c | tests/test_smoke.py | bump expected version to 2.0.43 and verify /api/v1/rooms log_health and components
+# BUILD_END: bld-20270102T1024Z-8a3f2d1e | tests/test_smoke.py | bump expected version to 2.0.44 and verify weather in /api/v1/rooms

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20270102T0941Z-7e2b4d9c | prana_local_bridge/src/runner.py
+# FILE_BUILD: bld-20270102T1024Z-8a3f2d1e | prana_local_bridge/src/runner.py
 import base64
 import json
 import argparse
@@ -15,7 +15,7 @@ from typing import Any
 
 from automation import apply_prana_command, run_cron_cycle
 from config import ADDON_VERSION, CRON_INTERVAL_SEC, LOCAL_DB_PATH, LOCAL_HTTP_HOST, LOCAL_HTTP_PORT, SANDBOX_MODE
-from ha_client import DeviceGateway
+from ha_client import DeviceGateway, read_outdoor_temperature
 from local_auth import (
     extract_controller_token,
     parse_ed25519_pubkey,
@@ -432,13 +432,38 @@ def dispatch_http_request(
                     "supply_fan": str(em.get("supply_fan") or ""),
                     "extract_fan": str(em.get("extract_fan") or ""),
                     "co2_sensor": str(em.get("co2_sensor") or ""),
+                    "temperature_sensor": str(em.get("temperature_sensor") or ""),
+                    "humidity_sensor": str(em.get("humidity_sensor") or ""),
                     "heater_switch": str(em.get("heater_switch") or ""),
                     "winter_switch": str(em.get("winter_switch") or ""),
                     "defrost_switch": str(em.get("defrost_switch") or ""),
                     "bound_switch": str(em.get("bound_switch") or ""),
                 }
                 rooms.append(d)
-            return _json_response({"ok": True, "rooms": rooms, "rooms_catalog": [], "room_sensors": []})
+            w_cfg = store.get_weather_config()
+            w_src = str(w_cfg.get("source") or "none").strip().lower()
+            weather_info = None
+            if w_src != "none":
+                w_eid = str(w_cfg.get("entity_id") or "").strip()
+                states_by_id: dict[str, dict[str, Any]] = {}
+                if w_src in ("sensor", "weather") and w_eid:
+                    try:
+                        st_list = gateway.get_states() or []
+                        states_by_id = {str(s.get("entity_id") or ""): s for s in st_list if isinstance(s, dict) and s.get("entity_id")}
+                    except Exception as exc:
+                        append_log("rooms_weather_fetch_failed", {"error": str(exc)}, level="debug")
+                        states_by_id = {}
+                out_t, _w_st_code = read_outdoor_temperature(states_by_id, w_src, w_eid, w_cfg.get("manual_temp_c"))
+                w_state = ""
+                if w_src == "weather" and w_eid and w_eid in states_by_id:
+                    w_state = str(states_by_id[w_eid].get("state") or "").strip()
+                weather_info = {
+                    "source": w_src,
+                    "entity_id": w_eid,
+                    "outdoor_temp_c": out_t,
+                    "weather_state": w_state,
+                }
+            return _json_response({"ok": True, "rooms": rooms, "rooms_catalog": [], "room_sensors": [], "weather": weather_info})
         if clean_path == "/api/v1/ha/devices" and m == "GET":
             try:
                 cat = gateway.list_available_devices()
@@ -693,4 +718,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20270102T0941Z-7e2b4d9c | prana_local_bridge/src/runner.py | include log_health, override_label, components in /api/v1/rooms
+# BUILD_END: bld-20270102T1024Z-8a3f2d1e | prana_local_bridge/src/runner.py | include weather and temp/hum sensors in GET /api/v1/rooms
