@@ -1,12 +1,17 @@
 {
-  "build_id": "bld-20261230T1400Z-a1b2c3d4",
-  "version": "2.0.39",
+  "build_id": "bld-20270102T0656Z-7d3e1a5c",
+  "version": "2.0.41",
+  "branch": "local",
+  "commit_message": "build(bld-20270102T0656Z-7d3e1a5c): reliable out-of-window recovery/logging and compact (SB) header badge (v2.0.41)",
   "files": [
     "prana_local_bridge/config.yaml",
+    "prana_local_bridge/src/storage_schema.py",
+    "prana_local_bridge/src/storage_profiles.py",
+    "prana_local_bridge/src/automation.py",
+    "prana_local_bridge/src/web_ui.py",
+    "prana_local_bridge/src/assets/app.css",
     "tests/test_smoke.py",
     "build_manifest.json"
   ],
-  "commit_message": "bld-20261230T1400Z-a1b2c3d4: bump addon version to 2.0.39 for HA Supervisor update",
-  "branch": "local",
   "post_deploy": ""
 }

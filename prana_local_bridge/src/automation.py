@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/automation.py
+# FILE_BUILD: bld-20270102T0656Z-7d3e1a5c | prana_local_bridge/src/automation.py
 import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -598,31 +598,52 @@ def _handle_out_of_window(run: _PranaCronRun) -> tuple[int, int, int, int]:
     pending_off = bool(lh.get("pending_window_off"))
     manual_run = bool(run.rule.get("manual_run", False))
     in_close_grace = _in_window_close_grace(run.now_local, str(run.rule.get("window_end") or ""), min_hold_min)
-    force_close_manual = manual_run and in_close_grace
+    force_close_manual = manual_run and in_close_grace and run.cur_on
+    now_iso = _to_iso_utc(run.now_utc)
+    if ((not already_closed) and not lh.get("window_end_reached_at")) or (force_close_manual and not lh.get("window_end_reached_at")):
+        lh["window_end_reached_at"] = now_iso
+        lh["window_exit_handled_at"] = None
+        lh["window_exit_status"] = ""
+        append_log(
+            "window_end_reached",
+            {
+                "device_id": run.dev_id,
+                "window_start": run.rule.get("window_start"),
+                "window_end": run.rule.get("window_end"),
+                "is_on": run.cur_on,
+                "missed_grace": not in_close_grace,
+            },
+        )
+    unhandled_exit = bool(lh.get("window_end_reached_at")) and not lh.get("window_exit_handled_at")
     need_off_now = run.auto_enabled and (run.cur_on or pending_off) and (
-        ((not already_closed) and in_close_grace) or force_close_manual or pending_off
+        (not already_closed) or unhandled_exit or force_close_manual or pending_off
     )
 
     ch = 0
     if need_off_now:
         if not run.prana_available:
-            since = lh.get("device_unavailable_since") or _to_iso_utc(run.now_utc)
-            run.store.upsert_lookahead_state(
-                run.dev_id,
-                {
-                    **lh,
-                    "hold_until": None,
-                    "window_reset_at": None,
-                    "last_target_speed": "__OUT_OF_WINDOW__",
-                    "pending_window_off": True,
-                    "device_unavailable_since": since,
-                },
-            )
+            since = lh.get("device_unavailable_since") or now_iso
+            prev_st = lh.get("window_exit_status")
+            lh.update({
+                "hold_until": None,
+                "window_reset_at": None,
+                "last_target_speed": "__OUT_OF_WINDOW__",
+                "pending_window_off": True,
+                "device_unavailable_since": since,
+                "window_exit_status": "deferred",
+            })
+            run.store.upsert_lookahead_state(run.dev_id, lh)
             append_log(
                 "out_of_window_pending_off",
                 {"device_id": run.dev_id, "device_unavailable_since": since},
                 level="warn",
             )
+            if prev_st != "deferred":
+                append_log(
+                    "window_exit_handled",
+                    {"device_id": run.dev_id, "status": "deferred", "missed_grace": not in_close_grace},
+                    level="warn",
+                )
             if _has_sensor_data(run):
                 _record_sensor_state_and_telemetry(
                     run,
@@ -639,42 +660,74 @@ def _handle_out_of_window(run: _PranaCronRun) -> tuple[int, int, int, int]:
         )
         if off_res.get("ok"):
             ch = 1
+            exit_status = "missed_grace" if not in_close_grace else "off_sent"
             lh.update({
                 "hold_until": None,
                 "window_reset_at": None,
                 "last_target_speed": "__OUT_OF_WINDOW__",
                 "pending_window_off": False,
                 "device_unavailable_since": None,
+                "window_exit_handled_at": now_iso,
+                "window_exit_status": exit_status,
             })
             run.store.upsert_lookahead_state(run.dev_id, lh)
             append_log("out_of_window_forced_off", {"device_id": run.dev_id, "ok": True})
+            append_log(
+                "window_exit_handled",
+                {"device_id": run.dev_id, "status": exit_status, "missed_grace": not in_close_grace, "ok": True},
+            )
         else:
-            since = lh.get("device_unavailable_since") or _to_iso_utc(run.now_utc)
+            since = lh.get("device_unavailable_since") or now_iso
+            prev_st = lh.get("window_exit_status")
             lh.update({
                 "hold_until": None,
                 "window_reset_at": None,
                 "last_target_speed": "__OUT_OF_WINDOW__",
                 "pending_window_off": True,
                 "device_unavailable_since": since,
+                "window_exit_status": "deferred",
             })
             run.store.upsert_lookahead_state(run.dev_id, lh)
             append_log("out_of_window_forced_off", {"device_id": run.dev_id, "ok": False, "deferred": True}, level="warn")
-    elif (
-        lh.get("hold_until") is not None
-        or lh.get("window_reset_at") is not None
-        or not already_closed
-        or (run.prana_available and lh.get("device_unavailable_since") is not None)
-    ):
-        run.store.upsert_lookahead_state(
-            run.dev_id,
-            {
-                **lh,
-                "hold_until": None,
-                "window_reset_at": None,
-                "last_target_speed": "__OUT_OF_WINDOW__",
-                "device_unavailable_since": None if run.prana_available else lh.get("device_unavailable_since"),
-            },
-        )
+            if prev_st != "deferred":
+                append_log(
+                    "window_exit_handled",
+                    {"device_id": run.dev_id, "status": "deferred", "missed_grace": not in_close_grace, "ok": False},
+                    level="warn",
+                )
+    else:
+        exit_changed = False
+        if lh.get("window_end_reached_at") and not lh.get("window_exit_handled_at"):
+            if not run.auto_enabled and run.cur_on:
+                exit_status = "auto_disabled"
+            elif not in_close_grace:
+                exit_status = "missed_grace_already_off"
+            else:
+                exit_status = "already_off"
+            lh["window_exit_handled_at"] = now_iso
+            lh["window_exit_status"] = exit_status
+            exit_changed = True
+            append_log(
+                "window_exit_handled",
+                {"device_id": run.dev_id, "status": exit_status, "missed_grace": not in_close_grace},
+            )
+        if (
+            exit_changed
+            or lh.get("hold_until") is not None
+            or lh.get("window_reset_at") is not None
+            or not already_closed
+            or (run.prana_available and lh.get("device_unavailable_since") is not None)
+        ):
+            run.store.upsert_lookahead_state(
+                run.dev_id,
+                {
+                    **lh,
+                    "hold_until": None,
+                    "window_reset_at": None,
+                    "last_target_speed": "__OUT_OF_WINDOW__",
+                    "device_unavailable_since": None if run.prana_available else lh.get("device_unavailable_since"),
+                },
+            )
 
     if _has_sensor_data(run):
         eff_on = False if ch == 1 else run.cur_on
@@ -1009,11 +1062,20 @@ def _process_cron_device(
     if not win_info.get("in_window"):
         return _handle_out_of_window(run)
 
-    # Entering active window clears stale pending_window_off from a past cycle
-    if run.lh_state.get("pending_window_off") or (prana_available and run.lh_state.get("device_unavailable_since")):
+    # Entering active window clears stale pending_window_off and past window-exit markers
+    if (
+        run.lh_state.get("pending_window_off")
+        or run.lh_state.get("window_end_reached_at")
+        or run.lh_state.get("window_exit_handled_at")
+        or run.lh_state.get("window_exit_status")
+        or (prana_available and run.lh_state.get("device_unavailable_since"))
+    ):
         run.lh_state = {
             **run.lh_state,
             "pending_window_off": False,
+            "window_end_reached_at": None,
+            "window_exit_handled_at": None,
+            "window_exit_status": "",
             "device_unavailable_since": None if prana_available else run.lh_state.get("device_unavailable_since"),
         }
         store.upsert_lookahead_state(dev_id, run.lh_state)
@@ -1101,4 +1163,4 @@ def run_cron_cycle(
         "passive": passive,
         "ts": _to_iso_utc(now_utc),
     }
-# BUILD_END: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/automation.py | support manual_run in window resolution and out_of_window forced off
+# BUILD_END: bld-20270102T0656Z-7d3e1a5c | prana_local_bridge/src/automation.py | log window_end_reached/window_exit_handled and recover missed out-of-window OFF via DB state

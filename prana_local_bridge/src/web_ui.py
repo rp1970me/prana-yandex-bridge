@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20270101T1135Z-9d4e2b1c | prana_local_bridge/src/web_ui.py
+# FILE_BUILD: bld-20270102T0656Z-7d3e1a5c | prana_local_bridge/src/web_ui.py
 import html
 import json
 import re
@@ -115,21 +115,23 @@ def _render_nav_header(active_tab: str, req_dev_id: str, instance_name: str = ""
         nav_links.append(f'<a class="{cls}" data-testid="nav-tab-{key}"{pwa_hide} href="{href_q}">{html.escape(label)}</a>')
     nav_links.append(f'<a class="tab" data-testid="nav-tab-help" data-pwa-hide="1" href="/settings?tab=settings&help=1{dev_q}" title="Справка">?</a>')
     ver_raw = str(ADDON_VERSION or "").strip()
-    ver_label = ver_raw if ver_raw.startswith("v") else f"v{ver_raw}"
+    ver_base = (ver_raw if ver_raw.startswith("v") else f"v{ver_raw}") if ver_raw else ""
+    ver_label = f"{ver_base} (SB)" if (ver_base and SANDBOX_MODE) else ("(SB)" if SANDBOX_MODE else ver_base)
+    ver_bg = "#f59e0b" if SANDBOX_MODE else "#eef2ff"
+    ver_fg = "#111" if SANDBOX_MODE else "#3730a3"
     ver_badge = (
-        f'<span style="margin-left:8px;padding:2px 7px;border-radius:4px;background:#eef2ff;color:#3730a3;font-size:11px;font-weight:600;">{html.escape(ver_label)}</span>'
-        if ver_raw else ""
+        f'<span style="padding:2px 7px;border-radius:4px;background:{ver_bg};color:{ver_fg};font-size:11px;font-weight:600;white-space:nowrap;">{html.escape(ver_label)}</span>'
+        if ver_label else ""
     )
     inst_s = str(instance_name or "").strip()
     inst_badge = (
-        f'<span style="margin-left:8px;padding:2px 7px;border-radius:4px;background:#e5e7eb;color:#111;font-size:11px;font-weight:600;">{html.escape(inst_s)}</span>'
+        f'<span style="padding:2px 7px;border-radius:4px;background:#e5e7eb;color:#111;font-size:11px;font-weight:600;white-space:nowrap;">{html.escape(inst_s)}</span>'
         if inst_s else ""
     )
-    sandbox_badge = '<span style="margin-left:8px;padding:2px 6px;border-radius:4px;background:#f59e0b;color:#111;font-size:11px;font-weight:700;">SANDBOX</span>' if SANDBOX_MODE else ""
     tb_cls = "topbar settings-topbar" if active_tab == "settings" else "topbar"
     return (
         f'<div class="{tb_cls}">'
-        f'<div class="brand" data-pwa-hide="1"><img src="/prana-192.png" alt="Prana" class="brand-ico"><span>Prana Local</span>{ver_badge}{inst_badge}{sys_log_badge}{sandbox_badge}</div>'
+        f'<div class="brand" data-pwa-hide="1"><img src="/prana-192.png" alt="Prana" class="brand-ico"><span>Prana Local</span>{ver_badge}{inst_badge}{sys_log_badge}</div>'
         f'<div class="tabs">{"".join(nav_links)}</div>'
         "</div>"
         f"{sys_log_pop}"
@@ -1399,4 +1401,4 @@ def handle_settings_post(
     if handler is not None:
         return handler(ctx)
     return ctx.redir(f"/settings?tab={urllib.parse.quote(tab)}&device_id={urllib.parse.quote(dev_id)}")
-# BUILD_END: bld-20270101T1135Z-9d4e2b1c | prana_local_bridge/src/web_ui.py | add header global log badge and API HA inline status
+# BUILD_END: bld-20270102T0656Z-7d3e1a5c | prana_local_bridge/src/web_ui.py | merge sandbox indicator into orange (SB) version badge and prevent header wrapping glitches

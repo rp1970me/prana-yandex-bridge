@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20270101T1135Z-9d4e2b1c | tests/test_smoke.py
+# FILE_BUILD: bld-20270102T0656Z-7d3e1a5c | tests/test_smoke.py
 import base64
 import json
 import os
@@ -80,7 +80,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.40")
+        self.assertEqual(config.ADDON_VERSION, "2.0.41")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -1488,7 +1488,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                     self.assertEqual(h0["statusCode"], 200)
                     d0 = json.loads(h0["body"])
                     self.assertEqual(d0["service_type"], "prana")
-                    self.assertEqual(d0["version"], "2.0.40")
+                    self.assertEqual(d0["version"], "2.0.41")
                     self.assertEqual(d0["health_state"], "healthy")
                     self.assertEqual(d0["instance_name"], "Prana-Test-30")
 
@@ -2203,6 +2203,96 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                 store.close()
 
 
+
+    def test_v241_reliable_window_exit_and_sandbox_header_badge(self) -> None:
+        import web_ui
+        from zoneinfo import ZoneInfo
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_p = Path(tmpdir)
+            store = local_storage.StateStore(tmp_p / "prana_exit.db")
+            log_dir = tmp_p / "logs"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            devs, ents, areas, states = _sample_ha_registries()
+            gw = ha_client.DeviceGateway(ha_url="http://ha.local:8123", ha_token="tok")
+            try:
+                store.upsert_device_state("bed", {
+                    "device_name": "Спальня",
+                    "is_on": True,
+                    "speed": "medium",
+                    "entity_mapping": {
+                        "supply_fan": "fan.bed_supply",
+                        "extract_fan": "fan.bed_extract",
+                        "co2_sensor": "sensor.bed_co2",
+                    },
+                })
+                rule = store.get_or_default_rule("bed", ensure_row=True)
+                rule.update({"auto_co2": True, "window_start": "22:00", "window_end": "10:00", "min_hold_minutes": 30})
+                store.upsert_rule("bed", rule)
+                store.upsert_lookahead_state("bed", {"last_target_speed": "medium", "pending_window_off": False})
+
+                bed_states = [
+                    {"entity_id": "fan.bed_supply", "state": "on", "attributes": {"percentage": 50}},
+                    {"entity_id": "fan.bed_extract", "state": "on", "attributes": {"percentage": 60}},
+                    {"entity_id": "sensor.bed_co2", "state": "650", "attributes": {"unit_of_measurement": "ppm"}},
+                ]
+                tz = ZoneInfo("Europe/Podgorica")
+                late_utc = datetime(2027, 1, 2, 11, 30, tzinfo=tz).astimezone(timezone.utc)
+
+                with patch.object(local_storage, "LOCAL_LOG_DIR", str(log_dir)), patch.object(
+                    gw, "fetch_registries", return_value=(devs, ents, areas)
+                ), patch.object(gw, "get_states", return_value=bed_states), patch.object(
+                    gw, "call_service", return_value=(True, {"ok": True, "status": 200})
+                ) as m_call:
+                    res1 = automation.run_cron_cycle(store, gw, now_utc=late_utc)
+                    self.assertTrue(res1["ok"])
+                    self.assertGreaterEqual(m_call.call_count, 1)
+
+                    lh1 = store.get_lookahead_state("bed")
+                    self.assertEqual(lh1.get("last_target_speed"), "__OUT_OF_WINDOW__")
+                    self.assertTrue(bool(lh1.get("window_end_reached_at")))
+                    self.assertTrue(bool(lh1.get("window_exit_handled_at")))
+                    self.assertEqual(lh1.get("window_exit_status"), "missed_grace")
+
+                    logs = local_storage.read_recent_logs(tail=50)
+                    ev_r = [l for l in logs if l.get("event") == "window_end_reached"]
+                    ev_h = [l for l in logs if l.get("event") == "window_exit_handled"]
+                    self.assertEqual(len(ev_r), 1)
+                    self.assertTrue((ev_r[0].get("details") or {}).get("missed_grace"))
+                    self.assertEqual(len(ev_h), 1)
+                    self.assertEqual((ev_h[0].get("details") or {}).get("status"), "missed_grace")
+
+                    # Daytime manual ON when already __OUT_OF_WINDOW__ and exit handled -> stays passive
+                    m_call.reset_mock()
+                    day_utc = datetime(2027, 1, 2, 13, 0, tzinfo=tz).astimezone(timezone.utc)
+                    res2 = automation.run_cron_cycle(store, gw, now_utc=day_utc)
+                    self.assertTrue(res2["ok"])
+                    m_call.assert_not_called()
+
+                    # Entering active window clears markers
+                    in_utc = datetime(2027, 1, 2, 22, 5, tzinfo=tz).astimezone(timezone.utc)
+                    res3 = automation.run_cron_cycle(store, gw, now_utc=in_utc)
+                    self.assertTrue(res3["ok"])
+                    lh3 = store.get_lookahead_state("bed")
+                    self.assertIsNone(lh3.get("window_end_reached_at"))
+                    self.assertIsNone(lh3.get("window_exit_handled_at"))
+                    self.assertEqual(lh3.get("window_exit_status"), "")
+
+                hdrs = {"Cookie": f"{config.SETTINGS_COOKIE_NAME}={local_auth.create_session_token()}"}
+                with patch.object(web_ui, "SANDBOX_MODE", True):
+                    r_sb = runner.dispatch_http_request(store, gw, "GET", "/settings", query_params={"tab": "control"}, headers=hdrs)
+                self.assertEqual(r_sb["statusCode"], 200)
+                self.assertIn("(SB)", r_sb["body"])
+                self.assertIn("background:#f59e0b", r_sb["body"])
+                self.assertNotIn(">SANDBOX<", r_sb["body"])
+
+                css_txt = (ADDON_DIR / "src" / "assets" / "app.css").read_text(encoding="utf-8")
+                self.assertIn(".brand{display:flex;flex-wrap:wrap;", css_txt)
+                self.assertIn("white-space:nowrap", css_txt)
+            finally:
+                store.close()
+
+
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20270101T1135Z-9d4e2b1c | tests/test_smoke.py | verify separated header system badge and API HA inline status
+# BUILD_END: bld-20270102T0656Z-7d3e1a5c | tests/test_smoke.py | test missed out-of-window recovery and (SB) header badge

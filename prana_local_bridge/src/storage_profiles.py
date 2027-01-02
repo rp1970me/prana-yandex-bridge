@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/storage_profiles.py
+# FILE_BUILD: bld-20270102T0656Z-7d3e1a5c | prana_local_bridge/src/storage_profiles.py
 import json
 import re
 import sqlite3
@@ -167,6 +167,9 @@ class _ProfilesRulesMixin:
                 "window_override_until": row["window_override_until"],
                 "pending_window_off": bool(row["pending_window_off"]) if "pending_window_off" in row.keys() and row["pending_window_off"] is not None else False,
                 "device_unavailable_since": row["device_unavailable_since"] if "device_unavailable_since" in row.keys() else None,
+                "window_end_reached_at": row["window_end_reached_at"] if "window_end_reached_at" in row.keys() else None,
+                "window_exit_handled_at": row["window_exit_handled_at"] if "window_exit_handled_at" in row.keys() else None,
+                "window_exit_status": (row["window_exit_status"] or "") if "window_exit_status" in row.keys() else "",
                 "updated_at": row["updated_at"],
             }
     def upsert_lookahead_state(self, device_id: str, data: dict[str, Any]) -> None:
@@ -181,9 +184,10 @@ class _ProfilesRulesMixin:
                     device_id, hold_until, window_reset_at, last_predictive_at,
                     last_slope_ppm_h, last_r2, last_predicted_co2, last_eff_co2,
                     last_target_speed, window_override_mode, window_override_until,
-                    pending_window_off, device_unavailable_since, updated_at
+                    pending_window_off, device_unavailable_since,
+                    window_end_reached_at, window_exit_handled_at, window_exit_status, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(device_id) DO UPDATE SET
                     hold_until = excluded.hold_until,
                     window_reset_at = excluded.window_reset_at,
@@ -197,6 +201,9 @@ class _ProfilesRulesMixin:
                     window_override_until = excluded.window_override_until,
                     pending_window_off = excluded.pending_window_off,
                     device_unavailable_since = excluded.device_unavailable_since,
+                    window_end_reached_at = excluded.window_end_reached_at,
+                    window_exit_handled_at = excluded.window_exit_handled_at,
+                    window_exit_status = excluded.window_exit_status,
                     updated_at = excluded.updated_at
                 """,
                 (
@@ -213,6 +220,9 @@ class _ProfilesRulesMixin:
                     _to_utc_iso(merged["window_override_until"]) if merged.get("window_override_until") else None,
                     1 if merged.get("pending_window_off") else 0,
                     _to_utc_iso(merged["device_unavailable_since"]) if merged.get("device_unavailable_since") else None,
+                    _to_utc_iso(merged["window_end_reached_at"]) if merged.get("window_end_reached_at") else None,
+                    _to_utc_iso(merged["window_exit_handled_at"]) if merged.get("window_exit_handled_at") else None,
+                    str(merged.get("window_exit_status") or ""),
                     now_utc,
                 ),
             )
@@ -635,4 +645,4 @@ class _ProfilesRulesMixin:
             "rules": len(rules),
         }
 
-# BUILD_END: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/storage_profiles.py | persist manual_run in regulation rules and room profiles
+# BUILD_END: bld-20270102T0656Z-7d3e1a5c | prana_local_bridge/src/storage_profiles.py | persist window_end_reached_at, window_exit_handled_at, window_exit_status in lookahead state

@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/storage_schema.py
+# FILE_BUILD: bld-20270102T0656Z-7d3e1a5c | prana_local_bridge/src/storage_schema.py
 import sqlite3
 from pathlib import Path
 
@@ -108,6 +108,9 @@ class _SchemaMixin:
                 window_override_until TEXT,
                 pending_window_off INTEGER NOT NULL DEFAULT 0,
                 device_unavailable_since TEXT,
+                window_end_reached_at TEXT,
+                window_exit_handled_at TEXT,
+                window_exit_status TEXT NOT NULL DEFAULT '',
                 updated_at TEXT
             );
 
@@ -289,6 +292,14 @@ class _SchemaMixin:
             p_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(prana_room_profiles)").fetchall()}
             if "manual_run" not in p_cols:
                 conn.execute("ALTER TABLE prana_room_profiles ADD COLUMN manual_run INTEGER NOT NULL DEFAULT 0;")
+        if "prana_co2_lookahead_state" in tbls:
+            lh_cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(prana_co2_lookahead_state)").fetchall()}
+            if "window_end_reached_at" not in lh_cols:
+                conn.execute("ALTER TABLE prana_co2_lookahead_state ADD COLUMN window_end_reached_at TEXT;")
+            if "window_exit_handled_at" not in lh_cols:
+                conn.execute("ALTER TABLE prana_co2_lookahead_state ADD COLUMN window_exit_handled_at TEXT;")
+            if "window_exit_status" not in lh_cols:
+                conn.execute("ALTER TABLE prana_co2_lookahead_state ADD COLUMN window_exit_status TEXT NOT NULL DEFAULT '';")
 
     def _migrate_v5_to_v6_locked(self, conn: sqlite3.Connection) -> None:
         self._ensure_post_migration_columns_locked(conn)
@@ -382,4 +393,4 @@ class _SchemaMixin:
             self._ensure_post_migration_columns_locked(conn)
             conn.commit()
 
-# BUILD_END: bld-20270101T1100Z-5e8a2c1d | prana_local_bridge/src/storage_schema.py | bump SCHEMA_VERSION=6, add manual_run and _ensure_post_migration_columns_locked
+# BUILD_END: bld-20270102T0656Z-7d3e1a5c | prana_local_bridge/src/storage_schema.py | add window_end_reached_at, window_exit_handled_at, window_exit_status to prana_co2_lookahead_state
