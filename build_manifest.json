@@ -1,8 +1,8 @@
 {
-  "build_id": "bld-20270102T0916Z-5a9c4e2b",
-  "version": "2.0.42",
+  "build_id": "bld-20270102T0941Z-7e2b4d9c",
+  "version": "2.0.43",
   "branch": "local",
-  "commit_message": "build(bld-20270102T0916Z-5a9c4e2b): extend /api/v1/rooms with lookahead_state and rule (v2.0.42)",
+  "commit_message": "build(bld-20270102T0941Z-7e2b4d9c): include log_health, override_label, components in /api/v1/rooms (v2.0.43)",
   "files": [
     "prana_local_bridge/config.yaml",
     "prana_local_bridge/src/runner.py",

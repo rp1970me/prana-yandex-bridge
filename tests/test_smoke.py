@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20270102T0916Z-5a9c4e2b | tests/test_smoke.py
+# FILE_BUILD: bld-20270102T0941Z-7e2b4d9c | tests/test_smoke.py
 import base64
 import json
 import os
@@ -80,7 +80,7 @@ class SmokeBuildHygieneTest(unittest.TestCase):
 
     def test_debug_mode_off_and_no_predictable_secret(self) -> None:
         self.assertFalse(config.DEBUG_MODE)
-        self.assertEqual(config.ADDON_VERSION, "2.0.42")
+        self.assertEqual(config.ADDON_VERSION, "2.0.43")
         cfg_src = (SRC_DIR / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("DefaultFallbackKey", cfg_src)
         self.assertNotIn("YDB_ENDPOINT", cfg_src)
@@ -1488,7 +1488,7 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                     self.assertEqual(h0["statusCode"], 200)
                     d0 = json.loads(h0["body"])
                     self.assertEqual(d0["service_type"], "prana")
-                    self.assertEqual(d0["version"], "2.0.42")
+                    self.assertEqual(d0["version"], "2.0.43")
                     self.assertEqual(d0["health_state"], "healthy")
                     self.assertEqual(d0["instance_name"], "Prana-Test-30")
 
@@ -2327,6 +2327,8 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
                 self.assertEqual(len(data["rooms"]), 1)
                 self.assertEqual(data["rooms"][0]["lookahead_state"]["last_target_speed"], "medium")
                 self.assertEqual(data["rooms"][0]["rule"]["window_end"], "10:00")
+                self.assertIn("log_health", data["rooms"][0])
+                self.assertIn("components", data["rooms"][0])
                 self.assertEqual(data["rooms_catalog"], [])
                 self.assertEqual(data["room_sensors"], [])
             finally:
@@ -2334,4 +2336,4 @@ class SmokeStage4AutomationPinTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-# BUILD_END: bld-20270102T0916Z-5a9c4e2b | tests/test_smoke.py | add test_v242_api_rooms_includes_lookahead_and_rule
+# BUILD_END: bld-20270102T0941Z-7e2b4d9c | tests/test_smoke.py | bump expected version to 2.0.43 and verify /api/v1/rooms log_health and components

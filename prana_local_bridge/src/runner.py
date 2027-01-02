@@ -1,4 +1,4 @@
-# FILE_BUILD: bld-20270102T0916Z-5a9c4e2b | prana_local_bridge/src/runner.py
+# FILE_BUILD: bld-20270102T0941Z-7e2b4d9c | prana_local_bridge/src/runner.py
 import base64
 import json
 import argparse
@@ -9,6 +9,7 @@ import threading
 import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -40,10 +41,11 @@ from local_storage import (
     resolve_host_id,
     resolve_instance_info,
     resolve_instance_uuid,
+    resolve_effective_window,
     resolve_runtime_mode,
 )
 from report import build_logs_filename, build_markdown_report, build_report_filename
-from utils import extract_ingress_path
+from utils import extract_ingress_path, normalize_hhmm, parse_utc_dt
 from web_ui import handle_settings_get, handle_settings_post
 
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
@@ -377,6 +379,8 @@ def dispatch_http_request(
         elif not is_request_authenticated(hdrs, client_ip=client_ip):
             return _json_response({"ok": False, "error": "unauthorized"}, status_code=401)
         if clean_path == "/api/v1/rooms" and m == "GET":
+            tz = store.get_tz()
+            now_utc = datetime.now(timezone.utc)
             rooms = []
             for r in store.list_device_states():
                 d = device_row_to_ui_dict(r)
@@ -384,6 +388,22 @@ def dispatch_http_request(
                 dname = str(r.get("device_name") or d.get("name") or did)
                 lh = store.get_lookahead_state(did) or {}
                 rule = store.get_or_default_rule(did, device_name=dname, ensure_row=False)
+                win_info = resolve_effective_window(
+                    now_utc.astimezone(tz),
+                    normalize_hhmm(rule.get("window_start")),
+                    normalize_hhmm(rule.get("window_end")),
+                    lh,
+                    now_utc=now_utc,
+                    manual_run=bool(rule.get("manual_run", False)),
+                )
+                ov_label = ""
+                if win_info.get("override_active") and win_info.get("override_until"):
+                    ov_dt = parse_utc_dt(win_info["override_until"])
+                    ov_hhmm = ov_dt.astimezone(tz).strftime("%H:%M") if ov_dt else ""
+                    if ov_hhmm:
+                        ov_prefix = "Досрочный старт до" if win_info.get("override_mode") == "force_in" else "Досрочный стоп до"
+                        ov_label = f"{ov_prefix} {ov_hhmm}"
+                em = d.get("entity_mapping") if isinstance(d.get("entity_mapping"), dict) else {}
                 d["lookahead_state"] = {
                     "last_target_speed": lh.get("last_target_speed"),
                     "hold_until": lh.get("hold_until"),
@@ -405,6 +425,17 @@ def dispatch_http_request(
                     "red_ppm": rule.get("red_ppm"),
                     "black_ppm": rule.get("black_ppm"),
                     "hysteresis_ppm": rule.get("hysteresis_ppm"),
+                }
+                d["override_label"] = ov_label
+                d["log_health"] = get_daily_log_health(tz, device_id=did)
+                d["components"] = {
+                    "supply_fan": str(em.get("supply_fan") or ""),
+                    "extract_fan": str(em.get("extract_fan") or ""),
+                    "co2_sensor": str(em.get("co2_sensor") or ""),
+                    "heater_switch": str(em.get("heater_switch") or ""),
+                    "winter_switch": str(em.get("winter_switch") or ""),
+                    "defrost_switch": str(em.get("defrost_switch") or ""),
+                    "bound_switch": str(em.get("bound_switch") or ""),
                 }
                 rooms.append(d)
             return _json_response({"ok": True, "rooms": rooms, "rooms_catalog": [], "room_sensors": []})
@@ -662,4 +693,4 @@ def main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
     main()
-# BUILD_END: bld-20270102T0916Z-5a9c4e2b | prana_local_bridge/src/runner.py | extend /api/v1/rooms with lookahead_state and rule
+# BUILD_END: bld-20270102T0941Z-7e2b4d9c | prana_local_bridge/src/runner.py | include log_health, override_label, components in /api/v1/rooms
